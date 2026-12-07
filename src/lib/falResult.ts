@@ -1,7 +1,7 @@
 import 'server-only';
 
 import { ApiError, ValidationError, fal } from '@fal-ai/client';
-import { getFalEndpointPrices } from '@/lib/falPricingServer';
+import { getFalEndpointPrice } from '@/lib/falPricingServer';
 
 const BILLABLE_UNITS_HEADER = 'x-fal-billable-units';
 const REQUEST_ID_HEADER = 'x-fal-request-id';
@@ -134,7 +134,7 @@ export async function getFalBillingColumns(
 
   const billing: FalBillingColumns = { fal_billable_units: billableUnits };
   try {
-    const price = (await getFalEndpointPrices())[endpoint];
+    const price = await getFalEndpointPrice(endpoint);
     if (!price || price.currency !== 'USD') return billing;
     billing.fal_unit_price_usd = price.unitPrice;
     billing.fal_cost_usd = billableUnits * price.unitPrice;

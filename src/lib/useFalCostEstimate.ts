@@ -12,10 +12,16 @@ export function useFalCostEstimateValue(
 ): number | null {
   const prices = useFalPricingStore(state => state.prices);
   const load = useFalPricingStore(state => state.load);
+  const endpointKey = JSON.stringify([...new Set((input ? (Array.isArray(input) ? input : [input]) : [])
+    .map(job => job.endpoint))].sort());
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    const endpoints = JSON.parse(endpointKey) as string[];
+    if (!endpoints.length) return;
+    void load(endpoints);
+    const timer = setInterval(() => { void load(endpoints); }, 60_000);
+    return () => clearInterval(timer);
+  }, [load, endpointKey]);
 
   if (!input) return null;
   const jobs = Array.isArray(input) ? input : [input];

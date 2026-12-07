@@ -106,6 +106,15 @@ A companion Figma plugin can receive GIFs sent directly from the canvas. Users g
 
 New flows require a client. Existing flows prompt for a client when reopened. See [Flow client tagging](docs/flow-clients.md) for the required database migration, historical cost attribution, and client spending reports.
 
+Generation costs and estimates fetch pricing only for the selected FAL endpoint.
+Missing prices stay unknown; they are never recorded as zero. To reconcile missing
+costs with FAL's original billing events, run `scripts/reconcile-fal-billing.py`
+with explicit `--start`, `--end`, and a private `.context/` `--output` path. It
+defaults to a dry run; `--apply` fills only missing `fal_cost_usd` values and saves
+an audit receipt. Supply `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`,
+and `FAL_ADMIN_KEY` through the environment. Recent billing events may be delayed;
+rerunning the same interval is safe. Run `npm run test:billing` for regression checks.
+
 Before deploying Audio, apply `supabase/migrations/018_audio_generations.sql` and `supabase/migrations/019_recording_sessions.sql` if they have not already been applied. Existing sessions remain in Image & Video; recording sessions are separated by session kind. Run `npm run test:music` to check model payloads, audio storage, session isolation, and generation recovery.
 
 ---
