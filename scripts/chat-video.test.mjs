@@ -24,7 +24,7 @@ function load(file, dependencies = {}, cache = new Map()) {
 const models = load('src/lib/api/models.ts');
 const videoTools = load('src/lib/videoGenerationSettings.ts');
 const chat = load('src/lib/chatGeneration.ts');
-const defaults = { model: 'nano-banana-2-1', aspectRatio: '1:1', resolution: '1K', quality: 'medium',
+const defaults = { model: 'nano-banana-3', aspectRatio: '1:1', resolution: '1K', quality: 'medium',
   numGenerations: 1, duration: 5, videoResolution: '720p', generateAudio: true, draftMode: false };
 
 function routeHarness() {
@@ -45,9 +45,9 @@ function routeHarness() {
   return { rows, submitted, post: body => POST({ json: async () => body }) };
 }
 
-test('chat defaults to Nano Banana 2.1 on first load and after switching back from video', () => {
+test('chat defaults to Nano Banana 3 on first load and after switching back from video', () => {
   const { useChatStore } = load('src/lib/stores/chatStore.ts');
-  assert.equal(useChatStore.getState().settings.model, 'nano-banana-2-1');
+  assert.equal(useChatStore.getState().settings.model, 'nano-banana-3');
   useChatStore.getState().setMode('video');
   useChatStore.getState().updateSettings({ model: 'seedance-2-5', draftMode: true, videoResolution: '4k', duration: 30 });
   assert.equal(useChatStore.getState().settings.draftMode, true);
@@ -56,7 +56,7 @@ test('chat defaults to Nano Banana 2.1 on first load and after switching back fr
   assert.equal(useChatStore.getState().settings.duration, 5);
   assert.equal(useChatStore.getState().settings.draftMode, false);
   useChatStore.getState().setMode('image');
-  assert.equal(useChatStore.getState().settings.model, 'nano-banana-2-1');
+  assert.equal(useChatStore.getState().settings.model, 'nano-banana-3');
   assert.equal(useChatStore.getState().settings.resolution, '1K');
 });
 

@@ -54,6 +54,7 @@ const MODEL_SUBTITLES: Record<string, string> = {
   'stable-audio-2-5': 'MUSIC & SOUND EFFECTS · WAV',
   'elevenlabs-music': 'MUSIC GENERATION · MP3, PCM & OPUS',
   'sonilo-v1-1': 'MUSIC GENERATION · AAC / M4A',
+  'nano-banana-3': 'IMAGE GENERATION & EDITING (UP TO 8K)',
   'nano-banana-2-1': 'IMAGE GENERATION & EDITING (UP TO 4K)',
   'nano-banana-2': 'BEST & MOST CREATIVE MODEL',
   'gpt-image-2-5': 'HIGH QUALITY IMAGE GENERATION & EDITING',
@@ -98,6 +99,7 @@ function ModelIcon({
     case 'stable-audio-2-5':
     case 'sonilo-v1-1':
       return <Music size={size} />;
+    case 'nano-banana-3':
     case 'nano-banana-2-1':
     case 'nano-banana-2':
     case 'nano-banana-pro':

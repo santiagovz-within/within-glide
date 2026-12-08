@@ -158,10 +158,16 @@ export async function GET(
 
       if (mediaType === 'image') {
         const falResult = result.data as {
-          images?: Array<{ url: string; content_type?: string }>;
-          image?: { url: string; content_type?: string };
+          images?: Array<{ url: string; content_type?: string; width?: number; height?: number }>;
+          image?: { url: string; content_type?: string; width?: number; height?: number };
         };
-        const imageUrl = falResult.images?.[0]?.url ?? falResult.image?.url;
+        const outputImage = falResult.images?.[0] ?? falResult.image;
+        const imageUrl = outputImage?.url;
+        const dimensions = typeof outputImage?.width === 'number' && typeof outputImage?.height === 'number'
+          && Number.isInteger(outputImage.width) && Number.isInteger(outputImage.height)
+          && outputImage.width > 0 && outputImage.height > 0
+          ? { width: outputImage.width, height: outputImage.height }
+          : {};
 
         if (!imageUrl) {
           return await failGeneration(supabase, user.id, requestId, 'FAL returned no image URL in the result.');
@@ -201,6 +207,7 @@ export async function GET(
             media_url: gcsRef,
             status: 'completed',
             fal_request_id: requestId,
+            ...dimensions,
             parameters: mergeFalBillingParameters(storedParameters, billing),
           })
           .eq('id', existingGeneration.id)

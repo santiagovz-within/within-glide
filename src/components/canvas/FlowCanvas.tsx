@@ -54,7 +54,7 @@ import {
   getSourceMediaType,
 } from './mediaOutputs';
 import type { NodeType, NodeData, ReferenceVideoNodeData, ImageGenNodeData, ImageToPromptNodeData, MediaInputNodeData, PromptNodeData, PromptTag, GenerationPromptSnapshot, VideoGenNodeData } from '@/types';
-import { getImageReferenceLimit } from '@/lib/api/models';
+import { getDefaultImageModel, getImageReferenceLimit } from '@/lib/api/models';
 import { reconcileMediaPromptTags, reconcilePositionalTags, reconcilePromptTags, remapCopiedPromptTags, getVideoFrameTaggableInputs } from '@/lib/promptTags';
 import { setPendingFile } from '@/lib/utils/pendingFiles';
 
@@ -88,7 +88,7 @@ const DEFAULT_NODE_DATA: Record<NodeType, NodeData> = {
   promptNode:         { prompt: '' },
   imageInputNode:     {},
   imageToPromptNode:  { status: 'idle' },
-  imageGenNode:       { model: 'nano-banana-2-1', aspectRatio: '1:1', resolution: '1K', numImages: 1, status: 'idle', inputImageUrls: [], imagePortCount: 0 },
+  imageGenNode:       { model: getDefaultImageModel().id, aspectRatio: '1:1', resolution: '1K', numImages: 1, status: 'idle', inputImageUrls: [], imagePortCount: 0 },
   musicGenNode:       { model: 'elevenlabs-music', duration: 30, numSounds: 1, outputFormat: 'mp3_44100_128', status: 'idle' },
   videoGenNode:       { model: 'wan-3-prime', aspectRatio: '16:9', duration: 5, status: 'idle' },
   referenceVideoNode: { model: 'wan-3-prime', aspectRatio: 'adaptive', referenceDuration: 5, videoResolution: '1080p', generateAudio: true, status: 'idle' },

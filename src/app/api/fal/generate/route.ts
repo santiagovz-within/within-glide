@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase/server';
 import { registerGenerationAttempt, type GenerationAttemptInput } from '@/lib/generationAttempt';
 import { fal } from '@fal-ai/client';
 import { buildReferenceVideoInput } from '@/lib/api/referenceVideo';
-import { FAL_MODELS } from '@/lib/api/models';
+import { FAL_MODELS, MODELS } from '@/lib/api/models';
 import { getFalStorageHeaders } from '@/lib/falStorage';
 import { describeFalError } from '@/lib/falErrors';
 import { getCustomImageSize, type FalPricingRule } from '@/lib/falPricing';
@@ -59,6 +59,15 @@ export async function POST(request: NextRequest) {
     const model = currentImageModel(requestedModel);
     const modelConfig = FAL_MODELS[model as keyof typeof FAL_MODELS];
     if (!modelConfig) return NextResponse.json({ error: 'Unknown model' }, { status: 400 });
+    if (model === 'nano-banana-3') {
+      if (typeof prompt !== 'string' || prompt.trim().length < 3 || prompt.length > 50_000) {
+        return NextResponse.json({ error: 'Nano Banana 3 prompts must be between 3 and 50,000 characters.' }, { status: 400 });
+      }
+      const config = MODELS[model];
+      if (!config.supportedAspectRatios.includes(aspectRatio) || !config.supportedResolutions.includes(resolution)) {
+        return NextResponse.json({ error: 'Invalid Nano Banana 3 aspect ratio or resolution.' }, { status: 400 });
+      }
+    }
     let draft: boolean;
     try {
       draft = validateSeedanceDraft(model, body.draft);
@@ -485,8 +494,10 @@ export async function POST(request: NextRequest) {
           reference_image_urls: referenceImageUrls,
           media_type: 'image',
           media_url: '',
-          width,
-          height,
+          // Nano Banana 3 tiers use pixel area, not a fixed long edge. Save
+          // exact dimensions from the result instead of displaying a guess.
+          width: model === 'nano-banana-3' ? null : width,
+          height: model === 'nano-banana-3' ? null : height,
           status: 'processing',
           fal_request_id: request_id,
         })

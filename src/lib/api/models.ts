@@ -8,6 +8,20 @@ import { LAYERIZE_ENDPOINT } from '@/lib/layerize';
 export const GOOGLE_IMAGE_MODELS: Record<string, string> = {};
 
 export const FAL_MODELS = {
+  'nano-banana-3': {
+    endpoint: 'google/nano-banana-3',
+    editEndpoint: 'google/nano-banana-3/edit',
+    usesAspectRatio: true,
+    supportsResolution: true,
+    editImageParam: 'image_urls',
+    // Keep the same application reference limit as the other Nano Banana models.
+    maxReferenceImages: 14,
+    // Token billing is documented, but output token counts per resolution are
+    // not. Use actual Fal billing instead of assuming the 2.1 token counts.
+    // https://fal.ai/models/google/nano-banana-3 (checked 2026-12-08)
+    pricing: undefined,
+    type: 'image' as const,
+  },
   'nano-banana-2-1': {
     endpoint: 'google/nano-banana-2.1',
     editEndpoint: 'google/nano-banana-2.1/edit',
@@ -379,6 +393,20 @@ export function getFalPricingEndpointIds(): string[] {
 }
 
 export const MODELS: Record<string, ModelConfig> = {
+  'nano-banana-3': {
+    id: 'nano-banana-3',
+    name: 'Nano Banana 3',
+    provider: 'fal',
+    type: 'image',
+    supportedAspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4', '4:5', '5:4', '3:2', '2:3', '21:9', '4:1', '1:4', '8:1', '1:8'],
+    supportedResolutions: ['1K', '2K', '4K', '8K'],
+    maxBatchSize: 1,
+    supportsImageInput: true,
+    supportsNegativePrompt: false,
+    estimatedTimeSeconds: 30,
+    maxReferenceImages: 14,
+    promptReference: { kind: 'plain', template: 'the {ordinal} image attached' },
+  },
   'nano-banana-2-1': {
     id: 'nano-banana-2-1',
     name: 'Nano Banana 2.1',
@@ -734,6 +762,7 @@ export const MODELS: Record<string, ModelConfig> = {
 
 export const IMAGE_MODELS = [
   MODELS['gpt-image-2-6'],
+  MODELS['nano-banana-3'],
   MODELS['nano-banana-2-1'],
   MODELS['seedream-5'],
   MODELS['nano-banana-2'],
@@ -799,7 +828,7 @@ export function getModel(id: string): ModelConfig | undefined {
 }
 
 export function getDefaultImageModel(): ModelConfig {
-  return MODELS['nano-banana-2-1'];
+  return MODELS['nano-banana-3'];
 }
 
 export function getDefaultVideoModel(): ModelConfig {
