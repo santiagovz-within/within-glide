@@ -16,10 +16,15 @@ export const FAL_MODELS = {
     editImageParam: 'image_urls',
     // Keep the same application reference limit as the other Nano Banana models.
     maxReferenceImages: 14,
-    // Token billing is documented, but output token counts per resolution are
-    // not. Use actual Fal billing instead of assuming the 2.1 token counts.
-    // https://fal.ai/models/google/nano-banana-3 (checked 2026-12-08)
-    pricing: undefined,
+    // Fal token rates + Google's published Nano Banana 3 output token counts,
+    // checked 2026-12-08. Reference inputs use an approximate 1K token budget;
+    // variable output text/thinking/search costs are excluded from estimates.
+    // https://fal.ai/models/google/nano-banana-3
+    // https://aistudio.google.com/docs/pricing#gemini-nano-banana-3
+    pricing: {
+      kind: 'image-tokens', inputUsdPerMillion: 1.764, outputUsdPerMillion: 35.294,
+      outputTokens: { '1K': 1120, '2K': 1680, '4K': 3780, '8K': 11340 }, referenceImageTokens: 1120,
+    },
     type: 'image' as const,
   },
   'nano-banana-2-1': {

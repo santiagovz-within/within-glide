@@ -61,7 +61,24 @@ test('Nano Banana 3 is the default immediately below GPT Image 2.6; existing mod
   assert.equal(models.MODELS['nano-banana-2-1'].name, 'Nano Banana 2.1');
   for (const endpoint of ['google/nano-banana-3', 'google/nano-banana-3/edit']) {
     assert.ok(models.getFalPricingEndpointIds().includes(endpoint));
-    assert.equal(pricing.estimateFalCost({ unitPrice: 1 }, models.getFalPricingRule(endpoint), { endpoint, resolution: '8K' }), null);
+  }
+});
+
+test('Nano Banana 3 estimates each resolution, references and batches using token rates, not $1 per image', () => {
+  for (const endpoint of ['google/nano-banana-3', 'google/nano-banana-3/edit']) {
+    const rule = models.getFalPricingRule(endpoint);
+    const unitPrice = { endpointId: endpoint, unitPrice: 1, unit: 'units', currency: 'USD' };
+    for (const [resolution, expected] of [['1K', 0.03970568], ['2K', 0.05947032], ['4K', 0.13358772], ['8K', 0.40041036]]) {
+      const input = { endpoint, resolution, prompt: 'a'.repeat(400) };
+      const cost = pricing.estimateFalCost(unitPrice, rule, input);
+      assert.ok(Math.abs(cost - expected) < 1e-9);
+      assert.equal(pricing.estimateFalCost(undefined, rule, input), cost);
+      const batch = pricing.estimateFalCost(unitPrice, rule, { ...input, referenceImageCount: 2, outputCount: 4 });
+      assert.ok(Math.abs(batch - (expected + 0.00395136) * 4) < 1e-9);
+      const longerPrompt = pricing.estimateFalCost(unitPrice, rule, { ...input, prompt: 'a'.repeat(4400) });
+      assert.ok(Math.abs(longerPrompt - cost - 0.001764) < 1e-9);
+    }
+    assert.equal(pricing.estimateFalCost(unitPrice, rule, { endpoint, resolution: '16K' }), null);
   }
 });
 

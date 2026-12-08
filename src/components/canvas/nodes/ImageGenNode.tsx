@@ -370,8 +370,8 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
         <span className={cn(glassStyles.glassContent, glassStyles.buttonContent)}>
           <Image src="/node-icons/icon-generate.svg" alt="" width={11} height={11} aria-hidden />
           {isGenerating ? 'Generating…' : 'Generate'}
-          <FalCostEstimate description={selectedModel === 'nano-banana-2-1'
-            ? 'Estimated USD cost from Fal token rates: output resolution, prompt length, and reference images. Excludes variable thinking and web-search tokens; actual cost may be higher.'
+          <FalCostEstimate description={['nano-banana-3', 'nano-banana-2-1'].includes(selectedModel)
+            ? 'Estimated USD cost based on output resolution and approximate prompt/reference image tokens. Excludes variable output text, thinking, and search costs; actual cost may be higher.'
             : undefined} input={pricingEndpoint ? {
             endpoint: pricingEndpoint,
             prompt: data.prompt ?? '',

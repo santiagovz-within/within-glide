@@ -108,10 +108,11 @@ function textContent(tree) {
   if (Array.isArray(tree)) return tree.map(textContent).join('');
   return tree?.props ? textContent(tree.props.children) : '';
 }
-function composer(model, { draftMode = false, cost = 1, references = [], mode = 'video' } = {}) {
+function composer(model, { draftMode = false, cost = 1, references = [], mode = 'video', numGenerations = 1, resolution = '1K' } = {}) {
   let submitted = 0;
   const states = [];
-  const settings = chat.normalizeChatSettings(mode, { ...defaults, model, draftMode });
+  const estimates = [];
+  const settings = chat.normalizeChatSettings(mode, { ...defaults, model, draftMode, numGenerations, resolution });
   const state = { mode, settings, prompt: 'A scene', referenceImages: references, isGenerating: false };
   const { ChatInput } = load('src/components/chat/ChatInput.tsx', {
     react: { useLayoutEffect() {}, useRef: () => ({ current: null }),
@@ -120,7 +121,7 @@ function composer(model, { draftMode = false, cost = 1, references = [], mode = 
     '@/lib/api/models': models,
     '@/lib/videoGenerationSettings': videoTools,
     '@/lib/utils/imageProcessing': {},
-    '@/lib/useFalCostEstimate': { useFalCostEstimateValue: () => cost },
+    '@/lib/useFalCostEstimate': { useFalCostEstimateValue: input => { estimates.push(input); return input ? cost : null; } },
     '@/lib/utils/cn': { cn: (...values) => values.filter(Boolean).join(' ') },
     '@/components/canvas/nodes/ModelSelect': { ModelSelect: 'ModelSelect' },
     '@/components/canvas/nodes/NodeSelect': { NodeSelect: 'NodeSelect' },
@@ -130,8 +131,22 @@ function composer(model, { draftMode = false, cost = 1, references = [], mode = 
     '@/components/canvas/nodes/ImageGenerationGlass.module.css': {}, './ImageVideo.module.css': {},
   });
   const tree = ChatInput({ onSubmit: () => { submitted++; } });
-  return { tree, elements: elements(tree), states, submissions: () => submitted };
+  return { tree, elements: elements(tree), states, estimates, submissions: () => submitted };
 }
+
+test('Nano Banana 3 composer displays estimates for text, reference edits and multiple images', () => {
+  for (const references of [[], ['first.png', '', 'second.png']]) {
+    const c = composer('nano-banana-3', { mode: 'image', references, numGenerations: 4, resolution: '8K', cost: 1.6 });
+    assert.deepEqual(c.estimates[0], {
+      endpoint: `google/nano-banana-3${references.length ? '/edit' : ''}`,
+      resolution: '8K', prompt: 'A scene', referenceImageCount: references.filter(Boolean).length, outputCount: 4,
+    });
+    assert.match(textContent(c.tree), /\$1\.60/);
+    assert.ok(c.elements.some(el => el.props?.title?.includes('actual cost may be higher')));
+  }
+  const many = composer('nano-banana-3', { mode: 'image', references: Array(15).fill('ref.png') });
+  assert.equal(many.estimates[0].referenceImageCount, 14);
+});
 
 test('composer lists the exact canvas video menu and offers draft, audio, and locked 480p controls', () => {
   const c = composer('seedance-2-5', { draftMode: true });

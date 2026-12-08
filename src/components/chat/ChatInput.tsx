@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Sparkles, Plus, Minus, ImagePlus, Image as ImageIcon, Video, X, AlertTriangle, Loader2, Timer, Maximize } from 'lucide-react';
 import { useChatStore } from '@/lib/stores/chatStore';
-import { IMAGE_MODELS, VIDEO_MODELS, MODELS } from '@/lib/api/models';
+import { FAL_MODELS, IMAGE_MODELS, VIDEO_MODELS, MODELS } from '@/lib/api/models';
 import { ACCEPTED_IMAGE_TYPES } from '@/lib/utils/constants';
 import { processImageFile } from '@/lib/utils/imageProcessing';
 import { getVideoGenerationSettings } from '@/lib/videoGenerationSettings';
@@ -46,10 +46,14 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
   const currentModel = MODELS[settings.model];
   const video = getVideoGenerationSettings({ ...settings, startFrameUrl: referenceImages[0] });
   const isSeedance = mode === 'video' && ['seedance-2', 'seedance-2-5'].includes(settings.model);
+  const imageReferenceCount = Math.min(referenceImages.filter(Boolean).length, currentModel?.maxReferenceImages ?? 14);
   const [confirmingCost, setConfirmingCost] = useState(false);
   const estimatedCost = useFalCostEstimateValue(mode === 'video' ? {
     endpoint: video.endpoint, aspectRatio: settings.aspectRatio, resolution: video.resolution,
     duration: video.duration, generateAudio: settings.generateAudio ?? true,
+  } : settings.model === 'nano-banana-3' ? {
+    endpoint: imageReferenceCount > 0 ? FAL_MODELS['nano-banana-3'].editEndpoint : FAL_MODELS['nano-banana-3'].endpoint,
+    resolution: settings.resolution, prompt, referenceImageCount: imageReferenceCount, outputCount: settings.numGenerations,
   } : null);
   const validAspects = currentModel?.supportedAspectRatios ?? [];
   const inputWarning = mode === 'video' && video.supportsEndFrame && referenceImages[1] && !referenceImages[0]
@@ -279,7 +283,9 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
             <span className={cn(glass.glassContent, styles.generateContent)}>
               {isGenerating ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
               {isGenerating ? 'Generating...' : mode === 'video' && video.draftMode ? 'Generate draft' : 'Generate'}
-              {mode === 'video' && estimatedCost !== null && <span>{formatFalCostEstimate(estimatedCost)}</span>}
+              {estimatedCost !== null && <span title={mode === 'image'
+                ? 'Estimated USD cost based on output resolution and approximate prompt/reference image tokens. Excludes variable output text, thinking, and search costs; actual cost may be higher.'
+                : undefined}>{formatFalCostEstimate(estimatedCost)}</span>}
             </span>
           </button>
         </div>
