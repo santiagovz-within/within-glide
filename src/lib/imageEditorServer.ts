@@ -191,10 +191,12 @@ export function validateEditorObject(value: unknown): DetectedEditorObject {
 /** Gemini boxes use [ymin,xmin,ymax,xmax], normalized to 0–1000. */
 export function parseDetectedObjects(text: string): DetectedEditorObject[] {
   let parsed;
-  try { parsed = JSON.parse(text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')); }
+  const trimmed = text.trim();
+  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  try { parsed = JSON.parse(fenced?.[1] ?? trimmed); }
   catch { throw new FlowClientError('The image analysis could not be read. Try again.', 502); }
   if (!Array.isArray(parsed?.objects)) throw new FlowClientError('No objects were found. Try analyzing again.', 502);
-  return parsed.objects.slice(0, 16).flatMap((item: { label?: unknown; description?: unknown; box?: unknown; point?: unknown }, index: number) => {
+  const objects = parsed.objects.slice(0, 16).flatMap((item: { label?: unknown; description?: unknown; box?: unknown; point?: unknown }, index: number) => {
     const box = item?.box as number[];
     if (!Array.isArray(box) || box.length !== 4 || box.some(n => !Number.isFinite(n))) return [];
     const [top, left, bottom, right] = box.map(n => Math.max(0, Math.min(1000, n)) / 10);
@@ -205,6 +207,8 @@ export function parseDetectedObjects(text: string): DetectedEditorObject[] {
     return [{ id: crypto.randomUUID(), label: item.label.trim().slice(0, 100), description: typeof item.description === 'string' ? item.description.slice(0, 500) : item.label.trim().slice(0, 100),
       color: COLORS[index % COLORS.length], outline: '', point: { x, y }, crop: { x: left, y: top, width: right - left, height: bottom - top } }];
   });
+  if (parsed.objects.length && !objects.length) throw new FlowClientError('The analysis did not contain usable object selections. Try again.', 502);
+  return objects;
 }
 
 export function samObjectInput(imageUrl: string, object: DetectedEditorObject, width: number, height: number) {

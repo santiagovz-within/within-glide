@@ -103,6 +103,79 @@ test('analysis validates boxes and returns safe percent coordinates with an inte
   assert.equal(input.apply_mask,false);
 });
 
+test('analysis accepts whitespace-wrapped JSON fences without repairing incomplete JSON', () => {
+  const json=JSON.stringify({objects:[{label:'Shirt',description:'Blue shirt',box:[200,100,700,800],point:[400,600]}]});
+  assert.equal(helper.parseDetectedObjects(`\n  \uFEFF\n\`\`\`JSON\n${json}\n\`\`\`\n `)[0].label,'Shirt');
+  for (const invalid of ['',json.slice(0,-1),`Here are the objects: ${json}`]) {
+    assert.throws(()=>helper.parseDetectedObjects(invalid),/could not be read/);
+  }
+});
+
+test('analysis enforces its schema and retries empty, truncated and malformed responses only once',async()=>{
+  const {analyzeEditorImage}=load('src/lib/imageEditorAnalysis.ts',{'@/lib/gcs':gcs,'./gcs':gcs});
+  const {GenerateContentResponse}=require('@google/genai');
+  const json=JSON.stringify({objects:[{label:'Shirt',description:'Blue shirt',box:[200,100,700,800],point:[400,600]}]});
+  const complete={text:json,candidates:[{finishReason:'STOP'}]};
+  const thoughtOnly=Object.assign(new GenerateContentResponse(),{candidates:[{finishReason:'STOP',content:{parts:[{text:'private reasoning',thought:true}]}}]});
+  const oldWarn=console.warn,warnings=[];console.warn=(...args)=>warnings.push(args);
+  try {
+    for(const first of [thoughtOnly,{text:json},{text:'{"objects":',candidates:[{finishReason:'MAX_TOKENS'}]},{text:json,candidates:[{finishReason:'MAX_TOKENS'}]},{text:'not JSON',candidates:[{finishReason:'STOP'}]},{text:'{"objects":[{"label":"Invalid","box":[0,0,0,0]}]}',candidates:[{finishReason:'STOP'}]}]) {
+      const calls=[];
+      const result=await analyzeEditorImage({models:{generateContent:async input=>{calls.push(input);return calls.length===1?first:complete;}}},Buffer.from('private image'));
+      assert.equal(result[0].label,'Shirt');assert.equal(calls.length,2);
+      const config=calls[0].config;
+      assert.equal(config.responseMimeType,'application/json');
+      assert.deepEqual(config.responseJsonSchema.required,['objects']);
+      const objects=config.responseJsonSchema.properties.objects;
+      assert.equal(objects.maxItems,16);
+      assert.deepEqual(objects.items.required,['label','description','box','point']);
+      assert.equal(objects.items.properties.box.minItems,4);assert.equal(objects.items.properties.box.maxItems,4);
+      assert.equal(objects.items.properties.point.minItems,2);assert.equal(objects.items.properties.point.maxItems,2);
+      assert.equal(config.thinkingConfig.thinkingLevel,'LOW');assert.equal(config.temperature,undefined);
+      assert.ok(calls[1].config.maxOutputTokens>config.maxOutputTokens);
+    }
+    let calls=0;
+    await assert.rejects(analyzeEditorImage({models:{generateContent:async()=>{calls++;return {text:''};}}},Buffer.alloc(0)),error=>error.status===502&&/incomplete response/.test(error.message));
+    assert.equal(calls,2);
+    const diagnostic=JSON.stringify(warnings);
+    assert.ok(!diagnostic.includes('private reasoning'));assert.ok(!diagnostic.includes('private image'));assert.ok(!diagnostic.includes('Blue shirt'));
+  } finally { console.warn=oldWarn; }
+});
+
+test('analysis never retries blocked responses, complete empty results, or provider errors',async()=>{
+  const {analyzeEditorImage}=load('src/lib/imageEditorAnalysis.ts',{'@/lib/gcs':gcs,'./gcs':gcs});
+  const oldWarn=console.warn;console.warn=()=>{};
+  try {
+    for(const response of [{promptFeedback:{blockReason:'SAFETY'}},{candidates:[{finishReason:'SAFETY'}]},{text:'{"objects":[]}',candidates:[{finishReason:'STOP'}]}]) {
+      let calls=0;
+      await assert.rejects(analyzeEditorImage({models:{generateContent:async()=>{calls++;return response;}}},Buffer.alloc(0)),error=>error.status===422);
+      assert.equal(calls,1);
+    }
+    let calls=0;
+    await assert.rejects(analyzeEditorImage({models:{generateContent:async()=>{calls++;throw new Error('Provider unavailable');}}},Buffer.alloc(0)),/Provider unavailable/);
+    assert.equal(calls,1);
+  } finally { console.warn=oldWarn; }
+});
+
+test('authenticated analysis route sends an image and structured schema to Gemini and returns selectable objects',async()=>{
+  const calls=[],harness=dbHarness();
+  const setup=routes(harness,{'@google/genai':{ThinkingLevel:{LOW:'LOW'},GoogleGenAI:class {models={generateContent:async input=>{
+    calls.push(input);return {text:JSON.stringify({objects:[{label:'Shirt',description:'Blue shirt',box:[200,100,700,800],point:[400,600]}]}),candidates:[{finishReason:'STOP'}]};
+  }};}}});
+  const route=load('src/app/api/image-editor/analyze/route.ts',setup.dependencies);
+  const previousFetch=globalThis.fetch,previousKey=process.env.GOOGLE_AI_API_KEY;
+  const source=await solid(32,24,'blue');
+  globalThis.fetch=async()=>new Response(source);process.env.GOOGLE_AI_API_KEY='test-only';
+  try {
+    const response=await route.POST({json:async()=>({sourceId,nodeId,imageUrl:original})});
+    assert.equal(response.status,200,await response.clone().text());
+    const result=await response.json();assert.equal(result.width,32);assert.equal(result.height,24);
+    assert.equal(result.objects[0].label,'Shirt');assert.deepEqual(result.objects[0].point,{x:60,y:40});
+    assert.equal(calls.length,1);assert.equal(calls[0].config.responseJsonSchema.properties.objects.type,'array');
+    assert.equal(calls[0].contents[0].parts[0].inlineData.mimeType,'image/jpeg');
+  } finally { globalThis.fetch=previousFetch;if(previousKey===undefined)delete process.env.GOOGLE_AI_API_KEY;else process.env.GOOGLE_AI_API_KEY=previousKey; }
+});
+
 test('selection tokens cannot be tampered, replayed for another source/user, or used after expiry', () => {
   const scope = { userId,sourceId,nodeId,imageUrl:original };
   const token = selection();
