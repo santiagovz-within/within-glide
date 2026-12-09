@@ -34,17 +34,17 @@
 .rail button span { font-size:9px; letter-spacing:.015em; }
 .rail button[aria-pressed=true] { background:#ffffff14; color:#fff; }
 .rail button:hover:not(:disabled) { background:#ffffff0b; }
-.sidebar { align-self:center; max-height:calc(100% - 48px); overflow-y:auto; scrollbar-width:thin; scrollbar-color:#ffffff20 transparent; padding:15px 10px 30px 8px; animation:panelIn .35s ease; }
+.sidebar { align-self:center; min-width:0; max-width:100%; max-height:calc(100% - 48px); overflow-x:hidden; overflow-y:auto; scrollbar-width:thin; scrollbar-color:#ffffff20 transparent; padding:15px 10px 30px 8px; animation:panelIn .35s ease; }
 .sidebar h2 { font-size:21px; font-weight:400; margin:0; letter-spacing:-.035em; }
 .panelHeading { display:flex; justify-content:space-between; align-items:center; padding-right:8px; }
 .panelHeading>span { font-size:11px; color:#c2b8ac; }
 .panelHelp { font-size:12px; color:#bcb6ae; line-height:1.65; margin:13px 0 24px; max-width:300px; }
-.objectList { display:grid; gap:8px; }
-.objectCard { display:flex; align-items:center; gap:13px; width:100%; min-height:82px; padding:6px 12px 6px 6px; border-radius:16px; text-align:left; background:#ffffff0e !important; border:1px solid #ffffff05 !important; }
+.objectList { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; gap:8px; }
+.objectCard { display:flex; align-items:center; gap:13px; width:100%; min-width:0; max-width:100%; min-height:82px; padding:6px 12px 6px 6px; border-radius:16px; text-align:left; background:#ffffff0e !important; border:1px solid #ffffff05 !important; }
 .objectCard:hover,.objectCard:focus-visible { background:#ffffff1a !important; border-color:#ffffff21 !important; transform:translateX(2px); }
 .objectThumb { height:68px; width:68px; flex-shrink:0; overflow:hidden; border-radius:12px; background:#c0b3a0; }
 .objectCopy { flex:1; min-width:0; }
-.objectCopy strong { font-size:13px; font-weight:400; display:block; margin:0 0 5px; }
+.objectCopy strong { font-size:13px; font-weight:400; display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; margin:0 0 5px; }
 .objectCopy>span { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:11px; color:#c3bdb5; line-height:1.4; }
 .objectCopy i { display:block; width:6px; height:6px; border-radius:50%; margin-top:6px; }
 .objectCard>svg { color:#a49c91; flex-shrink:0; }
