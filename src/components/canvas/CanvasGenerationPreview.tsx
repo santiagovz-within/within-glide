@@ -10,6 +10,11 @@ import type { Generation, MediaType } from '@/types';
 
 type OpenPreview = (url: string, type: MediaType) => void;
 const PreviewContext = createContext<OpenPreview | null>(null);
+const CanvasReadOnlyContext = createContext(false);
+
+export function useCanvasReadOnly() {
+  return useContext(CanvasReadOnlyContext);
+}
 
 export function useCanvasGenerationPreview() {
   return useContext(PreviewContext);
@@ -111,6 +116,7 @@ export function CanvasGenerationPreviewProvider({ children, readOnly = false }: 
   }, [selection]);
 
   return (
+    <CanvasReadOnlyContext.Provider value={readOnly}>
     <PreviewContext.Provider value={openPreview}>
       {children}
       {selection && createPortal(
@@ -127,5 +133,6 @@ export function CanvasGenerationPreviewProvider({ children, readOnly = false }: 
         document.body,
       )}
     </PreviewContext.Provider>
+    </CanvasReadOnlyContext.Provider>
   );
 }

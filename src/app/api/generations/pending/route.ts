@@ -154,6 +154,9 @@ async function recover(trackedJobs: TrackedJob[]) {
     pending.sort((a, b) => a.created_at.localeCompare(b.created_at));
 
     const generations = (pending ?? []).flatMap((generation) => {
+      // Object edits have their own versions and recovery lifecycle. They must
+      // never become a new generation batch or replace its active requests.
+      if (generation.parameters?.operation === 'image-edit') return [];
       const flow = flowMap.get(generation.source_id as string);
       const flowData = flow?.flow_data as FlowData | undefined;
       const node = flowData?.nodes?.find((candidate) => candidate.id === generation.node_id);

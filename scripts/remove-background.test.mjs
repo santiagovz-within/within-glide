@@ -10,7 +10,9 @@ function load(path, dependencies = {}) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   });
   const loaded = { exports: {} };
-  new Function('require', 'module', 'exports', outputText)(name => name in dependencies ? dependencies[name] : require(name), loaded, loaded.exports);
+  new Function('require', 'module', 'exports', outputText)(name => name in dependencies ? dependencies[name]
+    : name === '@/lib/imageEdits' ? load('src/lib/imageEdits.ts')
+    : name === '@/lib/utils/mediaUtils' ? load('src/lib/utils/mediaUtils.ts') : require(name), loaded, loaded.exports);
   return loaded.exports;
 }
 

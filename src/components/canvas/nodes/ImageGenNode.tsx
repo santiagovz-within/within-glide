@@ -5,12 +5,13 @@ import { GenerationPreview } from './GenerationPreview';
 import { useGenerationHistoryPrompt } from '@/lib/useGenerationHistoryPrompt';
 
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
-import { Aperture, Download, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
+import { Aperture, Download, ChevronLeft, ChevronRight, RefreshCw, Pencil, Star } from 'lucide-react';
 import { SendToFigmaButton } from './SendToFigmaButton';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { downloadAllFromUrls, downloadFromUrl } from '@/lib/utils/download';
 import { CanvasImage } from '@/components/canvas/CanvasMedia';
+import { useCanvasReadOnly } from '@/components/canvas/CanvasGenerationPreview';
 import { NodeWrapper } from './NodeWrapper';
 import { GenerationFailureOverlay, RegenerateGate } from './GenerationFailure';
 import { imageReferencePortCount } from '../imageReferenceInputs';
@@ -40,12 +41,15 @@ import { cn } from '@/lib/utils/cn';
 import glassStyles from './ImageGenerationGlass.module.css';
 import { AspectRatioGlyph } from './AspectRatioGlyph';
 import FalCostEstimate from './FalCostEstimate';
+import { EDITED_IMAGE_COLOR, hasImageEdits, resolveEditedImageUrl } from '@/lib/imageEdits';
+import { ImageEditorEntry } from '../image-editor/ImageEditorEntry';
 
 const REF_ROW_HEIGHT = 29;
 const ROW_GAP = 10;
 const GLASS_PERFORMANCE_NODE_THRESHOLD = 20;
 
 export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGenNodeData }) {
+  const readOnly = useCanvasReadOnly();
   const currentFlow = useFlowStore((state) => state.currentFlow);
   const usePerformanceGlass = useFlowStore(
     (state) => state.nodes.length > GLASS_PERFORMANCE_NODE_THRESHOLD
@@ -54,6 +58,7 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
   const isGenerating = useGenerationStore((state) => !!state.jobs[activeJobId]);
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadingImageIndex, setDownloadingImageIndex] = useState<number | null>(null);
+  const [editingOriginal, setEditingOriginal] = useState<string>();
   const storeEdges = useFlowStore((state) => state.edges);
   const promptEdge = storeEdges.find(edge => edge.target === id && edge.targetHandle === 'prompt');
   const singleReferenceEdge = storeEdges.find(edge => edge.target === id && edge.targetHandle === 'reference_image');
@@ -308,13 +313,17 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
   const isShowingActiveGeneration = generationSlots.length > 0
     && (isGenerating || data.status === 'processing' || data.status === 'error' || hasPendingRequests);
   const hasActiveSlotRequests = isGenerating || data.status === 'processing' || hasPendingRequests;
-  const previewSlots: Array<string | null> = isShowingActiveGeneration
+  const originalPreviewSlots: Array<string | null> = isShowingActiveGeneration
     ? generationSlots
     : displayImages;
+  // Keep generation batches immutable. Every use of a result (preview, download,
+  // Figma, and connected outputs) resolves its own edit history by original URL.
+  const previewSlots = originalPreviewSlots.map(url => url ? resolveEditedImageUrl(data.imageEdits, url) : null);
   const downloadableImages = previewSlots.filter((url): url is string => !!url);
   const hasFailure = data.status === 'error';
-  const batchAlreadySaved = hasFailure && downloadableImages.length > 0
-    && preserveImageBatch(genHistory, downloadableImages) === genHistory;
+  const originalBatchImages = originalPreviewSlots.filter((url): url is string => !!url);
+  const batchAlreadySaved = hasFailure && originalBatchImages.length > 0
+    && preserveImageBatch(genHistory, originalBatchImages) === genHistory;
   const displayVersion = isShowingActiveGeneration ? genHistory.length + (batchAlreadySaved ? 0 : 1) : histIdx + 1;
   const previewAspectRatio = data.aspectRatio.replace(':', ' / ');
 
@@ -730,7 +739,8 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
               style={{
                 aspectRatio: previewAspectRatio,
                 borderRadius: 8,
-                border: '1px solid rgba(255,255,255,0.08)',
+                border: `1px solid ${originalPreviewSlots[i] && hasImageEdits(data.imageEdits, originalPreviewSlots[i]!)
+                  ? EDITED_IMAGE_COLOR : 'rgba(255,255,255,0.08)'}`,
                 overflow: 'hidden',
                 background: 'var(--color-bg-surface)',
               }}
@@ -751,6 +761,32 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
                       className="w-full h-full object-cover nodrag"
                       fill
                     />
+                    {hasImageEdits(data.imageEdits, originalPreviewSlots[i]!) && (
+                      <span
+                        className="absolute top-2 left-2 pointer-events-none"
+                        title="Edited image"
+                        aria-label="Image has been edited"
+                        style={{ color: EDITED_IMAGE_COLOR, zIndex: 2, filter: 'drop-shadow(0 1px 3px rgba(0,0,0,0.5))' }}
+                      >
+                        <Star size={15} fill="currentColor" strokeWidth={0} aria-hidden />
+                      </span>
+                    )}
+                    {!readOnly && <button
+                      type="button"
+                      onPointerDown={event => event.stopPropagation()}
+                      onMouseDown={event => event.stopPropagation()}
+                      onClick={event => { event.stopPropagation(); setEditingOriginal(originalPreviewSlots[i]!); }}
+                      className="absolute bottom-2 flex items-center justify-center nodrag nopan transition-opacity hover:opacity-80 active:opacity-60"
+                      style={{
+                        right: 42, width: 28, height: 28, borderRadius: 6,
+                        background: '#fff', color: '#111', pointerEvents: 'auto', zIndex: 2,
+                        boxShadow: '0 2px 10px rgba(0,0,0,0.28)',
+                      }}
+                      title={`Edit image ${i + 1}`}
+                      aria-label={`Edit image ${i + 1}`}
+                    >
+                      <Pencil size={13} aria-hidden style={{ pointerEvents: 'none' }} />
+                    </button>}
                     <button
                       type="button"
                       onClick={() => handleImageDownload(url, i)}
@@ -815,6 +851,10 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
         <Handle type="source" position={Position.Right} id="image" isConnectable={false}
           style={{ opacity: 0, pointerEvents: 'none', right: -44, width: 36, height: 36,
             top: outputTops[0] ?? '50%', transform: 'translateY(-50%)' }} />
+      )}
+      {editingOriginal && !readOnly && (
+        <ImageEditorEntry nodeId={id} originalImageUrl={editingOriginal}
+          model={modelConfig?.name ?? selectedModel} onClose={() => setEditingOriginal(undefined)} />
       )}
     </NodeWrapper>
   );

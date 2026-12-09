@@ -199,7 +199,7 @@ function modifyNodeHarness() {
     './FalCostEstimate': { __esModule: true, default: 'CostEstimate' },
     './TypedHandle': { TypedHandle: 'TypedHandle', PORT_COLORS: { video: '#fff', image: '#fff' } },
   };
-  for (const name of ['GenerationPreview', 'SendToFigmaButton', 'NodeWrapper', 'ModelSelect', 'NodeSelect', 'SourceThumbnails', 'LayerizePanel']) {
+  for (const name of ['GenerationPreview', 'SendToFigmaButton', 'NodeWrapper', 'ModelSelect', 'NodeSelect', 'SourceThumbnails', 'LayerizePanel', 'MaskGenPanel']) {
     dependencies[`./${name}`] = { [name]: name };
   }
   const { ModifyNode } = load('src/components/canvas/nodes/ModifyNode.tsx', dependencies);

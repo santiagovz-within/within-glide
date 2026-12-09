@@ -1,0 +1,138 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useFlowStore } from '@/lib/stores/flowStore';
+import { canonicalizeGcsUrl, resolveGcsRefs, resolveMediaUrl } from '@/lib/utils/mediaUtils';
+import { uploadImageRefToStorage } from '@/lib/utils/uploadImage';
+import { getImageEditHistory, ORIGINAL_IMAGE_VERSION_ID } from '@/lib/imageEdits';
+import { recoverImageEdits, setNodeImageEditFavorite, submitImageEdit, useImageEditJobs } from '@/lib/imageEditTracker';
+import type { ImageGenNodeData } from '@/types';
+import { ImageEditorPreview } from './ImageEditorPreview';
+import type { EditorAnalysis, EditorEditRequest, EditorObject, EditorSelection, ImageEditorVersion } from './types';
+
+const EMPTY_VERSIONS: never[] = [];
+
+async function postEditor<T>(path: string, body: unknown, signal: AbortSignal): Promise<T> {
+  const response = await fetch(`/api/image-editor/${path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal,
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || `Image ${path} failed. Please try again.`);
+  return result as T;
+}
+
+/** Connects the editor presentation to saved canvas state and queue recovery. */
+export function ImageEditor({ nodeId, originalImageUrl, model, onClose }: {
+  nodeId: string; originalImageUrl: string; model: string; onClose: () => void;
+}) {
+  const flowId = useFlowStore(state => state.currentFlow?.id);
+  const histories = useFlowStore(state => (state.nodes.find(node => node.id === nodeId)?.data as ImageGenNodeData | undefined)?.imageEdits);
+  const history = getImageEditHistory(histories, originalImageUrl);
+  const savedVersions = history?.versions ?? EMPTY_VERSIONS;
+  const jobs = useImageEditJobs(flowId, nodeId, originalImageUrl);
+  const [signed, setSigned] = useState<Map<string, string>>(new Map());
+  const [hostError, setHostError] = useState('');
+  const [status, setStatus] = useState('');
+  const analysisCache = useRef(new Map<string, EditorAnalysis>());
+  const selectionCache = useRef(new Map<string, { result: EditorSelection; createdAt: number }>());
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+
+  const imageUrls = useMemo(() => [originalImageUrl, ...savedVersions.map(version => version.imageUrl)], [originalImageUrl, savedVersions]);
+  useEffect(() => {
+    let cancelled = false;
+    void resolveGcsRefs(imageUrls).then(values => {
+      if (!cancelled) setSigned(values);
+    }).catch(error => { if (!cancelled) setHostError(error instanceof Error ? error.message : 'Could not load image versions.'); });
+    return () => { cancelled = true; };
+  }, [imageUrls]);
+
+  const displayUrl = (url: string) => signed.get(url) ?? (url.startsWith('gcs:') ? '' : url);
+  const versions: ImageEditorVersion[] = [
+    { id: ORIGINAL_IMAGE_VERSION_ID, label: 'Original', imageUrl: displayUrl(originalImageUrl), prompt: '', createdAt: '', colors: {} },
+    ...savedVersions.map((version, index) => ({ ...version, label: `Edit ${index + 1}`, imageUrl: displayUrl(version.imageUrl), colors: {} })),
+  ];
+
+  const requireFlow = useCallback(() => {
+    if (!flowId || useFlowStore.getState().currentFlow?.id !== flowId) throw new Error('Save this flow before editing an image.');
+    if (!useFlowStore.getState().nodes.some(node => node.id === nodeId)) throw new Error('The image node is no longer on this canvas.');
+    return flowId;
+  }, [flowId, nodeId]);
+
+  const sourceForVersion = useCallback((versionId: string) => {
+    if (versionId === ORIGINAL_IMAGE_VERSION_ID) return originalImageUrl;
+    const data = useFlowStore.getState().nodes.find(node => node.id === nodeId)?.data as ImageGenNodeData | undefined;
+    const version = getImageEditHistory(data?.imageEdits, originalImageUrl)?.versions.find(item => item.id === versionId);
+    if (!version) throw new Error('This image version is no longer available. Reopen the editor.');
+    return version.imageUrl;
+  }, [nodeId, originalImageUrl]);
+
+  const analyze = useCallback(async (version: ImageEditorVersion, signal: AbortSignal): Promise<EditorAnalysis> => {
+    const sourceId = requireFlow();
+    const imageUrl = sourceForVersion(version.id);
+    const key = canonicalizeGcsUrl(imageUrl);
+    const cached = analysisCache.current.get(key);
+    if (cached) return cached;
+    const result = await postEditor<EditorAnalysis>('analyze', { sourceId, nodeId, imageUrl: await resolveMediaUrl(imageUrl) }, signal);
+    if (!signal.aborted) analysisCache.current.set(key, result);
+    return result;
+  }, [requireFlow, sourceForVersion, nodeId]);
+
+  const selectObject = useCallback(async (version: ImageEditorVersion, object: EditorObject, signal: AbortSignal): Promise<EditorSelection> => {
+    const sourceId = requireFlow();
+    const imageUrl = sourceForVersion(version.id);
+    const key = `${canonicalizeGcsUrl(imageUrl)}:${object.id}`;
+    const cached = selectionCache.current.get(key);
+    if (cached && Date.now() - cached.createdAt < 5 * 60_000) return cached.result;
+    const result = await postEditor<EditorSelection>('segment', { sourceId, nodeId, imageUrl: await resolveMediaUrl(imageUrl), object }, signal);
+    if (!signal.aborted) selectionCache.current.set(key, { result, createdAt: Date.now() });
+    return result;
+  }, [requireFlow, sourceForVersion, nodeId]);
+
+  const createVersion = useCallback(async (edit: EditorEditRequest) => {
+    const sourceId = requireFlow();
+    if (!edit.selection) throw new Error('Select an object before generating an edit.');
+    const imageUrl = sourceForVersion(edit.baseVersionId);
+    setHostError('');
+    try {
+      let referenceImageUrl: string | undefined;
+      if (edit.referenceFile) {
+        setStatus('Uploading your reference…');
+        referenceImageUrl = await uploadImageRefToStorage(edit.referenceFile);
+      }
+      if (mounted.current) setStatus('Generating your edit…');
+      const result = await submitImageEdit({
+        sourceId, nodeId, originalImageUrl, imageUrl, baseVersionId: edit.baseVersionId,
+        prompt: edit.prompt, selectionToken: edit.selection.selectionToken, referenceImageUrl,
+      });
+      return result.id;
+    } catch (error) {
+      selectionCache.current.delete(`${canonicalizeGcsUrl(imageUrl)}:${edit.objectId}`);
+      throw error;
+    } finally { if (mounted.current) setStatus(''); }
+  }, [requireFlow, sourceForVersion, nodeId, originalImageUrl]);
+
+  function favorite(versionId?: string) {
+    try { setNodeImageEditFavorite(requireFlow(), nodeId, originalImageUrl, versionId); setHostError(''); }
+    catch (error) { setHostError(error instanceof Error ? error.message : 'Could not favorite this version.'); }
+  }
+
+  function retryRecovery() {
+    try {
+      const sourceId = requireFlow();
+      setHostError('');
+      void recoverImageEdits(sourceId).catch(error => {
+        if (mounted.current) setHostError(error instanceof Error ? error.message : 'Could not check edit status.');
+      });
+      void resolveGcsRefs(imageUrls).then(values => { if (mounted.current) setSigned(values); }).catch(() => {});
+    } catch (error) { setHostError(error instanceof Error ? error.message : 'Could not check edit status.'); }
+  }
+
+  return <ImageEditorPreview
+    asset={{ id: canonicalizeGcsUrl(originalImageUrl), title: 'Generated image', model, originalUrl: displayUrl(originalImageUrl), objects: [] }}
+    versions={versions} favoriteId={history?.favoriteVersionId} previewMode={false}
+    onAnalyze={analyze} onSelectObject={selectObject} onCreateVersion={createVersion}
+    onFavorite={favorite} onClose={onClose} pending={jobs.pending} statusMessage={status}
+    recoveryError={hostError || jobs.error} onRetryRecovery={retryRecovery}
+  />;
+}

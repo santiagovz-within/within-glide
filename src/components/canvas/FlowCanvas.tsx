@@ -20,6 +20,7 @@ import '@xyflow/react/dist/style.css';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useFlowStore } from '@/lib/stores/flowStore';
 import { createCanvasHistory, getCanvasHistoryAction } from '@/lib/canvasHistory';
+import { startImageEditRecovery } from '@/lib/imageEditTracker';
 import { useMediaLodStore } from '@/lib/stores/mediaLodStore';
 import { useThemeStore } from '@/lib/stores/themeStore';
 import { PromptNode } from './nodes/PromptNode';
@@ -93,7 +94,7 @@ const DEFAULT_NODE_DATA: Record<NodeType, NodeData> = {
   videoGenNode:       { model: 'wan-3-prime', aspectRatio: '16:9', duration: 5, status: 'idle' },
   referenceVideoNode: { model: 'wan-3-prime', aspectRatio: 'adaptive', referenceDuration: 5, videoResolution: '1080p', generateAudio: true, status: 'idle' },
   upscaleNode:        { model: 'seedvr2', scaleFactor: 2, status: 'idle' },
-  modifyNode:         { model: 'nano-banana-2', aspectRatio: '1:1', resolution: '1K', status: 'idle' },
+  modifyNode:         { model: 'nano-banana-3', mode: 'mask', aspectRatio: '1:1', resolution: '1K', status: 'idle' },
   selectNode:         {},
   outputNode:         {},
   galleryOutputNode:  {},
@@ -125,6 +126,7 @@ const PASTE_CLEAR_FIELDS = new Set([
   'outputImageUrl', 'outputVideoUrl',
   'inputImageUrl',
   'generatedImages', 'generatedAudios',
+  'imageEdits',
   'generationSlots',
   'pendingRequests',
   'startFrameUrl', 'endFrameUrl',
@@ -175,6 +177,10 @@ interface FlowCanvasProps {
 
 export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId = null }: FlowCanvasProps) {
   const { nodes, edges, onNodesChange, onEdgesChange, onConnect, addNode, updateNodeData, setNodes } = useFlowStore();
+  const flowId = useFlowStore(state => state.currentFlow?.id);
+  useEffect(() => {
+    if (flowId && !readOnly) return startImageEditRecovery(flowId);
+  }, [flowId, readOnly]);
   const theme = useThemeStore((s) => s.theme);
   const allowedTypes = isTestUser ? (['mediaInputNode', 'videoToGifNode'] as import('@/types').NodeType[]) : undefined;
   const { screenToFlowPosition, fitView } = useReactFlow();
@@ -853,11 +859,11 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
     [updateNodeData]
   );
 
-  // Resolve indexed outputs on load, partial completion, regeneration and history
-  // changes, including clearing a target when its chosen slot is unavailable.
+  // Resolve outputs on load, completion, generation history and image-edit
+  // favorites, including clearing a target when its chosen slot is unavailable.
   useEffect(() => {
     for (const edge of edges) {
-      if (getImageOutputIndex(edge.sourceHandle) === null) continue;
+      if (getImageOutputIndex(edge.sourceHandle) === null && edge.sourceHandle !== 'image') continue;
       const source = nodes.find((node) => node.id === edge.source);
       if (source?.type !== 'imageGenNode') continue;
       propagateImageToTarget(source.id, edge, getNodeMediaUrls(source, 'image', edge.sourceHandle)[0] ?? null);

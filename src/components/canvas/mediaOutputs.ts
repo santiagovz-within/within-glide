@@ -17,6 +17,7 @@ import type {
   VideoUpscaleNodeData,
 } from '@/types';
 import { PORT_TYPE_MAP } from './nodes/TypedHandle';
+import { resolveEditedImageUrl } from '@/lib/imageEdits';
 
 export type CanvasMediaType = 'image' | 'video' | 'audio';
 
@@ -105,14 +106,14 @@ export function getNodeMediaUrls(
       case 'imageGenNode': {
         const data = node.data as ImageGenNodeData;
         const index = getImageOutputIndex(sourceHandle);
-        if (index === null) return data.generatedImages ?? [];
+        if (index === null) return (data.generatedImages ?? []).map(url => resolveEditedImageUrl(data.imageEdits, url));
         // Pending/failed batches keep holes. Never let a later success slide
         // into an earlier image's connector while requests finish out of order.
         const slots = data.generationSlots?.length &&
           (data.status === 'processing' || data.status === 'error' || data.pendingRequests?.length)
           ? data.generationSlots : data.generatedImages;
         const url = slots?.[index];
-        return url ? [url] : [];
+        return url ? [resolveEditedImageUrl(data.imageEdits, url)] : [];
       }
       case 'upscaleNode':
         return [(node.data as UpscaleNodeData).outputImageUrl].filter(Boolean) as string[];

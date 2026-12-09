@@ -303,6 +303,20 @@ function pendingRoute(db) {
     '@/lib/generationReconciliation': load('src/lib/generationReconciliation.ts'),
   });
 }
+test('object edit requests never enter ordinary image-batch recovery', async () => {
+  const flow = { id: 'flow', title: 'Flow', user_id: 'user', flow_data: { nodes: [{
+    id: 'node', type: 'imageGenNode', data: { status: 'processing',
+      pendingRequests: [{ requestId: 'image-edit-request', endpoint: 'google/nano-banana-3/edit' }],
+    },
+  }] } };
+  const generation = row({ source_type: 'canvas', source_id: 'flow', node_id: 'node',
+    fal_request_id: 'image-edit-request', model: 'nano-banana-3', media_type: 'image',
+    parameters: { operation: 'image-edit', endpoint: 'google/nano-banana-3/edit' },
+  });
+  const response = await pendingRoute(database({ flows: [flow], generations: [generation] })).GET();
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).generations, []);
+});
 test('recovery API includes multi-day jobs, saved terminal results and pages beyond 500; excludes deleted/finished/other-user nodes', async () => {
   const flows = [], generations = [];
   for (let i = 0; i < 501; i++) {

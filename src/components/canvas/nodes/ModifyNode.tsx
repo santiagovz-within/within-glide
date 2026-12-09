@@ -3,7 +3,7 @@
 import { GenerationPreview } from './GenerationPreview';
 
 import { Position, type NodeProps } from '@xyflow/react';
-import { Sliders, Download, AlertTriangle } from 'lucide-react';
+import { Sliders, Download } from 'lucide-react';
 import Image from 'next/image';
 import { SendToFigmaButton } from './SendToFigmaButton';
 import { downloadFromUrl } from '@/lib/utils/download';
@@ -11,11 +11,9 @@ import { playSuccessSound } from '@/lib/utils/sound';
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { NodeWrapper } from './NodeWrapper';
 import { TypedHandle, PORT_COLORS } from './TypedHandle';
-import { ModelSelect } from './ModelSelect';
 import { NodeSelect } from './NodeSelect';
 import { SourceThumbnails } from './SourceThumbnails';
 import { useFlowStore } from '@/lib/stores/flowStore';
-import { ASPECT_RATIOS, RESOLUTIONS } from '@/lib/utils/constants';
 import { cssAspectRatio, nearestAspectRatio } from '@/lib/utils/aspectRatio';
 import type {
   ModifyNodeData, ImageGenNodeData, ImageInputNodeData, UpscaleNodeData, MediaInputNodeData,
@@ -26,19 +24,13 @@ import { CanvasImage, CanvasVideo } from '@/components/canvas/CanvasMedia';
 import { CanvasNodeFocusContext } from '@/components/canvas/mediaFocus';
 import { cn } from '@/lib/utils/cn';
 import glassStyles from './ImageGenerationGlass.module.css';
-import { FAL_MODELS, FAL_NODE_ENDPOINTS } from '@/lib/api/models';
+import { FAL_NODE_ENDPOINTS } from '@/lib/api/models';
 import FalCostEstimate from './FalCostEstimate';
 import { LayerizePanel } from './LayerizePanel';
+import { MaskGenPanel } from './MaskGenPanel';
 import { VIDEO_OUTPAINT_MODELS, VIDEO_OUTPAINT_ANCHORS, getVideoOutpaintSettings, videoOutpaintPlacement, buildVideoOutpaintInput, type VideoOutpaintAnchor } from '@/lib/api/videoOutpaint';
 
 // ── Constants ──────────────────────────────────────────────────────────────────
-
-const MODIFY_MODELS = [
-  { id: 'seedream-5',      name: 'Seedream 5 Pro Edit' },
-  { id: 'nano-banana-2',   name: 'Nano Banana 2 Edit' },
-  { id: 'nano-banana-pro', name: 'Nano Banana Pro Edit' },
-  { id: 'qwen-image-3',    name: 'Qwen Image 3.0 Edit' },
-];
 
 const CANVAS_MAX_W = 260;
 const CANVAS_MAX_H = 268;
@@ -464,7 +456,6 @@ export function ModifyNode({ data, selected, id }: NodeProps & { data: ModifyNod
   const isGeneratingRef = useRef(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const promptSectionRef = useRef<HTMLDivElement>(null);
-  const promptTextareaRef = useRef<HTMLTextAreaElement>(null);
   const outpaintPromptRef = useRef<HTMLTextAreaElement>(null);
   const imageSlotRef = useRef<HTMLDivElement>(null);
   const [promptHandleTop, setPromptHandleTop] = useState(50);
@@ -473,7 +464,7 @@ export function ModifyNode({ data, selected, id }: NodeProps & { data: ModifyNod
   const [videoMetadata, setVideoMetadata] = useState<{ url: string; width: number; height: number; duration: number } | null>(null);
   const prevInputMediaTypeRef = useRef<'image' | 'video' | null>(null);
 
-  const mode         = data.mode ?? 'prompt';
+  const mode = !data.mode || data.mode === 'prompt' ? 'mask' : data.mode;
   const expandTop    = (data.expandTop    as number) ?? 0;
   const expandRight  = (data.expandRight  as number) ?? 0;
   const expandBottom = (data.expandBottom as number) ?? 0;
@@ -627,28 +618,28 @@ export function ModifyNode({ data, selected, id }: NodeProps & { data: ModifyNod
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [derivedResolution]);
 
-  useEffect(() => {
-    if (availableImages.length === 0) setSelectedIndex(0);
-  }, [availableImages.length]);
-
-  useEffect(() => {
-    if (promptTextareaRef.current) autoResize(promptTextareaRef.current);
-  }, [data.prompt]);
-
   useLayoutEffect(() => {
     if (outpaintPromptRef.current) autoResize(outpaintPromptRef.current);
   });
 
   useLayoutEffect(() => {
-    if (promptSectionRef.current) {
-      const el = promptSectionRef.current;
-      setPromptHandleTop(el.offsetTop + el.offsetHeight / 2);
+    function measure() {
+      if (promptSectionRef.current) {
+        const el = promptSectionRef.current;
+        setPromptHandleTop(el.offsetTop + el.offsetHeight / 2);
+      }
+      if (imageSlotRef.current) {
+        const el = imageSlotRef.current;
+        setImageHandleTop(el.offsetTop + el.offsetHeight / 2);
+      }
     }
-    if (imageSlotRef.current) {
-      const el = imageSlotRef.current;
-      setImageHandleTop(el.offsetTop + el.offsetHeight / 2);
+    measure();
+    const observer = new ResizeObserver(measure);
+    for (const el of [promptSectionRef.current?.parentElement, imageSlotRef.current?.parentElement]) {
+      if (el) observer.observe(el);
     }
-  });
+    return () => observer.disconnect();
+  }, [mode, inputMediaType, selectedImage]);
 
 
   function handleExpandChange(updates: Partial<Record<'top' | 'right' | 'bottom' | 'left', number>>) {
@@ -695,103 +686,6 @@ export function ModifyNode({ data, selected, id }: NodeProps & { data: ModifyNod
     const outputWidth = measuredNaturalSize.w + expandLeft + expandRight;
     const outputHeight = measuredNaturalSize.h + expandTop + expandBottom;
     return Math.abs(outputWidth / outputHeight - ratio) < 0.005;
-  }
-
-  // ── Image: Prompt generate ─────────────────────────────────────────────────
-
-  function completeModify(imageUrl: string) {
-    updateData({
-      outputImageUrl: imageUrl,
-      status: 'completed',
-      errorMessage: undefined,
-      pendingRequestId: undefined,
-      pendingEndpoint: undefined,
-    });
-    playSuccessSound();
-    document.dispatchEvent(new CustomEvent('node:image-propagate', {
-      detail: { sourceNodeId: id, imageUrl },
-    }));
-  }
-
-  // Queue-backed edit models (Seedream) return a request ID instead of an image.
-  async function pollForEditResult(requestId: string, endpoint: string): Promise<string> {
-    for (let attempt = 0; attempt < 200; attempt++) {
-      let terminalError: string | undefined;
-      try {
-        const res = await fetch(
-          `/api/fal/status/${requestId}?endpoint=${encodeURIComponent(endpoint)}&mediaType=image`
-        );
-        if (res.ok) {
-          const result = await res.json();
-          if (result.status === 'completed' && result.mediaUrls?.[0]) return result.mediaUrls[0];
-          if (result.status === 'failed') terminalError = result.error ?? 'FAL reported that the edit failed.';
-        }
-      } catch {
-        // Transient status errors are retried until the polling timeout.
-      }
-      if (terminalError) throw new Error(terminalError);
-      await new Promise((resolve) => setTimeout(resolve, 3000));
-    }
-    throw new Error('Timed out while retrieving the modified image. Use "Check status on FAL" to resume.');
-  }
-
-  async function handlePromptGenerate() {
-    if (isGenerating || !selectedImage) return;
-    setIsGenerating(true);
-    updateData({ status: 'processing', errorMessage: undefined, pendingRequestId: undefined, pendingEndpoint: undefined });
-
-    const aspectRatio = data.aspectRatio ?? '1:1';
-    const resolution  = data.resolution  ?? '1K';
-    useFlowStore.getState().consumeGcsOnlyEligibility();
-
-    try {
-      const res    = await fetch('/api/fal/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: data.model, prompt: data.prompt ?? '',
-          aspectRatio, resolution, numImages: 1,
-          referenceImageUrls: [selectedImage],
-          sourceType: 'canvas',
-          sourceId: useFlowStore.getState().currentFlow?.id,
-          nodeId: id,
-        }),
-      });
-      const result = await res.json();
-
-      if (!res.ok) {
-        throw new Error(result.details ?? result.error ?? `Server error ${res.status}`);
-      }
-
-      const queued = result.requests?.[0] ?? (result.requestId ? { requestId: result.requestId, endpoint: result.endpoint } : undefined);
-
-      if (result.mediaUrls?.[0]) {
-        completeModify(result.mediaUrls[0]);
-      } else if (queued?.requestId && queued.endpoint) {
-        updateData({ pendingRequestId: queued.requestId, pendingEndpoint: queued.endpoint });
-        completeModify(await pollForEditResult(queued.requestId, queued.endpoint));
-      } else {
-        throw new Error(result.details ?? result.error ?? 'Image generation failed — no output returned.');
-      }
-    } catch (err) {
-      updateData({ status: 'error', errorMessage: err instanceof Error ? err.message : 'Network error — check your connection.' });
-    } finally {
-      setIsGenerating(false);
-    }
-  }
-
-  async function resumeEditPolling() {
-    const { pendingRequestId, pendingEndpoint } = data;
-    if (!pendingRequestId || !pendingEndpoint || isGenerating) return;
-    setIsGenerating(true);
-    updateData({ status: 'processing', errorMessage: undefined });
-    try {
-      completeModify(await pollForEditResult(pendingRequestId, pendingEndpoint));
-    } catch (err) {
-      updateData({ status: 'error', errorMessage: err instanceof Error ? err.message : 'Could not retrieve the modified image.' });
-    } finally {
-      setIsGenerating(false);
-    }
   }
 
   // ── Image: Expand generate ─────────────────────────────────────────────────
@@ -932,9 +826,10 @@ export function ModifyNode({ data, selected, id }: NodeProps & { data: ModifyNod
     ? `${resizePlan.outputW} × ${resizePlan.outputH}px${resizePlan.needsResize ? ' (scaled to fit)' : ''}`
     : null;
 
-  const inputPortType  = inputMediaType === 'video' ? 'video' : inputMediaType === 'image' || mode === 'layerize' ? 'image' : 'neutral';
+  const hasMaskSource = mode === 'mask' && !!data.maskOriginalUrl;
+  const inputPortType  = inputMediaType === 'video' ? 'video' : inputMediaType === 'image' || hasMaskSource || mode === 'layerize' ? 'image' : 'neutral';
   const outputHandleId = inputMediaType === 'video' ? 'video' : 'image';
-  const outputPortType = inputMediaType === 'video' ? 'video' : inputMediaType === 'image' || mode === 'layerize' ? 'image' : 'neutral';
+  const outputPortType = inputMediaType === 'video' ? 'video' : inputMediaType === 'image' || hasMaskSource || mode === 'layerize' ? 'image' : 'neutral';
   const accentColor    = inputMediaType === 'video' ? PORT_COLORS.video : PORT_COLORS.image;
 
   const { model: outpaintModel, aspectRatio: outpaintAspect, resolution: outpaintResolution } = getVideoOutpaintSettings(data);
@@ -956,20 +851,7 @@ export function ModifyNode({ data, selected, id }: NodeProps & { data: ModifyNod
     catch (error) { return error instanceof Error ? error.message : 'Invalid video settings.'; }
   })();
   const hasVideoOutput     = inputMediaType === 'video' && !!data.outputVideoUrl;
-  const hasPendingEditRequest = !!data.pendingRequestId && !!data.pendingEndpoint;
-  const promptModelConfig = FAL_MODELS[data.model as keyof typeof FAL_MODELS];
-  const promptPricingEndpoint = promptModelConfig && 'editEndpoint' in promptModelConfig
-    ? promptModelConfig.editEndpoint
-    : null;
-  const imagePricingInput = mode === 'prompt'
-    ? promptPricingEndpoint
-      ? {
-          endpoint: promptPricingEndpoint,
-          aspectRatio: data.aspectRatio ?? '1:1',
-          resolution: data.resolution ?? '1K',
-        }
-      : null
-    : resizePlan
+  const imagePricingInput = resizePlan
       ? {
           endpoint: FAL_NODE_ENDPOINTS.imageOutpaint.endpoint,
           inputMedia: { width: resizePlan.sourceW, height: resizePlan.sourceH },
@@ -1032,7 +914,7 @@ export function ModifyNode({ data, selected, id }: NodeProps & { data: ModifyNod
       ) : (
         <>
           <button
-            onClick={mode === 'prompt' ? handlePromptGenerate : handleExpandGenerate}
+            onClick={handleExpandGenerate}
             disabled={isGenerating || !hasImage || (mode === 'expand' && (!hasExpansion || !measuredNaturalSize))}
             className={cn(
               glassStyles.glassSurface,
@@ -1043,29 +925,10 @@ export function ModifyNode({ data, selected, id }: NodeProps & { data: ModifyNod
           >
             <span className={cn(glassStyles.glassContent, glassStyles.buttonContent)}>
               <Image src="/node-icons/icon-generate.svg" alt="" width={11} height={11} aria-hidden />
-              {mode === 'prompt'
-                ? (isGenerating ? 'Modifying…' : 'Modify')
-                : (isGenerating ? 'Expanding…' : 'Expand')
-              }
+              {isGenerating ? 'Expanding…' : 'Expand'}
               <FalCostEstimate input={imagePricingInput} />
             </span>
           </button>
-          {hasPendingEditRequest && !isGenerating && (
-            <button
-              onClick={resumeEditPolling}
-              className={cn(
-                glassStyles.glassSurface,
-                glassStyles.button,
-                glassStyles.buttonDanger,
-                'nodrag transition-opacity hover:opacity-80',
-              )}
-            >
-              <span className={cn(glassStyles.glassContent, glassStyles.buttonContent)}>
-                <AlertTriangle size={12} />
-                Check status on FAL
-              </span>
-            </button>
-          )}
           {data.outputImageUrl && (
             <div className={glassStyles.footerSecondary}>
               <button
@@ -1102,10 +965,10 @@ export function ModifyNode({ data, selected, id }: NodeProps & { data: ModifyNod
       accentColor={accentColor}
       titlePosition="outside"
       appearance="imageGenerationGlass"
-      footer={mode === 'layerize' && inputMediaType !== 'video' ? undefined : footer}
+      footer={(mode === 'layerize' || mode === 'mask') && inputMediaType !== 'video' ? undefined : footer}
     >
       {/* Handles */}
-      {inputMediaType === 'image' && mode === 'prompt' && (
+      {(inputMediaType === 'image' || hasMaskSource) && mode === 'mask' && (
         <TypedHandle
           type="target"
           position={Position.Left}
@@ -1125,7 +988,7 @@ export function ModifyNode({ data, selected, id }: NodeProps & { data: ModifyNod
       />
 
       {/* ── No input ── */}
-      {inputMediaType === null && mode !== 'layerize' && (
+      {inputMediaType === null && mode !== 'layerize' && mode !== 'mask' && (
         <div ref={imageSlotRef} className={glassStyles.emptyState}>
           Connect an image or video
         </div>
@@ -1137,15 +1000,15 @@ export function ModifyNode({ data, selected, id }: NodeProps & { data: ModifyNod
           {/* Mode toggle */}
           <div className={cn(glassStyles.glassSurface, glassStyles.segmented, 'nodrag')}>
             <span className={cn(glassStyles.glassContent, 'flex w-full gap-[3px]')}>
-              {(['prompt', 'layerize', 'expand'] as const).map((m) => (
+              {(['mask', 'layerize', 'expand'] as const).map((m) => (
                 <button
                   key={m}
                   className={cn(glassStyles.segment, mode === m && glassStyles.segmentActive, 'nodrag')}
-                  disabled={isGenerating || (mode === 'layerize' && data.status === 'processing')}
+                  disabled={isGenerating || ((mode === 'layerize' || mode === 'mask') && data.status === 'processing')}
                   aria-pressed={mode === m}
                   onClick={() => updateData({ mode: m })}
                 >
-                  {m === 'prompt' ? 'Prompt' : m === 'layerize' ? 'Layerize' : 'Expand'}
+                  {m === 'mask' ? 'Mask Gen' : m === 'layerize' ? 'Layerize' : 'Expand'}
                 </button>
               ))}
             </span>
@@ -1160,74 +1023,12 @@ export function ModifyNode({ data, selected, id }: NodeProps & { data: ModifyNod
             </>
           )}
 
-          {/* ── Prompt mode ── */}
-          {mode === 'prompt' && inputMediaType === 'image' && (
+          {mode === 'mask' && (
             <>
-              <div
-                ref={promptSectionRef}
-                className={cn(glassStyles.glassSurface, glassStyles.promptSection, glassStyles.promptSurface)}
-              >
-                {data.promptConnected ? (
-                  <div className={cn(glassStyles.glassContent, glassStyles.connectedPrompt)}>
-                    Prompt connected
-                  </div>
-                ) : (
-                  <textarea
-                    ref={promptTextareaRef}
-                    className={cn(glassStyles.glassContent, glassStyles.promptContent, 'outline-none nodrag')}
-                    rows={2}
-                    placeholder="Describe the changes…"
-                    value={data.prompt ?? ''}
-                    onChange={(e) => { autoResize(e.target); updateData({ prompt: e.target.value }); }}
-                  />
-                )}
-              </div>
-
-              <div
-                ref={imageSlotRef}
-                className={cn(
-                  glassStyles.glassSurface,
-                  glassStyles.connector,
-                  hasImage ? glassStyles.connectorActive : glassStyles.connectorInactive,
-                )}
-              >
-                <span className={glassStyles.glassContent}>Source Image</span>
-              </div>
-
-              {availableImages.length > 1 && (
-                <SourceThumbnails
-                  images={availableImages}
-                  selectedIndex={safeIndex}
-                  aspect={thumbnailAspect}
-                  onSelect={setSelectedIndex}
-                />
-              )}
-
-              <ModelSelect options={MODIFY_MODELS} value={data.model} onChange={(v) => updateData({ model: v })} />
-
-              <div className={glassStyles.grid2}>
-                <div className={glassStyles.field}>
-                  <span className={glassStyles.microLabel}>Aspect</span>
-                  <NodeSelect options={ASPECT_RATIOS.map(r => r.value)} value={data.aspectRatio ?? '1:1'} onChange={(v) => updateData({ aspectRatio: v })} />
-                </div>
-                <div className={glassStyles.field}>
-                  <span className={glassStyles.microLabel}>Resolution</span>
-                  <NodeSelect options={RESOLUTIONS.map(r => r.value)} value={data.resolution ?? '1K'} onChange={(v) => updateData({ resolution: v })} />
-                </div>
-              </div>
-
-              <GenerationPreview
-                pending={isGenerating || data.status === 'processing'}
-                failed={data.status === 'error'}
-                resultSrc={data.outputImageUrl}
-                aspectRatio={thumbnailAspect}
-              >
-                {data.outputImageUrl && (
-                  <div className={glassStyles.mediaFrame}>
-                    <CanvasImage src={data.outputImageUrl} preview alt="Modified" className="w-full block nodrag" style={{ height: 'auto' }} />
-                  </div>
-                )}
-              </GenerationPreview>
+              {availableImages.length > 1 && <SourceThumbnails images={availableImages} selectedIndex={safeIndex}
+                aspect={thumbnailAspect} onSelect={setSelectedIndex} />}
+              <MaskGenPanel id={id} data={data} connectedImage={selectedImage}
+                sourceSlotRef={imageSlotRef} promptSlotRef={promptSectionRef} />
             </>
           )}
 

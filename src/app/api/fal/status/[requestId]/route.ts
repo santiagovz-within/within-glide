@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import type { MaskCompositeSource } from '@/lib/maskGenerationServer';
 import { createClient } from '@/lib/supabase/server';
 import { ApiError, fal } from '@fal-ai/client';
 import { musicFileType } from '@/lib/api/music';
@@ -163,7 +164,7 @@ export async function GET(
         };
         const outputImage = falResult.images?.[0] ?? falResult.image;
         const imageUrl = outputImage?.url;
-        const dimensions = typeof outputImage?.width === 'number' && typeof outputImage?.height === 'number'
+        let dimensions = typeof outputImage?.width === 'number' && typeof outputImage?.height === 'number'
           && Number.isInteger(outputImage.width) && Number.isInteger(outputImage.height)
           && outputImage.width > 0 && outputImage.height > 0
           ? { width: outputImage.width, height: outputImage.height }
@@ -188,10 +189,17 @@ export async function GET(
           }
           throw new Error(`Could not download completed FAL image (${imageRes.status}).`);
         }
-        const imageBuffer = await imageRes.arrayBuffer();
+        let imageBuffer: Buffer = Buffer.from(await imageRes.arrayBuffer());
+        const maskComposite = (storedParameters as { maskComposite?: MaskCompositeSource } | null)?.maskComposite;
+        if (maskComposite) {
+          const { finishMaskImage } = await import('@/lib/maskGenerationServer');
+          const masked = await finishMaskImage(imageBuffer, maskComposite);
+          imageBuffer = masked.buffer;
+          dimensions = { width: masked.width, height: masked.height };
+        }
         // Preserve GIF bytes and extension even if the CDN responds as octet-stream.
-        const signature = Buffer.from(imageBuffer).subarray(0, 6).toString('ascii');
-        const contentType = signature === 'GIF87a' || signature === 'GIF89a'
+        const signature = imageBuffer.subarray(0, 6).toString('ascii');
+        const contentType = maskComposite ? 'image/png' : signature === 'GIF87a' || signature === 'GIF89a'
           ? 'image/gif'
           : falResult.images?.[0]?.content_type ?? falResult.image?.content_type
             ?? imageRes.headers.get('content-type') ?? 'image/jpeg';

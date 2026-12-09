@@ -209,6 +209,8 @@ export interface ImageGenNodeData extends Record<string, unknown> {
   inputImageUrls?: string[];
   imagePortCount?: number;
   generatedImages?: string[];
+  /** Object edits are attached to originals, independent of generation batches. */
+  imageEdits?: import('@/lib/imageEdits').ImageEditHistory[];
   generationSlots?: Array<string | null>;
   generationHistory?: string[][];
   /** Parallel to generationHistory; null means an older prompt has not been loaded. */
@@ -356,7 +358,12 @@ export interface VideoToGifNodeData extends Record<string, unknown> {
 
 export interface ModifyNodeData extends Record<string, unknown> {
   model: string;
-  mode?: 'prompt' | 'layerize' | 'expand';
+  mode?: 'prompt' | 'mask' | 'layerize' | 'expand';
+  maskOriginalUrl?: string;
+  maskVersions?: import('@/lib/maskGeneration').MaskVersion[];
+  maskSelectedVersionId?: string;
+  maskDraft?: { baseImageUrl: string; drawing: import('@/lib/maskGeneration').MaskDrawing };
+  maskPending?: boolean;
   layerizeInputUrl?: string;
   layerizeSourceUrl?: string;
   layerizeLayers?: import('@/lib/layerize').EditableLayer[];

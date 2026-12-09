@@ -1,0 +1,288 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { test } from 'node:test';
+import ts from 'typescript';
+const require = createRequire(import.meta.url);
+const sharp = require('sharp');
+function load(file, dependencies = {}, cache = new Map()) {
+  file = path.normalize(file);
+  if (cache.has(file)) return cache.get(file).exports;
+  const { outputText } = ts.transpileModule(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+  });
+  const loaded = { exports: {} };
+  cache.set(file, loaded);
+  new Function('require', 'module', 'exports', outputText)(name => {
+    if (name in dependencies) return dependencies[name];
+    if (name === 'server-only') return {};
+    if (name.startsWith('@/')) return load(`src/${name.slice(2)}.ts`, dependencies, cache);
+    if (name.startsWith('.')) return load(path.join(path.dirname(file), `${name}.ts`), dependencies, cache);
+    return require(name);
+  }, loaded, loaded.exports);
+  return loaded.exports;
+}
+const userId = '11111111-1111-4111-8111-111111111111';
+const sourceId = '22222222-2222-4222-8222-222222222222';
+const versionId = '33333333-3333-4333-8333-333333333333';
+const nodeId = 'image-node';
+const original = `gcs:${userId}/original.png`;
+const maskRef = `gcs:${userId}/image-editor/selection-mask.png`;
+const signed = ref => `https://storage.googleapis.com/within-glide/${ref.replace(/^gcs:/, '')}?X-Goog-Signature=test`;
+const gcs = { signGcsRef: async ref => signed(ref), getSignedReadUrl: async ref => signed(ref), uploadToGCS: async (_, key) => `gcs:${key}` };
+const helper = load('src/lib/imageEditorServer.ts', { '@/lib/gcs': gcs, './gcs': gcs });
+const processing = load('src/lib/maskGenerationServer.ts', { './gcs': gcs });
+const object = { id: 'object', label: 'Shirt', description: 'The blue shirt', point: { x: 50, y: 50 }, crop: { x: 25, y: 25, width: 50, height: 50 }, color: '#ffc9d9', outline: '' };
+process.env.IMAGE_EDITOR_SIGNING_SECRET = 'test-only-image-editor-signing-secret';
+const selection = () => helper.signEditorSelection({ userId, sourceId, nodeId, imageUrl: original, maskRef, width: 32, height: 24,
+  objectId: object.id, objectLabel: object.label, expiresAt: Date.now() + 3600000 });
+const solid = (width, height, background) => sharp({ create: { width, height, channels: 4, background } }).png().toBuffer();
+
+function dbHarness({ authenticated = true, owned = true, saved = [original], generations = [], failRequestSave = false } = {}) {
+  const rows = generations.map(row => ({ user_id: userId, source_type: 'canvas', source_id: sourceId, node_id: nodeId, ...row }));
+  const inserts = [], updates = [], selects = [];
+  const db = { auth: { getUser: async () => ({ data: { user: authenticated ? { id: userId } : null } }) }, from(table) {
+    const filters = []; let selection = '', update, range;
+    const matches = row => filters.every(([k, v]) => k === 'parameters->>operation' ? row.parameters?.operation === v : row[k] === v);
+    const query = {
+      select(value) { selection = value; selects.push([table, value]); return query; },
+      eq(k, v) { filters.push([k, v]); return query; }, is(k,v) { filters.push([k,v]); return query; },
+      order() { return query; }, range(a,b) { range = [a,b]; return query; },
+      update(value) { update = value; updates.push(value); return query; },
+      insert(value) { inserts.push(value); rows.push({ fal_request_id: null, ...value }); return Promise.resolve({ error: null }); },
+      async maybeSingle() {
+        if (table === 'flows') {
+          assert.ok(['client_id','flow_data'].includes(selection), `Unexpected flows column ${selection}`);
+          return { data: owned ? { client_id: 'client', flow_data: { nodes: [{ id: nodeId, type: 'imageGenNode', data: { generatedImages: saved } }] } } : null };
+        }
+        return { data: rows.find(matches) ?? null };
+      },
+      then(resolve, reject) {
+        if (update) {
+          if (failRequestSave && update.fal_request_id) return Promise.resolve({ error: { message: 'temporarily unavailable' } }).then(resolve,reject);
+          rows.filter(matches).forEach(row => Object.assign(row,update));
+          return Promise.resolve({ error: null }).then(resolve,reject);
+        }
+        const found = rows.filter(matches);
+        return Promise.resolve({ data: range ? found.slice(range[0],range[1]+1) : found, error: null }).then(resolve,reject);
+      },
+    };
+    return query;
+  } };
+  return { db, rows, inserts, updates, selects, restoreRequestSaves() { failRequestSave = false; } };
+}
+
+function routes(harness, overrides = {}) {
+  const submitted = [], uploads = [], signedFields = [];
+  const dependencies = {
+    'next/server': { NextResponse: { json: Response.json } },
+    '@/lib/supabase/server': { createClient: async () => harness.db },
+    '@/lib/gcs': { ...gcs, uploadToGCS: async (bytes,key,mime) => { uploads.push({ bytes,key,mime }); return `gcs:${key}`; } },
+    './gcs': gcs,
+    '@/lib/falStorage': { getFalStorageHeaders: async () => ({ 'X-Test': 'private' }) },
+    '@/lib/flowMedia': { signFlowMediaUrl: async value => { signedFields.push(value); return signed(value); } },
+    '@fal-ai/client': { fal: { config() {}, queue: { submit: async (endpoint, options) => { submitted.push({ endpoint,...options }); return { request_id: 'request-1' }; } } }, ApiError: class extends Error {}, ValidationError: class extends Error {} },
+    ...overrides,
+  };
+  return { route: load('src/app/api/image-editor/edit/route.ts',dependencies), dependencies, submitted, uploads, signedFields };
+}
+
+test('analysis validates boxes and returns safe percent coordinates with an interior point', () => {
+  const objects = helper.parseDetectedObjects(JSON.stringify({ objects: [
+    { label: 'Shirt', description: 'Blue shirt', box: [200,100,700,800], point: [400,600] },
+    { label: 'Invalid', box: [200,100,100,800] },
+  ] }));
+  assert.equal(objects.length,1);
+  assert.deepEqual(objects[0].crop,{ x:10,y:20,width:70,height:50 });
+  assert.deepEqual(objects[0].point,{ x:60,y:40 });
+  assert.throws(() => helper.validateEditorObject({ ...object, point:{x:NaN,y:0} }), /invalid/);
+  const input = helper.samObjectInput('image',object,200,100);
+  assert.deepEqual(input.point_prompts,[{x:100,y:50,label:1}]);
+  assert.deepEqual(input.box_prompts,[{x_min:50,y_min:25,x_max:150,y_max:75}]);
+  assert.equal(input.apply_mask,false);
+});
+
+test('selection tokens cannot be tampered, replayed for another source/user, or used after expiry', () => {
+  const scope = { userId,sourceId,nodeId,imageUrl:original };
+  const token = selection();
+  assert.equal(helper.verifyEditorSelection(token,scope).maskRef,maskRef);
+  assert.throws(() => helper.verifyEditorSelection(`${token.slice(0,-5)}wrong`,scope), /invalid/);
+  assert.throws(() => helper.verifyEditorSelection(token,{...scope,imageUrl:`gcs:${userId}/other.png`}), /changed/);
+  assert.throws(() => helper.verifyEditorSelection(token,{...scope,userId:'another-user'}), /changed/);
+  const expired = helper.signEditorSelection({...helper.verifyEditorSelection(token,scope),expiresAt:Date.now()-1});
+  assert.throws(() => helper.verifyEditorSelection(expired,scope), /changed/);
+});
+
+test('ownership checks use flow_data.nodes and reject unrelated bucket images before signing/fetching', async () => {
+  const harness = dbHarness();
+  const refs = await helper.requireEditorImages(harness.db,userId,sourceId,nodeId,[original]);
+  assert.equal(refs[0].ref,original);
+  assert.ok(harness.selects.some(([table,column]) => table==='flows'&&column==='flow_data'));
+  await assert.rejects(helper.requireEditorImages(harness.db,userId,sourceId,nodeId,[`gcs:${userId}/unrelated.png`]), /does not belong/);
+  await assert.rejects(helper.requireEditorImages(dbHarness({owned:false}).db,userId,sourceId,nodeId,[original]), /Flow not found/);
+  const foreign = 'gcs:other-user/private.png';
+  await assert.rejects(helper.requireEditorImages(dbHarness({saved:[foreign]}).db,userId,sourceId,nodeId,[foreign]), /your account/);
+  await assert.rejects(helper.resolveEditorReference('gcs:other-user/private.png',userId), /Upload/);
+});
+
+test('alpha segmentation masks become binary masks and unselected RGBA bytes remain exact', async () => {
+  const maskPixels = Buffer.alloc(32*24*4);
+  for (let y=6;y<18;y++) for(let x=8;x<24;x++) maskPixels[(y*32+x)*4+3]=255;
+  const alphaMask = await sharp(maskPixels,{raw:{width:32,height:24,channels:4}}).png().toBuffer();
+  const normalized = await helper.normalizeObjectMask(alphaMask,32,24);
+  assert.equal(normalized.pixels[0],0);assert.equal(normalized.pixels[12*32+16],255);
+  const source = await solid(32,24,{r:60,g:100,b:140,alpha:.4});
+  const prepared = await processing.prepareBinaryMaskImages(source,normalized.mask);
+  assert.equal((await sharp(prepared.workingSource).metadata()).hasAlpha,false);
+  const result = await processing.compositeMaskPixels(prepared.original,prepared.mask,await solid(512,512,'red'),prepared.work);
+  const before = await sharp(prepared.original).ensureAlpha().raw().toBuffer();
+  const after = await sharp(result.buffer).ensureAlpha().raw().toBuffer();
+  for(let i=0;i<normalized.pixels.length;i++) if(normalized.pixels[i]===0) assert.deepEqual(after.subarray(i*4,i*4+4),before.subarray(i*4,i*4+4));
+  await assert.rejects(processing.prepareBinaryMaskImages(source,await solid(16,16,'white')), /dimensions/);
+  await assert.rejects(helper.normalizeObjectMask(await solid(32,24,'black'),32,24), /No object pixels/);
+});
+
+test('unauthenticated edit/analyze/segment requests never reach paid providers', async () => {
+  const harness = dbHarness({authenticated:false});
+  const setup = routes(harness);
+  for(const file of ['edit','analyze','segment']) {
+    const route = load(`src/app/api/image-editor/${file}/route.ts`,setup.dependencies);
+    const response = await route.POST({json:async()=>({})});
+    assert.equal(response.status,401);
+  }
+  assert.equal(setup.submitted.length,0);
+});
+
+test('segmentation keeps a valid candidate when another returned mask is empty or unsafe',async()=>{
+  const harness=dbHarness();let calls=0;
+  const setup=routes(harness,{'@fal-ai/client':{fal:{config(){},subscribe:async(endpoint,{input})=>{
+    calls++;assert.equal(endpoint,'fal-ai/sam-3/image');assert.equal(input.point_prompts[0].label,1);
+    assert.equal(input.apply_mask,false);
+    return {data:{masks:[{url:'https://fal.media/empty.png'},{url:'https://fal.media/selected.png'},{url:'http://localhost/private'}]}};
+  }},ApiError:class extends Error {},ValidationError:class extends Error {}}});
+  const route=load('src/app/api/image-editor/segment/route.ts',setup.dependencies);
+  const source=await solid(32,24,'blue'),empty=await solid(32,24,'black'),selected=await solid(32,24,'white');
+  const oldFetch=globalThis.fetch;
+  globalThis.fetch=async url=>new Response(String(url).includes('empty.png')?empty:String(url).includes('selected.png')?selected:source);
+  try {
+    const response=await route.POST({json:async()=>({sourceId,nodeId,imageUrl:original,object})});
+    assert.equal(response.status,200,await response.clone().text());
+    const result=await response.json();assert.equal(result.width,32);assert.equal(result.height,24);
+    const selection=helper.verifyEditorSelection(result.selectionToken,{userId,sourceId,nodeId,imageUrl:original});
+    assert.equal(selection.objectLabel,'Shirt');assert.ok(selection.maskRef.endsWith('-mask.png'));
+    assert.equal(calls,1);
+    const maskUpload=setup.uploads.find(item=>item.key.endsWith('-mask.png'));
+    assert.deepEqual((await sharp(maskUpload.bytes).metadata()).width,32);
+  } finally {globalThis.fetch=oldFetch;}
+});
+
+test('object edits reserve a record and use mask_url with an opaque matched source; retries never queue twice', async () => {
+  const harness = dbHarness();
+  const setup = routes(harness);
+  const source = await solid(32,24,'blue');
+  const mask = await solid(32,24,'white');
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async url => new Response(String(url).includes('selection-mask')?mask:source);
+  const payload = {sourceId,nodeId,versionId,imageUrl:original,originalImageUrl:original,prompt:'Make the shirt red',selectionToken:selection()};
+  try {
+    const response = await setup.route.POST({json:async()=>payload});
+    assert.equal(response.status,200,await response.clone().text());
+    const result=await response.json();
+    assert.equal(result.requestId,'request-1');assert.ok(result.recoveryReceipt);
+    assert.equal(setup.submitted.length,1);
+    const input=setup.submitted[0].input;
+    assert.equal(setup.submitted[0].endpoint,'google/nano-banana-3/edit');
+    assert.ok(input.mask_url.includes('-working-mask.png'));
+    assert.equal(input.mask_image_url,undefined);
+    assert.equal(input.image_urls.length,1);
+    const saved=harness.inserts[0];
+    assert.equal(saved.parameters.operation,'image-edit');
+    assert.equal(saved.parameters.imageEditVersion.originalImageUrl,original);
+    assert.equal(saved.parameters.imageEditVersion.objectLabel,'Shirt');
+    assert.ok(saved.parameters.maskComposite.maskRef);
+    const duplicate=await setup.route.POST({json:async()=>payload});
+    assert.equal(duplicate.status,200);assert.equal(setup.submitted.length,1);
+    const repaired=await setup.route.PATCH({json:async()=>({recoveryReceipt:result.recoveryReceipt})});
+    assert.equal(repaired.status,200);
+  } finally {globalThis.fetch=oldFetch;}
+});
+
+test('invalid selection and wrong-flow images cannot create an edit record or submit inference',async()=>{
+  const harness=dbHarness(),setup=routes(harness);
+  for(const patch of [{selectionToken:'tampered'},{imageUrl:`gcs:${userId}/not-in-flow.png`}]){
+    const response=await setup.route.POST({json:async()=>({sourceId,nodeId,versionId,imageUrl:original,originalImageUrl:original,prompt:'Make it red',selectionToken:selection(),...patch})});
+    assert.ok([400,403].includes(response.status));
+    assert.equal((await response.json()).submitted,false);
+  }
+  assert.equal(setup.submitted.length,0);assert.equal(harness.inserts.length,0);
+});
+
+test('queue recovery receipts repair accepted IDs but reject forged requests',async()=>{
+  const harness=dbHarness({generations:[{id:versionId,status:'processing',fal_request_id:null,parameters:{operation:'image-edit'}}]}),setup=routes(harness);
+  const recoveryReceipt=helper.signEditorQueueReceipt({userId,sourceId,nodeId,versionId,requestId:'accepted-request',expiresAt:Date.now()+10000});
+  const response=await setup.route.PATCH({json:async()=>({recoveryReceipt})});
+  assert.equal(response.status,200);assert.equal(harness.rows[0].fal_request_id,'accepted-request');
+  const bad=await setup.route.PATCH({json:async()=>({recoveryReceipt:`${recoveryReceipt}tamper`})});
+  assert.equal(bad.status,400);
+  assert.equal(setup.submitted.length,0);
+});
+
+test('accepted requests survive a request-ID persistence outage without a second paid submission',async()=>{
+  const harness=dbHarness({failRequestSave:true}),setup=routes(harness);
+  const source=await solid(32,24,'blue'),mask=await solid(32,24,'white');
+  const oldFetch=globalThis.fetch;
+  globalThis.fetch=async url=>new Response(String(url).includes('selection-mask')?mask:source);
+  const payload={sourceId,nodeId,versionId,imageUrl:original,originalImageUrl:original,prompt:'Make the shirt red',selectionToken:selection()};
+  try {
+    const response=await setup.route.POST({json:async()=>payload});
+    assert.equal(response.status,200);
+    const result=await response.json();assert.equal(result.needsRecovery,true);assert.ok(result.recoveryReceipt);
+    assert.equal(harness.rows[0].fal_request_id,null);
+    await setup.route.POST({json:async()=>payload});
+    assert.equal(setup.submitted.length,1);
+    harness.restoreRequestSaves();
+    const repaired=await setup.route.PATCH({json:async()=>({recoveryReceipt:result.recoveryReceipt})});
+    assert.equal(repaired.status,200);assert.equal(harness.rows[0].fal_request_id,'request-1');
+  } finally {globalThis.fetch=oldFetch;}
+});
+
+test('an interrupted queue response remains reserved while explicit provider rejections unlock retry',async()=>{
+  const source=await solid(32,24,'blue'),mask=await solid(32,24,'white');
+  const oldFetch=globalThis.fetch;
+  globalThis.fetch=async url=>new Response(String(url).includes('selection-mask')?mask:source);
+  try {
+    for(const definite of [false,true]) {
+      const harness=dbHarness();let submissions=0;
+      class ApiError extends Error { constructor(status) { super('Queue failed');this.status=status; } }
+      const setup=routes(harness,{'@fal-ai/client':{ApiError,ValidationError:class extends Error {},fal:{config(){},queue:{submit:async()=>{
+        submissions++;assert.equal(harness.rows.length,1,'Reserve UUID before paid submission');
+        if(definite)throw new ApiError(422);throw new TypeError('Connection interrupted');
+      }}}}});
+      const payload={sourceId,nodeId,versionId,imageUrl:original,originalImageUrl:original,prompt:'Make the shirt red',selectionToken:selection()};
+      const response=await setup.route.POST({json:async()=>payload});
+      const body=await response.json();
+      assert.equal(harness.rows[0].status,definite?'failed':'processing');
+      assert.equal(body.submitted,definite?false:'unknown');
+      await setup.route.POST({json:async()=>payload});
+      assert.equal(submissions,1);
+    }
+  } finally {globalThis.fetch=oldFetch;}
+});
+
+test('history and source authorization retain generations beyond the first database page',async()=>{
+  const generations=Array.from({length:1001},(_,index)=>({id:`edit-${index}`,status:'completed',media_url:`gcs:${userId}/edit-${index}.png`,parameters:{operation:'image-edit',imageEditVersion:{id:`edit-${index}`,originalImageUrl:original,baseImageUrl:original,prompt:'Red shirt'}}}));
+  const harness=dbHarness({saved:[],generations});
+  assert.equal((await helper.requireEditorImages(harness.db,userId,sourceId,nodeId,[generations[1000].media_url]))[0].ref,generations[1000].media_url);
+  const response=await routes(harness).route.GET({nextUrl:new URL(`https://test/edit?sourceId=${sourceId}`)});
+  assert.equal(response.status,200);assert.equal((await response.json()).jobs.length,1001);
+});
+
+test('history includes nodeId and signs only media fields, never user text',async()=>{
+  const harness=dbHarness({generations:[{id:versionId,status:'completed',fal_request_id:'request',media_url:`gcs:${userId}/result.png`,parameters:{operation:'image-edit',imageEditVersion:{id:versionId,originalImageUrl:original,baseImageUrl:original,prompt:'gcs:another-user/private.png',createdAt:'2026-12-08'}}}]}),setup=routes(harness);
+  const response=await setup.route.GET({nextUrl:new URL(`https://test/edit?sourceId=${sourceId}`)});
+  assert.equal(response.status,200);
+  const {jobs}=await response.json();assert.equal(jobs.length,1);assert.equal(jobs[0].nodeId,nodeId);
+  assert.equal(jobs[0].prompt,'gcs:another-user/private.png');
+  assert.ok(!setup.signedFields.includes(jobs[0].prompt));
+});
