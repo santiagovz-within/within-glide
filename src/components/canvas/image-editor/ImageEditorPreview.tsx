@@ -2,7 +2,7 @@
 
 /* eslint-disable @next/next/no-img-element -- Local reference previews use browser object URLs. */
 
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { ReactFlowProvider } from '@xyflow/react';
 import { ArrowLeft, ArrowUp, Check, ChevronRight, Columns2, Heart, History, LoaderCircle, MoreHorizontal, MousePointer2, Plus, Redo2, RefreshCw, Sparkles, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react';
@@ -12,6 +12,7 @@ import { MAX_IMAGE_EDITOR_REFERENCES } from '@/lib/imageEditorReferences';
 import { processImageFile } from '@/lib/utils/imageProcessing';
 import { EditorImage } from './EditorImage';
 import { blockImageEditorBrowserZoom } from './browserZoom';
+import { useEditorImageTilt } from './useEditorImageTilt';
 import FalCostEstimate from '../nodes/FalCostEstimate';
 import { PromptEditor } from '../nodes/PromptEditor';
 import { effectiveEditorVersion, type EditorAnalysis, type EditorSelection, type ImageEditorPreviewProps } from './types';
@@ -54,6 +55,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   const [naturalSize, setNaturalSize] = useState({ width: asset.width ?? 1000, height: asset.height ?? 1000 });
   const [frameSize, setFrameSize] = useState<{ width: number; height: number }>();
   const imageScroll = useRef<HTMLDivElement>(null);
+  const imageFrame = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
   const wasPending = useRef(pending);
   const maskId = useId();
@@ -80,6 +82,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   const livePromptTags = syncTagsWithText(prompt, promptTags, taggable);
   const missingTags = missingPromptTags(livePromptTags, taggable);
 
+  useEditorImageTilt(dialog, imageFrame, mode === 'select');
   useEffect(() => blockImageEditorBrowserZoom(document), []);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -118,7 +121,8 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
     const measure = () => {
       const style = getComputedStyle(element);
       const width = Math.max(1, element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
-      const height = Math.max(1, element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom));
+      // Fit leaves room for the controls; the actual viewport extends behind them.
+      const height = Math.max(1, element.clientHeight - parseFloat(style.getPropertyValue('--image-fit-inset')));
       const aspect = (displayAsset.width ?? 1000) / (displayAsset.height ?? 1000);
       const fittedWidth = Math.min(width, height * aspect);
       setFrameSize({ width: fittedWidth, height: fittedWidth / aspect });
@@ -128,6 +132,14 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
     observer.observe(element);
     return () => observer.disconnect();
   }, [displayAsset.width, displayAsset.height]);
+
+  useLayoutEffect(() => {
+    const element = imageScroll.current;
+    if (!element || !frameSize) return;
+    // The layout wrapper includes zoom, so both ends remain reachable by scrolling.
+    element.scrollLeft = Math.max(0, (element.scrollWidth - element.clientWidth) / 2);
+    element.scrollTop = Math.max(0, (element.scrollHeight - element.clientHeight) / 2);
+  }, [zoom, frameSize]);
 
   useEffect(() => {
     if (mode !== 'select') {
@@ -352,8 +364,10 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
     </aside>
 
     <main className={styles.stage}>
+      <div className={styles.imageViewport}>
       <div ref={imageScroll} className={styles.imageScroll}>
-        <div className={`${styles.imageFrame} ${mode === 'select' ? styles.perspective : ''}`} style={{ '--zoom': zoom, ...(frameSize ? { width: frameSize.width, height: frameSize.height, aspectRatio: 'auto' } : {}) } as CSSProperties}>
+        <div className={styles.imageSizer} style={frameSize ? { width: frameSize.width * zoom, height: frameSize.height * zoom } : undefined}>
+        <div ref={imageFrame} className={`${styles.imageFrame} ${mode === 'select' ? styles.perspective : ''}`} style={{ '--zoom': zoom, ...(frameSize ? { width: frameSize.width, height: frameSize.height, aspectRatio: 'auto' } : {}) } as CSSProperties}>
           <EditorImage asset={displayAsset} version={version} />
           {mode === 'select' && !analyzing && !editing && <>
             <svg className={styles.selectionOutline} viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
@@ -371,7 +385,10 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
           </>}
           {(editing || (mode === 'select' && (analyzing || (selecting && !!selected)))) && <div className={styles.busyImage}><div className={styles.scanLine} /><span><LoaderCircle size={16} className={styles.spin} />{editing ? previewMode ? 'Creating preview…' : statusMessage || 'Generating edit…' : selecting && selected ? 'Selecting object…' : 'Loading object selections…'}</span></div>}
         </div>
+        </div>
       </div>
+      </div>
+      <div className={styles.imageEdges} aria-hidden="true" />
       <div className={styles.imageToolbar}><span>{version.label}{favorite && <Heart size={12} fill="currentColor" />}</span><button aria-label="Zoom out" disabled={zoom <= 0.8} onClick={() => setZoom(Math.max(.8, zoom - .2))}><ZoomOut size={16} /></button><button onClick={() => setZoom(1)} aria-label="Fit image">{Math.round(zoom * 100)}%</button><button aria-label="Zoom in" disabled={zoom >= 1.8} onClick={() => setZoom(Math.min(1.8, zoom + .2))}><ZoomIn size={16} /></button></div>
     </main>
     <footer className={styles.footer}><span><Sparkles size={14} />{versions.length > 1 ? `${versions.length - 1} saved edit${versions.length > 2 ? 's' : ''}` : 'Your original is always preserved'}</span><span className={styles.outputStatus}><Check size={14} />Canvas output: <strong>{effective.label}</strong><span>{favoriteId ? 'Favorite' : versions.length > 1 ? 'Latest edit' : 'Original'}</span></span></footer>
