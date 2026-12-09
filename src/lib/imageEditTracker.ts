@@ -2,7 +2,7 @@
 
 import { useMemo } from 'react';
 import { create } from 'zustand';
-import type { ImageGenNodeData } from '@/types';
+import type { ImageGenNodeData, PromptTag } from '@/types';
 import { useFlowStore } from '@/lib/stores/flowStore';
 import {
   IMAGE_EDIT_ENDPOINT,
@@ -204,7 +204,9 @@ export interface SubmitImageEditInput {
   imageUrl: string;
   baseVersionId?: string;
   prompt: string;
+  promptTags?: PromptTag[];
   selectionToken: string;
+  referenceImageUrls?: string[];
   referenceImageUrl?: string;
 }
 

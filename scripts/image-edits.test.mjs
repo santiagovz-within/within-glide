@@ -135,7 +135,7 @@ test('one server lookup is shared by concurrent recoveries and failed jobs do no
   } finally { globalThis.fetch = previousFetch; }
 });
 
-test('submissions use one durable UUID, pass the selected mask token, and settle after the node history is updated', async () => {
+test('submissions preserve ordered references and tag bindings with one durable UUID, then settle after history updates', async () => {
   const h = trackerHarness('submit-flow');
   const previousFetch = globalThis.fetch;
   let submitted;
@@ -153,12 +153,15 @@ test('submissions use one durable UUID, pass the selected mask token, and settle
   };
   try {
     const result = await h.tracker.submitImageEdit({ sourceId: 'submit-flow', nodeId: 'node',
-      originalImageUrl: 'gcs:user/a.png', imageUrl: 'gcs:user/a.png', prompt: 'Make the shirt blue',
-      selectionToken: 'signed-mask-token', referenceImageUrl: 'gcs:user/reference.png' });
+      originalImageUrl: 'gcs:user/a.png', imageUrl: 'gcs:user/a.png', prompt: 'Use the cap from @image3 and label from @image1',
+      promptTags: [{ label: 'image3', portIndex: 1 }, { label: 'image1', portIndex: 0 }],
+      selectionToken: 'signed-mask-token', referenceImageUrls: ['gcs:user/label.png', 'gcs:user/cap.png'] });
     assert.equal(posts, 1);
     assert.match(submitted.versionId, /^[0-9a-f-]{36}$/);
     assert.equal(submitted.selectionToken, 'signed-mask-token');
-    assert.equal(submitted.referenceImageUrl, 'gcs:user/reference.png');
+    assert.deepEqual(submitted.referenceImageUrls, ['gcs:user/label.png', 'gcs:user/cap.png']);
+    assert.deepEqual(submitted.promptTags, [{ label: 'image3', portIndex: 1 }, { label: 'image1', portIndex: 0 }]);
+    assert.equal(submitted.prompt, 'Use the cap from @image3 and label from @image1');
     assert.equal(result.id, submitted.versionId);
     assert.equal(result.imageUrl, 'gcs:user/result.png');
     assert.equal(h.get().imageEdits[0].versions[0].id, result.id);

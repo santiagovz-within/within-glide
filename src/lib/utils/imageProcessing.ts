@@ -1,10 +1,10 @@
 import imageCompression from 'browser-image-compression';
-
-// --- Thresholds ---
-const COMPRESSION_THRESHOLD = 500 * 1024; // compress if > 500 KB
-const HARD_LIMIT = 20 * 1024 * 1024;      // never upload > 20 MB
-const UPLOAD_MAX_SIZE_MB = 2;              // target upload size
-const UPLOAD_MAX_PX = 2048;               // target max dimension
+import {
+  IMAGE_UPLOAD_COMPRESSION_THRESHOLD_BYTES,
+  IMAGE_UPLOAD_HARD_LIMIT_BYTES,
+  IMAGE_UPLOAD_TARGET_BYTES,
+  IMAGE_UPLOAD_MAX_DIMENSION,
+} from './imageUploadLimits';
 
 // Accepted MIME types (must match the server's allowedTypes in /api/upload)
 const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
@@ -67,10 +67,11 @@ async function validateImage(file: File): Promise<void> {
 
 /**
  * Validates an image file (MIME type, magic header, decodability) and compresses
- * it if it is larger than 15 MB. The hard upload limit is 20 MB.
+ * it if it is larger than 500 KB, targeting 2 MB and 2048px. The hard upload
+ * limit is 20 MB.
  *
- * Uploads go browser-to-Supabase directly (see uploadImage.ts), so these limits
- * are Supabase's limits — not Vercel's 4.5 MB function payload limit.
+ * Uploads go browser-to-GCS directly (see uploadImage.ts), bypassing the
+ * application server's request-body limit.
  *
  * `onProgress` receives stage changes and, during compression, 0-100 percent.
  * Returns the file that should be uploaded — either the original or the compressed version.
@@ -84,7 +85,7 @@ export async function processImageFile(
   await validateImage(file);
 
   // Small files that are already compact: skip re-encoding
-  if (file.size <= COMPRESSION_THRESHOLD) {
+  if (file.size <= IMAGE_UPLOAD_COMPRESSION_THRESHOLD_BYTES) {
     return file;
   }
 
@@ -94,8 +95,8 @@ export async function processImageFile(
   let result: File;
   try {
     result = await imageCompression(file, {
-      maxSizeMB: UPLOAD_MAX_SIZE_MB,
-      maxWidthOrHeight: UPLOAD_MAX_PX,
+      maxSizeMB: IMAGE_UPLOAD_TARGET_BYTES / (1024 * 1024),
+      maxWidthOrHeight: IMAGE_UPLOAD_MAX_DIMENSION,
       useWebWorker: true,
       onProgress: (p) => onProgress('compressing', p),
     });
@@ -105,7 +106,7 @@ export async function processImageFile(
     );
   }
 
-  if (result.size > HARD_LIMIT) {
+  if (result.size > IMAGE_UPLOAD_HARD_LIMIT_BYTES) {
     throw new Error(
       'Image is too large even after compression. Please use a smaller source image.',
     );

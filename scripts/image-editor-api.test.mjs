@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -279,6 +280,91 @@ test('object edits reserve a record and use mask_url with an opaque matched sour
     const repaired=await setup.route.PATCH({json:async()=>({recoveryReceipt:result.recoveryReceipt})});
     assert.equal(repaired.status,200);
   } finally {globalThis.fetch=oldFetch;}
+});
+
+test('reference tags use uploaded-image order after the masked base and reject missing references', () => {
+  const { compileEditorPrompt, editorReferenceUrls, MAX_IMAGE_EDITOR_REFERENCES } = load('src/lib/imageEditorReferences.ts');
+  const refs = ['first-upload', 'second-upload'];
+  assert.equal(compileEditorPrompt('Use @image1 and @image2.', undefined, refs), 'Use the second image attached and the third image attached.');
+  assert.equal(compileEditorPrompt('Use @image5 twice: @image5.', [{label:'image5',portIndex:0}], refs), 'Use the second image attached twice: the second image attached.');
+  assert.equal(compileEditorPrompt('email@image1 and @image12abc', [], refs), 'email@image1 and @image12abc');
+  for (const [prompt, tags] of [['Use @image3', undefined], ['Use @image1', []], ['Use @image1', [{label:'image1',portIndex:2}]], ['Use @image1', [{label:'image1',portIndex:0},{label:'image1',portIndex:1}]]]) {
+    assert.throws(() => compileEditorPrompt(prompt,tags,refs), /missing|ambiguous/);
+  }
+  assert.deepEqual(editorReferenceUrls(undefined,'legacy-ref'),['legacy-ref']);
+  assert.deepEqual(editorReferenceUrls(['new-ref'],'legacy-ref'),['new-ref']);
+  assert.equal(MAX_IMAGE_EDITOR_REFERENCES,13);
+  for (const values of ['not-an-array', Array(14).fill('ref'), [null], ['']]) assert.throws(() => editorReferenceUrls(values), /valid reference/);
+});
+
+test('removed editor references keep missing tags pinned and surviving tags compile to their new provider position', () => {
+  const { tagFromInput, labelInputsForTags, missingPromptTags, reconcileMediaPromptTags } = load('src/lib/promptTags.ts');
+  const { compileEditorPrompt } = load('src/lib/imageEditorReferences.ts');
+  const input = (id,portIndex) => ({label:`image${portIndex+1}`,portIndex,edgeId:id,sourceNodeId:id,url:`blob:${id}`});
+  const [a,b]=[input('reference-a',0),input('reference-b',1)];
+  const tags=[tagFromInput(a),tagFromInput(b)];
+  const remaining=labelInputsForTags([input('reference-b',0)],tags);
+  assert.equal(remaining[0].label,'image2');
+  assert.deepEqual(missingPromptTags(tags,remaining).map(tag=>tag.label),['image1']);
+  const withNewReference=labelInputsForTags([input('reference-b',0),input('reference-c',1)],tags);
+  assert.deepEqual(withNewReference.map(item=>item.label),['image2','image3']);
+  assert.deepEqual(missingPromptTags(tags,withNewReference).map(tag=>tag.label),['image1'],'A new upload cannot inherit the deleted image tag');
+  const repaired=reconcileMediaPromptTags('Use @image2',tags,remaining);
+  assert.equal(repaired.tags.length,1);assert.equal(repaired.tags[0].sourceNodeId,'reference-b');assert.equal(repaired.tags[0].portIndex,0);
+  assert.equal(compileEditorPrompt(repaired.prompt,repaired.tags,['uploaded-b']),'Use the second image attached');
+});
+
+test('oversized PNG references stay compressed and tagged uploads reach the correct provider attachment', async () => {
+  const harness=dbHarness(),setup=routes(harness);
+  const source=await solid(32,24,'blue'),mask=await solid(32,24,'white');
+  const reference=await sharp(randomBytes(2200*2000*3),{raw:{width:2200,height:2000,channels:3}}).png().toBuffer();
+  assert.ok(reference.length>12_028_063,'Regression fixture must exceed the provider limit from the incident');
+  const firstRef=`gcs:${userId}/large-reference.png`,secondRef=`gcs:${userId}/small-reference.png`;
+  const oldFetch=globalThis.fetch;
+  globalThis.fetch=async url=>new Response(String(url).includes('selection-mask')?mask:String(url).includes('large-reference')?reference:source);
+  try {
+    const payload={sourceId,nodeId,versionId,imageUrl:original,originalImageUrl:original,prompt:'Use @image2 for the label and @image1 for the cap',
+      promptTags:[{label:'image1',portIndex:0},{label:'image2',portIndex:1}],referenceImageUrls:[firstRef,secondRef],selectionToken:selection()};
+    const response=await setup.route.POST({json:async()=>payload});
+    assert.equal(response.status,200,await response.clone().text());
+    const input=setup.submitted[0].input;
+    assert.equal(input.image_urls.length,3);
+    assert.match(input.prompt,/Use the third image attached for the label and the second image attached for the cap/);
+    assert.match(input.image_urls[1],/-reference-1\.webp/);
+    assert.match(input.image_urls[2],/-reference-2\.png/);
+    const uploaded=setup.uploads.find(item=>item.key.endsWith('-reference-1.webp'));
+    assert.equal(uploaded.mime,'image/webp');assert.ok(uploaded.bytes.length<=2*1024*1024);
+    const size=await sharp(uploaded.bytes).metadata();assert.ok(size.width<=2048&&size.height<=2048);
+    assert.deepEqual(harness.inserts[0].reference_image_urls,[original,firstRef,secondRef]);
+    assert.equal(harness.inserts[0].prompt,payload.prompt,'History retains readable UI tags');
+  } finally {globalThis.fetch=oldFetch;}
+});
+
+test('provider compression keeps the working base at exactly the mask dimensions', async () => {
+  const { prepareEditorProviderImage }=load('src/lib/imageEditorImageProcessing.ts');
+  const source=await sharp(randomBytes(2048*2048*3),{raw:{width:2048,height:2048,channels:3}}).png().toBuffer();
+  assert.ok(source.length>12_028_063);
+  const result=await prepareEditorProviderImage(source,true);
+  assert.ok(result.bytes.length<=2*1024*1024);assert.equal(result.mime,'image/webp');
+  const size=await sharp(result.bytes).metadata();assert.equal(size.width,2048);assert.equal(size.height,2048);
+  const compact=await solid(32,24,'blue');
+  assert.equal((await prepareEditorProviderImage(compact)).bytes,compact,'Already-safe uploads are not re-encoded');
+  const truncated=compact.subarray(0,Math.floor(compact.length*.7));
+  assert.equal((await sharp(truncated).metadata()).width,32,'Metadata alone must not validate a corrupt upload');
+  await assert.rejects(prepareEditorProviderImage(truncated));
+});
+
+test('invalid or foreign reference lists and missing tags cannot reserve or submit an edit',async()=>{
+  for (const patch of [
+    {referenceImageUrls:Array(14).fill(`gcs:${userId}/ref.png`)},
+    {referenceImageUrls:['gcs:another-user/private.png']},
+    {prompt:'Use @image2',referenceImageUrls:[`gcs:${userId}/ref.png`]},
+  ]) {
+    const harness=dbHarness(),setup=routes(harness);
+    const response=await setup.route.POST({json:async()=>({sourceId,nodeId,versionId,imageUrl:original,originalImageUrl:original,prompt:'Make it red',selectionToken:selection(),...patch})});
+    assert.ok([400,403].includes(response.status));assert.equal((await response.json()).submitted,false);
+    assert.equal(harness.inserts.length,0);assert.equal(setup.submitted.length,0);assert.equal(setup.uploads.length,0);
+  }
 });
 
 test('invalid selection and wrong-flow images cannot create an edit record or submit inference',async()=>{

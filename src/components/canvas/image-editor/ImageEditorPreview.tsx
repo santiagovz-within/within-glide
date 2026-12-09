@@ -2,15 +2,22 @@
 
 /* eslint-disable @next/next/no-img-element -- Local reference previews use browser object URLs. */
 
-import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
+import { ReactFlowProvider } from '@xyflow/react';
 import { ArrowLeft, ArrowUp, Check, ChevronRight, Columns2, Heart, History, LoaderCircle, MoreHorizontal, MousePointer2, Plus, Redo2, Sparkles, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import type { PromptTag } from '@/types';
+import { imageTagLabel, labelInputsForTags, missingPromptTags, reconcileMediaPromptTags, syncTagsWithText } from '@/lib/promptTags';
+import { MAX_IMAGE_EDITOR_REFERENCES } from '@/lib/imageEditorReferences';
+import { processImageFile } from '@/lib/utils/imageProcessing';
 import { EditorImage } from './EditorImage';
 import FalCostEstimate from '../nodes/FalCostEstimate';
+import { PromptEditor } from '../nodes/PromptEditor';
 import { effectiveEditorVersion, type EditorAnalysis, type EditorSelection, type ImageEditorPreviewProps } from './types';
 import styles from './ImageEditorPreview.module.css';
 
 const COLORS = ['#e5d9bc', '#896b5f', '#727e64', '#3c526f', '#b66f55', '#323130', '#f4f1e9'];
+interface EditorReference { id: string; file: File; url: string }
 
 /** The same presentation supports the approved preview and real tracked edits. */
 export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, onCreateVersion, onClose,
@@ -23,6 +30,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   const [selectedId, setSelectedId] = useState<string>();
   const [hoverId, setHoverId] = useState<string>();
   const [prompt, setPrompt] = useState('');
+  const [promptTags, setPromptTags] = useState<PromptTag[]>([]);
   const [color, setColor] = useState(COLORS[2]);
   const [picker, setPicker] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -30,8 +38,9 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   const [error, setError] = useState('');
   const [zoom, setZoom] = useState(1);
   const [comparison, setComparison] = useState(50);
-  const [reference, setReference] = useState<string>();
-  const [referenceFile, setReferenceFile] = useState<File>();
+  const [references, setReferences] = useState<EditorReference[]>([]);
+  const [preparingReferences, setPreparingReferences] = useState(false);
+  const [referenceProgress, setReferenceProgress] = useState('');
   const [analysis, setAnalysis] = useState<{ versionId: string; result: EditorAnalysis }>();
   const [analysisError, setAnalysisError] = useState('');
   const [analysisRetry, setAnalysisRetry] = useState(0);
@@ -46,8 +55,14 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   const wasPending = useRef(pending);
   const maskId = useId();
   const dialog = useRef<HTMLDivElement>(null);
+  const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
+  const mountDialog = useCallback((element: HTMLDivElement | null) => {
+    dialog.current = element; setPortalContainer(element);
+  }, []);
   const file = useRef<HTMLInputElement>(null);
   const promptInput = useRef<HTMLTextAreaElement>(null);
+  const preparing = useRef(false);
+  const referenceUrls = useRef(new Set<string>());
   const version = versions.find(item => item.id === viewId) ?? effective;
   const index = versions.indexOf(version);
   const currentAnalysis = analysis?.versionId === version.id ? analysis.result : undefined;
@@ -56,6 +71,11 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   const highlighted = displayAsset.objects.find(item => item.id === hoverId || (!hoverId && item.id === selectedId));
   const currentSelection = selection?.versionId === version.id && selection.objectId === selectedId ? selection.result : undefined;
   const editing = busy || pending;
+  const taggable = labelInputsForTags(references.map((reference, portIndex) => ({
+    label: imageTagLabel(portIndex), portIndex, edgeId: reference.id, sourceNodeId: reference.id, url: reference.url,
+  })), promptTags);
+  const livePromptTags = syncTagsWithText(prompt, promptTags, taggable);
+  const missingTags = missingPromptTags(livePromptTags, taggable);
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -65,7 +85,10 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
     mounted.current = true;
     return () => { mounted.current = false; document.body.style.overflow = overflow; previous?.focus(); };
   }, []);
-  useEffect(() => () => { if (reference) URL.revokeObjectURL(reference); }, [reference]);
+  useEffect(() => {
+    const urls = referenceUrls.current;
+    return () => { urls.forEach(url => URL.revokeObjectURL(url)); urls.clear(); };
+  }, []);
   useEffect(() => {
     const finished = wasPending.current && !pending;
     wasPending.current = pending;
@@ -147,14 +170,53 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.id, version.id, onSelectObject, previewMode, selectionRetry]);
 
-  function choose(id: string) { if (editing) return; setSelectedId(id); setPrompt(''); setPicker(false); setError(''); setSelectionError(''); }
+  function choose(id: string) { if (editing) return; setSelectedId(id); setPrompt(''); setPromptTags([]); setPicker(false); setError(''); setSelectionError(''); }
   function compare() { if (index === 0) setViewId(versions.at(-1)!.id); setMode('compare'); }
+  async function addReferences(files: File[]) {
+    if (!files.length || preparing.current || editing) return;
+    if (references.length + files.length > MAX_IMAGE_EDITOR_REFERENCES) {
+      setError(`Add up to ${MAX_IMAGE_EDITOR_REFERENCES} reference images per edit.`);
+      return;
+    }
+    preparing.current = true;
+    setPreparingReferences(true); setError('');
+    const prepared: EditorReference[] = [];
+    try {
+      for (const [index, image] of files.entries()) {
+        const processed = await processImageFile(image, (stage, percent) => {
+          if (mounted.current) setReferenceProgress(`${stage === 'compressing' ? 'Compressing' : 'Validating'} image ${index + 1} of ${files.length}${stage === 'compressing' ? ` · ${Math.round(percent ?? 0)}%` : '…'}`);
+        });
+        if (!mounted.current) return;
+        const url = URL.createObjectURL(processed);
+        referenceUrls.current.add(url);
+        prepared.push({ id: crypto.randomUUID(), file: processed, url });
+      }
+      setReferences(previous => [...previous, ...prepared]);
+    } catch (error) {
+      for (const reference of prepared) {
+        URL.revokeObjectURL(reference.url); referenceUrls.current.delete(reference.url);
+      }
+      if (mounted.current) setError(error instanceof Error ? error.message : 'Could not prepare the reference images.');
+    } finally {
+      preparing.current = false;
+      if (mounted.current) { setPreparingReferences(false); setReferenceProgress(''); }
+    }
+  }
+  function removeReference(reference: EditorReference) {
+    URL.revokeObjectURL(reference.url); referenceUrls.current.delete(reference.url);
+    setReferences(previous => previous.filter(item => item.id !== reference.id));
+  }
   async function generate() {
-    if (!selected || editing || prompt.trim().length < 3 || (!previewMode && !currentSelection)) return;
+    if (!selected || editing || preparing.current || missingTags.length || prompt.trim().length < 3 || (!previewMode && !currentSelection)) return;
     setBusy(true); setError('');
     try {
-      const id = await onCreateVersion({ baseVersionId: version.id, prompt: prompt.trim(), objectId: selected.id, color, selection: currentSelection, referenceFile });
-      if (mounted.current) { setViewId(id); setPrompt(''); setMenu(false); setReference(undefined); setReferenceFile(undefined); }
+      const reconciled = reconcileMediaPromptTags(prompt, livePromptTags, taggable);
+      const id = await onCreateVersion({ baseVersionId: version.id, prompt: prompt.trim(), promptTags: reconciled?.tags ?? livePromptTags,
+        objectId: selected.id, color, selection: currentSelection, referenceFiles: references.map(reference => reference.file) });
+      if (mounted.current) {
+        setViewId(id); setPrompt(''); setPromptTags([]); setMenu(false); setReferences([]);
+        referenceUrls.current.forEach(url => URL.revokeObjectURL(url)); referenceUrls.current.clear();
+      }
     } catch (error) {
       if (mounted.current) {
         setError(error instanceof Error ? error.message : 'The edit could not be saved. Try again.');
@@ -169,7 +231,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   const favorite = version.id === favoriteId;
   const canCompare = versions.length > 1;
 
-  return createPortal(<div ref={dialog} className={`${styles.editor} nodrag nopan nowheel`} role="dialog" aria-modal="true" aria-label={previewMode ? "Image editor preview" : "Image editor"} tabIndex={-1}
+  return createPortal(<div ref={mountDialog} className={`${styles.editor} nodrag nopan nowheel`} role="dialog" aria-modal="true" aria-label={previewMode ? "Image editor preview" : "Image editor"} tabIndex={-1}
     onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}
     onKeyDown={event => {
       event.stopPropagation();
@@ -236,13 +298,23 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
           {picker && <div className={styles.colorPicker}><label>Custom color<input aria-label="Custom edit color" type="color" value={color} onChange={event => { setColor(event.target.value); setPrompt(`Change the ${selected.label.toLowerCase()} to ${event.target.value}. Keep its texture and lighting.`); }} /></label><span>{color.toUpperCase()}</span><button className={styles.iconButton} aria-label="Close color picker" onClick={() => setPicker(false)}><Check size={18} /></button></div>}
           <label htmlFor="item-edit-prompt" className={styles.sectionLabel}>Type your edits</label>
           <div className={styles.composer}>
-            {reference && <div className={styles.reference}><img src={reference} alt="Edit reference" /><button aria-label="Remove reference" disabled={editing} onClick={() => { setReference(undefined); setReferenceFile(undefined); }}><X size={12} /></button></div>}
-            <textarea ref={promptInput} id="item-edit-prompt" value={prompt} onChange={event => setPrompt(event.target.value)} placeholder={`Describe the changes to ${selected.label.toLowerCase()}…`} disabled={editing} />
-            <div className={styles.composerActions}><button className={styles.iconButton} aria-label="Add reference image" title="Add reference image" disabled={editing} onClick={() => file.current?.click()}><Plus size={21} /></button><span>Nano Banana 3</span><button className={styles.send} aria-label={previewMode ? "Preview edit" : "Generate edit"} title={previewMode ? "Preview edit" : "Generate edit"} disabled={prompt.trim().length < 3 || editing || (!previewMode && !currentSelection)} onClick={() => void generate()}>{editing ? <LoaderCircle className={styles.spin} size={19} /> : <ArrowUp size={21} />}</button></div>
+            {!!references.length && <div className={styles.references} aria-label="Reference images">{references.map((reference, referenceIndex) => <div key={reference.id} className={styles.reference}>
+              <img src={reference.url} alt={`@${taggable[referenceIndex].label}: ${reference.file.name}`} />
+              <span className={styles.referenceTag}>@{taggable[referenceIndex].label}</span>
+              <button aria-label={`Remove @${taggable[referenceIndex].label}`} disabled={editing || preparingReferences} onClick={() => removeReference(reference)}><X size={12} /></button>
+            </div>)}</div>}
+            <ReactFlowProvider><PromptEditor id="item-edit-prompt" textareaRef={promptInput} className={styles.promptEditor}
+              value={prompt} tags={livePromptTags} taggable={taggable} disabled={editing || preparingReferences}
+              placeholder={`Describe the changes to ${selected.label.toLowerCase()}. Type @ to reference an image…`}
+              emptyHint="Add a reference image with + to tag it here." portalContainer={portalContainer}
+              onChange={({ prompt, tags }) => { setPrompt(prompt); setPromptTags(tags); }} /></ReactFlowProvider>
+            <div className={styles.composerActions}><button className={styles.iconButton} aria-label="Add reference images" title={`Add reference images (${references.length}/${MAX_IMAGE_EDITOR_REFERENCES})`} disabled={editing || preparingReferences || references.length >= MAX_IMAGE_EDITOR_REFERENCES} onClick={() => file.current?.click()}><Plus size={21} /></button><span>Nano Banana 3</span><button className={styles.send} aria-label={previewMode ? "Preview edit" : "Generate edit"} title={previewMode ? "Preview edit" : "Generate edit"} disabled={prompt.trim().length < 3 || editing || preparingReferences || !!missingTags.length || (!previewMode && !currentSelection)} onClick={() => void generate()}>{editing || preparingReferences ? <LoaderCircle className={styles.spin} size={19} /> : <ArrowUp size={21} />}</button></div>
           </div>
-          <input ref={file} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={event => { const image = event.target.files?.[0]; event.target.value = ''; if (!image) return; if (!['image/png', 'image/jpeg', 'image/webp'].includes(image.type) || image.size > 20 * 1024 * 1024) { setError('Choose a PNG, JPEG, or WebP reference of up to 20 MB.'); return; } setReference(URL.createObjectURL(image)); setReferenceFile(image); setError(''); }} />
+          <input ref={file} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden disabled={editing || preparingReferences} onChange={event => { const images = Array.from(event.target.files ?? []); event.target.value = ''; void addReferences(images); }} />
+          {preparingReferences && <p className={styles.referenceProgress} role="status"><LoaderCircle size={13} className={styles.spin} />{referenceProgress || 'Preparing reference images…'}</p>}
+          {!!missingTags.length && <p className={styles.referenceError} role="alert">{missingTags.map(tag => `@${tag.label}`).join(', ')} {missingTags.length === 1 ? 'is' : 'are'} missing. Remove the tag or choose a reference with @.</p>}
           <p className={styles.finePrint}>{previewMode ? 'Preview edits show sample color changes. Your image and reference stay on this device.' : 'Your original image is preserved. A new version is saved for each edit.'}</p>
-          {!previewMode && <p className={styles.finePrint}>Estimated edit cost <FalCostEstimate input={{ endpoint: 'google/nano-banana-3/edit', prompt, resolution: '2K', aspectRatio: 'auto', outputCount: 1, referenceImageCount: referenceFile ? 2 : 1 }} description="Estimated Nano Banana 3 cost for a 2K edit. Object selection is billed separately. Actual cost may vary." unavailableText="unavailable" /></p>}
+          {!previewMode && <p className={styles.finePrint}>Estimated edit cost <FalCostEstimate input={{ endpoint: 'google/nano-banana-3/edit', prompt, resolution: '2K', aspectRatio: 'auto', outputCount: 1, referenceImageCount: references.length + 1 }} description="Estimated Nano Banana 3 cost for a 2K edit. Object selection is billed separately. Actual cost may vary." unavailableText="unavailable" /></p>}
           {error && <p className={styles.errorPanel} role="alert">{error}</p>}
         </>}
       </>}

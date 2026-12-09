@@ -9,6 +9,8 @@ import { signFlowMediaUrl } from '@/lib/flowMedia';
 import { MASK_ENDPOINT, MASK_RESOLUTION } from '@/lib/maskGeneration';
 import { fetchMaskImage, prepareBinaryMaskImages } from '@/lib/maskGenerationServer';
 import { ensureEditorSigningConfigured, loadEditorImage, requireEditorImages, resolveEditorReference, signEditorQueueReceipt, validateEditorIds, verifyEditorQueueReceipt, verifyEditorSelection } from '@/lib/imageEditorServer';
+import { compileEditorPrompt, editorReferenceUrls } from '@/lib/imageEditorReferences';
+import { prepareEditorProviderImage } from '@/lib/imageEditorImageProcessing';
 import { canonicalizeGcsUrl, canonicalizeGcsValue } from '@/lib/utils/mediaUtils';
 
 fal.config({ credentials: process.env.FAL_KEY });
@@ -21,7 +23,7 @@ export async function POST(request: NextRequest) {
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     ensureEditorSigningConfigured();
     const body = await request.json();
-    const { sourceId, nodeId, versionId, imageUrl, originalImageUrl, baseVersionId, prompt, selectionToken, referenceImageUrl } = body;
+    const { sourceId, nodeId, versionId, imageUrl, originalImageUrl, baseVersionId, prompt, selectionToken, referenceImageUrl, referenceImageUrls, promptTags } = body;
     validateEditorIds(sourceId, nodeId);
     if (!isClientId(versionId) || typeof nodeId !== 'string' || !nodeId
       || typeof prompt !== 'string' || prompt.trim().length < 3 || prompt.length > 49_000
@@ -48,22 +50,37 @@ export async function POST(request: NextRequest) {
     } else if (source.ref !== original.ref) {
       throw new FlowClientError('Choose a saved version before editing this image.');
     }
-    const reference = await resolveEditorReference(referenceImageUrl, user.id);
+    let referenceUrls: string[], compiledPrompt: string;
+    try {
+      referenceUrls = editorReferenceUrls(referenceImageUrls, referenceImageUrl);
+      compiledPrompt = compileEditorPrompt(prompt.trim(), promptTags, referenceUrls);
+    } catch (error) {
+      throw new FlowClientError(error instanceof Error ? error.message : 'Check your reference images and tags.');
+    }
+    const references = [];
+    for (const value of referenceUrls) {
+      const reference = await resolveEditorReference(value, user.id);
+      if (reference) references.push(reference);
+    }
     const [loaded, mask] = await Promise.all([loadEditorImage(source.url), fetchMaskImage(await signGcsRef(selection.maskRef))]);
     if (loaded.width !== selection.width || loaded.height !== selection.height) throw new FlowClientError('The image size changed. Select the object again.');
     const prepared = await prepareBinaryMaskImages(loaded.original, mask);
+    const workingImage = await prepareEditorProviderImage(prepared.workingSource, true);
     const prefix = `${user.id}/image-editor/edit-${versionId}-${crypto.randomUUID()}`;
+    const workingKey = `${prefix}-working.${workingImage.extension}`;
     const [sourceRef, maskRef] = await Promise.all([
       uploadToGCS(prepared.original, `${prefix}-original.png`, 'image/png'),
       uploadToGCS(prepared.mask, `${prefix}-mask.png`, 'image/png'),
-      uploadToGCS(prepared.workingSource, `${prefix}-working.png`, 'image/png'),
+      uploadToGCS(workingImage.bytes, workingKey, workingImage.mime),
       uploadToGCS(prepared.workingMask, `${prefix}-working-mask.png`, 'image/png'),
     ]);
     // Validate and normalize any newly uploaded reference before reserving paid work.
-    let referenceRef: string | undefined;
-    if (reference) {
-      const referenceImage = await loadEditorImage(reference.url);
-      referenceRef = await uploadToGCS(referenceImage.original, `${prefix}-reference.png`, 'image/png');
+    const referenceRefs: string[] = [];
+    // Decode/upload sequentially: thirteen large references must not all occupy
+    // decoded image memory at once. Keep the user's attachment order unchanged.
+    for (const [index, reference] of references.entries()) {
+      const image = await prepareEditorProviderImage(await fetchMaskImage(reference.url));
+      referenceRefs.push(await uploadToGCS(image.bytes, `${prefix}-reference-${index + 1}.${image.extension}`, image.mime));
     }
     const version = canonicalizeGcsValue({ id: versionId, originalImageUrl: original.ref, baseImageUrl: source.ref,
       baseVersionId: baseVersionId === 'original' ? undefined : baseVersionId, prompt: prompt.trim(),
@@ -72,7 +89,7 @@ export async function POST(request: NextRequest) {
       imageEditVersion: version, maskComposite: { sourceRef, maskRef, work: prepared.work } };
     const { error: insertError } = await db.from('generations').insert({ id: versionId, user_id: user.id,
       source_type: 'canvas', source_id: sourceId, node_id: nodeId, model: 'nano-banana-3', prompt: prompt.trim(),
-      reference_image_urls: [source.ref, ...(reference ? [reference.ref] : [])], parameters,
+      reference_image_urls: [source.ref, ...references.map(reference => reference.ref)], parameters,
       width: loaded.width, height: loaded.height, media_type: 'image', media_url: '', status: 'processing' });
     if (insertError) {
       if (insertError.code === '23505') return NextResponse.json({ error: 'This edit is already being submitted. Check its status.', versionId }, { status: 409 });
@@ -81,11 +98,11 @@ export async function POST(request: NextRequest) {
     let requestId: string;
     try {
       const headers = await getFalStorageHeaders({ userId: user.id, sourceType: 'canvas', sourceId });
-      const [baseUrl, maskUrl] = await Promise.all([getSignedReadUrl(`${prefix}-working.png`), getSignedReadUrl(`${prefix}-working-mask.png`)]);
-      const images = [baseUrl, ...(referenceRef ? [await signGcsRef(referenceRef)] : [])];
+      const [baseUrl, maskUrl] = await Promise.all([getSignedReadUrl(workingKey), getSignedReadUrl(`${prefix}-working-mask.png`)]);
+      const images = [baseUrl, ...await Promise.all(referenceRefs.map(ref => signGcsRef(ref)))];
       submissionAttempted = true;
       const queued = await fal.queue.submit(MASK_ENDPOINT, { input: {
-        prompt: `Edit only the selected ${selection.objectLabel} inside the white mask in the first image. ${prompt.trim()}\nPreserve all other objects, composition, lighting, and pixels outside the mask.${referenceRef ? ' Use the second image only as a visual reference for the selected object.' : ''}`,
+        prompt: `Edit only the selected ${selection.objectLabel} inside the white mask in the first image. ${compiledPrompt}\nPreserve all other objects, composition, lighting, and pixels outside the mask.${referenceRefs.length ? ' Use the remaining images only as visual references for the selected object.' : ''}`,
         image_urls: images, mask_url: maskUrl, output_format: 'png', resolution: MASK_RESOLUTION,
         aspect_ratio: 'auto', num_images: 1, limit_generations: true,
       }, headers });

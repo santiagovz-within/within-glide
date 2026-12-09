@@ -1,3 +1,5 @@
+import type { PromptTag } from '@/types';
+
 /** Presentation contracts shared by the live editor and the isolated UI review. */
 export interface EditorObject {
   id: string;
@@ -40,6 +42,11 @@ export interface EditorEditRequest {
   objectId: string;
   color: string;
   selection?: EditorSelection;
+  /** Prepared by the shared canvas upload pipeline, in provider reference order. */
+  referenceFiles?: File[];
+  /** Stable visible labels, reconciled to the current reference indexes. */
+  promptTags?: PromptTag[];
+  /** Legacy single-reference callers remain supported. */
   referenceFile?: File;
 }
 

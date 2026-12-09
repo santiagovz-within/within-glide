@@ -95,15 +95,16 @@ export function ImageEditor({ nodeId, originalImageUrl, model, onClose }: {
     const imageUrl = sourceForVersion(edit.baseVersionId);
     setHostError('');
     try {
-      let referenceImageUrl: string | undefined;
-      if (edit.referenceFile) {
-        setStatus('Uploading your reference…');
-        referenceImageUrl = await uploadImageRefToStorage(edit.referenceFile);
+      const referenceFiles = edit.referenceFiles ?? (edit.referenceFile ? [edit.referenceFile] : []);
+      const referenceImageUrls: string[] = [];
+      for (const [index, referenceFile] of referenceFiles.entries()) {
+        if (mounted.current) setStatus(`Uploading reference ${index + 1} of ${referenceFiles.length}…`);
+        referenceImageUrls.push(await uploadImageRefToStorage(referenceFile));
       }
       if (mounted.current) setStatus('Generating your edit…');
       const result = await submitImageEdit({
         sourceId, nodeId, originalImageUrl, imageUrl, baseVersionId: edit.baseVersionId,
-        prompt: edit.prompt, selectionToken: edit.selection.selectionToken, referenceImageUrl,
+        prompt: edit.prompt, promptTags: edit.promptTags, selectionToken: edit.selection.selectionToken, referenceImageUrls,
       });
       return result.id;
     } catch (error) {

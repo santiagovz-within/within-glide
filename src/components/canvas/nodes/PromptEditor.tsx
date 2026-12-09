@@ -55,6 +55,11 @@ interface PromptEditorProps {
   alwaysOverlay?: boolean;
   /** Message shown in the picker when there is nothing to tag. */
   emptyHint?: string;
+  /** Optional controls for use inside dialogs; canvas callers retain their defaults. */
+  disabled?: boolean;
+  id?: string;
+  textareaRef?: RefObject<HTMLTextAreaElement | null>;
+  portalContainer?: HTMLElement | null;
 }
 
 interface Anchor {
@@ -114,8 +119,10 @@ export function PromptEditor({
   renderText,
   alwaysOverlay = false,
   emptyHint = 'Connect an image to this node to tag it.',
+  disabled = false, id, textareaRef: providedTextareaRef, portalContainer,
 }: PromptEditorProps) {
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const localTextareaRef = useRef<HTMLTextAreaElement>(null);
+  const textareaRef = providedTextareaRef ?? localTextareaRef;
   const pickerRef = useRef<HTMLDivElement>(null);
   const reactFlowStore = useStoreApi();
 
@@ -148,9 +155,9 @@ export function PromptEditor({
 
   useLayoutEffect(() => {
     if (textareaRef.current) autoResize(textareaRef.current);
-  }, [text]);
+  }, [text, textareaRef]);
 
-  // Keep the picker glued to the textarea while the canvas pans/zooms.
+  // Keep the picker glued to the textarea while the canvas or dialog moves.
   useLayoutEffect(() => {
     if (!mention) return;
     let frameId: number | undefined;
@@ -164,12 +171,14 @@ export function PromptEditor({
     };
     const unsubscribe = reactFlowStore.subscribe(schedule);
     window.addEventListener('resize', schedule);
+    window.addEventListener('scroll', schedule, true);
     return () => {
       unsubscribe();
       window.removeEventListener('resize', schedule);
+      window.removeEventListener('scroll', schedule, true);
       if (frameId !== undefined) cancelAnimationFrame(frameId);
     };
-  }, [mention, reactFlowStore]);
+  }, [mention, reactFlowStore, textareaRef]);
 
   useEffect(() => {
     if (!mention) return;
@@ -181,7 +190,7 @@ export function PromptEditor({
     }
     document.addEventListener('mousedown', onOutsideDown, true);
     return () => document.removeEventListener('mousedown', onOutsideDown, true);
-  }, [mention]);
+  }, [mention, textareaRef]);
 
   // Clamp at read time rather than in an effect so a shrinking option list
   // never leaves the highlight out of range.
@@ -217,7 +226,7 @@ export function PromptEditor({
 
   function pick(input: TaggableInput) {
     const el = textareaRef.current;
-    if (!el || !mention) return;
+    if (disabled || !el || !mention) return;
     const caret = el.selectionStart ?? text.length;
     const insert = `@${input.label} `;
     const nextText = text.slice(0, mention.start) + insert + text.slice(caret);
@@ -240,20 +249,24 @@ export function PromptEditor({
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (!mention) return;
+    if (disabled || !mention) return;
     if (e.key === 'Escape') {
+      e.stopPropagation();
       e.preventDefault();
       setMention(null);
       return;
     }
     if (options.length === 0) return;
     if (e.key === 'ArrowDown') {
+      e.stopPropagation();
       e.preventDefault();
       setHighlight((h) => (h + 1) % options.length);
     } else if (e.key === 'ArrowUp') {
+      e.stopPropagation();
       e.preventDefault();
       setHighlight((h) => (h - 1 + options.length) % options.length);
     } else if (e.key === 'Enter' || e.key === 'Tab') {
+      e.stopPropagation();
       e.preventDefault();
       pick(options[activeIndex] ?? options[0]);
     }
@@ -312,6 +325,8 @@ export function PromptEditor({
 
       <textarea
         ref={textareaRef}
+        id={id}
+        disabled={disabled}
         className={cn(glassStyles.glassContent, glassStyles.promptContent, 'outline-none nodrag')}
         rows={2}
         placeholder={placeholder}
@@ -328,7 +343,7 @@ export function PromptEditor({
       />
 
       {/* ── @ picker ─────────────────────────────────────────── */}
-      {mention && pickerAnchor && typeof document !== 'undefined' && createPortal(
+      {!disabled && mention && pickerAnchor && typeof document !== 'undefined' && createPortal(
         <div
           ref={pickerRef}
           className={cn('nodrag nowheel', glassStyles.glassSurface, glassStyles.dropdownMenu)}
@@ -383,11 +398,11 @@ export function PromptEditor({
             )}
           </div>
         </div>,
-        document.body,
+        portalContainer ?? document.body,
       )}
 
       {/* ── Hover thumbnail ──────────────────────────────────── */}
-      {hoverTag && typeof document !== 'undefined' && createPortal(
+      {!disabled && hoverTag && typeof document !== 'undefined' && createPortal(
         <div
           className="pointer-events-none"
           style={{
@@ -418,7 +433,7 @@ export function PromptEditor({
             {hoverInput ? 'Waiting for media' : 'Reference missing — reconnect it or choose a reference with @'}
           </span>}
         </div>,
-        document.body,
+        portalContainer ?? document.body,
       )}
     </div>
   );
