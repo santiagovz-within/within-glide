@@ -11,6 +11,7 @@ import { imageTagLabel, labelInputsForTags, missingPromptTags, reconcileMediaPro
 import { MAX_IMAGE_EDITOR_REFERENCES } from '@/lib/imageEditorReferences';
 import { processImageFile } from '@/lib/utils/imageProcessing';
 import { EditorImage } from './EditorImage';
+import { blockImageEditorBrowserZoom } from './browserZoom';
 import FalCostEstimate from '../nodes/FalCostEstimate';
 import { PromptEditor } from '../nodes/PromptEditor';
 import { effectiveEditorVersion, type EditorAnalysis, type EditorSelection, type ImageEditorPreviewProps } from './types';
@@ -77,6 +78,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   const livePromptTags = syncTagsWithText(prompt, promptTags, taggable);
   const missingTags = missingPromptTags(livePromptTags, taggable);
 
+  useEffect(() => blockImageEditorBrowserZoom(document), []);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     dialog.current?.focus();
