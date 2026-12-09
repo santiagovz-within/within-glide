@@ -49,7 +49,7 @@ function dbHarness({ authenticated = true, owned = true, saved = [original], gen
     const query = {
       select(value) { selection = value; selects.push([table, value]); return query; },
       eq(k, v) { filters.push([k, v]); return query; }, is(k,v) { filters.push([k,v]); return query; },
-      order() { return query; }, range(a,b) { range = [a,b]; return query; },
+      order() { return query; }, limit() { return query; }, range(a,b) { range = [a,b]; return query; },
       update(value) { update = value; updates.push(value); return query; },
       insert(value) { inserts.push(value); rows.push({ fal_request_id: null, ...value }); return Promise.resolve({ error: null }); },
       async maybeSingle() {
@@ -81,6 +81,10 @@ function routes(harness, overrides = {}) {
     '@/lib/supabase/server': { createClient: async () => harness.db },
     '@/lib/gcs': { ...gcs, uploadToGCS: async (bytes,key,mime) => { uploads.push({ bytes,key,mime }); return `gcs:${key}`; } },
     './gcs': gcs,
+    '@/lib/imageEditorAnalysisCache': {
+      getOrCreateEditorAnalysis: async (_scope, create) => create(),
+      readEditorAnalysis: async () => undefined,
+    },
     '@/lib/falStorage': { getFalStorageHeaders: async () => ({ 'X-Test': 'private' }) },
     '@/lib/flowMedia': { signFlowMediaUrl: async value => { signedFields.push(value); return signed(value); } },
     '@fal-ai/client': { fal: { config() {}, queue: { submit: async (endpoint, options) => { submitted.push({ endpoint,...options }); return { request_id: 'request-1' }; } } }, ApiError: class extends Error {}, ValidationError: class extends Error {} },

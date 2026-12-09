@@ -67,14 +67,24 @@ export function ImageEditor({ nodeId, originalImageUrl, model, onClose }: {
     return version.imageUrl;
   }, [nodeId, originalImageUrl]);
 
-  const analyze = useCallback(async (version: ImageEditorVersion, signal: AbortSignal): Promise<EditorAnalysis> => {
+  const analyze = useCallback(async (version: ImageEditorVersion, signal: AbortSignal, options?: { refresh?: boolean }): Promise<EditorAnalysis> => {
     const sourceId = requireFlow();
     const imageUrl = sourceForVersion(version.id);
     const key = canonicalizeGcsUrl(imageUrl);
+    if (options?.refresh) analysisCache.current.delete(key);
     const cached = analysisCache.current.get(key);
     if (cached) return cached;
-    const result = await postEditor<EditorAnalysis>('analyze', { sourceId, nodeId, imageUrl: await resolveMediaUrl(imageUrl) }, signal);
-    if (!signal.aborted) analysisCache.current.set(key, result);
+    const result = await postEditor<EditorAnalysis>('analyze', {
+      sourceId, nodeId, versionId: version.id, imageUrl: await resolveMediaUrl(imageUrl), refresh: options?.refresh === true,
+    }, signal);
+    if (!signal.aborted) {
+      analysisCache.current.set(key, result);
+      if (options?.refresh) {
+        for (const selectionKey of selectionCache.current.keys()) {
+          if (selectionKey.startsWith(`${key}:`)) selectionCache.current.delete(selectionKey);
+        }
+      }
+    }
     return result;
   }, [requireFlow, sourceForVersion, nodeId]);
 

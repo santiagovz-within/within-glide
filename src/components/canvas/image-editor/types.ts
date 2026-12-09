@@ -59,7 +59,7 @@ export interface ImageEditorPreviewProps {
   onClose: () => void;
   /** The local review keeps its fixture workflow; production explicitly disables it. */
   previewMode?: boolean;
-  onAnalyze?: (version: ImageEditorVersion, signal: AbortSignal) => Promise<EditorAnalysis>;
+  onAnalyze?: (version: ImageEditorVersion, signal: AbortSignal, options?: { refresh?: boolean }) => Promise<EditorAnalysis>;
   onSelectObject?: (version: ImageEditorVersion, object: EditorObject, signal: AbortSignal) => Promise<EditorSelection>;
   pending?: boolean;
   statusMessage?: string;

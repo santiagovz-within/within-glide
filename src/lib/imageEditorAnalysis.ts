@@ -32,13 +32,13 @@ const INSTRUCTION = 'Identify up to 16 visible objects that someone could select
 const BLOCKED_REASONS = new Set(['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII', 'IMAGE_SAFETY', 'IMAGE_PROHIBITED_CONTENT', 'IMAGE_RECITATION']);
 
 /** Retry only incomplete/invalid analysis, never a provider safety rejection. */
-export async function analyzeEditorImage(ai: Pick<GoogleGenAI, 'models'>, jpeg: Buffer) {
+export async function analyzeEditorImage(ai: Pick<GoogleGenAI, 'models'>, jpeg: Buffer, options: { allowEmpty?: boolean; instructionSuffix?: string } = {}) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const response = await ai.models.generateContent({
       model: IMAGE_EDITOR_ANALYSIS_MODEL,
       contents: [{ role: 'user', parts: [
         { inlineData: { data: jpeg.toString('base64'), mimeType: 'image/jpeg' } },
-        { text: INSTRUCTION },
+        { text: options.instructionSuffix ? `${INSTRUCTION}\n${options.instructionSuffix}` : INSTRUCTION },
       ] }],
       config: {
         responseMimeType: 'application/json', responseJsonSchema: IMAGE_EDITOR_ANALYSIS_SCHEMA,
@@ -60,7 +60,7 @@ export async function analyzeEditorImage(ai: Pick<GoogleGenAI, 'models'>, jpeg: 
     } else {
       try {
         const objects = parseDetectedObjects(text);
-        if (!objects.length) throw new FlowClientError('No editable objects were found in this image. Try analyzing again.', 422);
+        if (!objects.length && !options.allowEmpty) throw new FlowClientError('No editable objects were found in this image. Try analyzing again.', 422);
         return objects;
       } catch (error) {
         if (!(error instanceof FlowClientError)) throw error;

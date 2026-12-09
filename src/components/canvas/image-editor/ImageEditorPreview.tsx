@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { ReactFlowProvider } from '@xyflow/react';
-import { ArrowLeft, ArrowUp, Check, ChevronRight, Columns2, Heart, History, LoaderCircle, MoreHorizontal, MousePointer2, Plus, Redo2, Sparkles, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, ArrowUp, Check, ChevronRight, Columns2, Heart, History, LoaderCircle, MoreHorizontal, MousePointer2, Plus, Redo2, RefreshCw, Sparkles, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { PromptTag } from '@/types';
 import { imageTagLabel, labelInputsForTags, missingPromptTags, reconcileMediaPromptTags, syncTagsWithText } from '@/lib/promptTags';
 import { MAX_IMAGE_EDITOR_REFERENCES } from '@/lib/imageEditorReferences';
@@ -45,6 +45,8 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   const [analysis, setAnalysis] = useState<{ versionId: string; result: EditorAnalysis }>();
   const [analysisError, setAnalysisError] = useState('');
   const [analysisRetry, setAnalysisRetry] = useState(0);
+  const requestedAnalysis = useRef<{ versionId: string; refresh: boolean } | undefined>(undefined);
+  const failedAnalysis = useRef<{ versionId: string; refresh: boolean } | undefined>(undefined);
   const [selection, setSelection] = useState<{ versionId: string; objectId: string; result: EditorSelection }>();
   const [selecting, setSelecting] = useState(false);
   const [selectionError, setSelectionError] = useState('');
@@ -128,12 +130,18 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   }, [displayAsset.width, displayAsset.height]);
 
   useEffect(() => {
-    if (mode !== 'select') return;
+    if (mode !== 'select') {
+      requestedAnalysis.current = undefined; failedAnalysis.current = undefined;
+      return;
+    }
     const controller = new AbortController();
     let timer: number | undefined;
     void (async () => {
       await Promise.resolve();
       if (controller.signal.aborted) return;
+      // Consume explicit refresh only for this request, never a later mode/version.
+      const refresh = requestedAnalysis.current?.versionId === version.id && requestedAnalysis.current.refresh;
+      requestedAnalysis.current = undefined; failedAnalysis.current = undefined;
       setSelectedId(undefined); setHoverId(undefined); setSelection(undefined); setAnalysisError(''); setAnalysis(undefined);
       setAnalyzing(true);
       if (previewMode) {
@@ -142,10 +150,13 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
       }
       try {
         if (!onAnalyze) throw new Error('Image analysis is unavailable. Close the editor and try again.');
-        const result = await onAnalyze(version, controller.signal);
+        const result = await onAnalyze(version, controller.signal, { refresh });
         if (!controller.signal.aborted) setAnalysis({ versionId: version.id, result });
       } catch (error) {
-        if (!controller.signal.aborted) setAnalysisError(error instanceof Error ? error.message : 'Could not analyze this image.');
+        if (!controller.signal.aborted) {
+          failedAnalysis.current = { versionId: version.id, refresh };
+          setAnalysisError(error instanceof Error ? error.message : 'Could not analyze this image.');
+        }
       } finally { if (!controller.signal.aborted) setAnalyzing(false); }
     })();
     return () => { clearTimeout(timer); controller.abort(); };
@@ -173,6 +184,11 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   }, [selected?.id, version.id, onSelectObject, previewMode, selectionRetry]);
 
   function choose(id: string) { if (editing) return; setSelectedId(id); setPrompt(''); setPromptTags([]); setPicker(false); setError(''); setSelectionError(''); }
+  function requestAnalysis(refresh: boolean) {
+    if (editing || (mode === 'select' && analyzing)) return;
+    requestedAnalysis.current = { versionId: version.id, refresh };
+    setMode('select'); setMenu(false); setAnalysisRetry(value => value + 1);
+  }
   function compare() { if (index === 0) setViewId(versions.at(-1)!.id); setMode('compare'); }
   async function addReferences(files: File[]) {
     if (!files.length || preparing.current || editing) return;
@@ -263,6 +279,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
           <button onClick={() => { onFavorite(favorite ? undefined : version.id); setMenu(false); }}><Heart size={16} />{favorite ? 'Remove favorite' : 'Favorite this version'}</button>
           <button onClick={() => { setMode('history'); setMenu(false); }}><History size={16} />View all versions</button>
           <button disabled={!canCompare || editing} onClick={() => { compare(); setMenu(false); }}><Columns2 size={16} />Compare with original</button>
+          <button disabled={editing || (mode === 'select' && analyzing)} onClick={() => requestAnalysis(true)}><RefreshCw size={16} />Refresh objects</button>
         </div>}
       </div>
     </header>
@@ -280,9 +297,9 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
         {!selected ? <>
           <div className={styles.panelHeading}><h2>Select</h2>{!analyzing && <span>{displayAsset.objects.length} items</span>}</div>
           <p className={styles.panelHelp}>Choose an item here or directly on the image.</p>
-          {analyzing ? <div className={styles.scanning} role="status"><LoaderCircle className={styles.spin} size={23} /><strong>Finding the details…</strong><span>{previewMode ? 'Preparing sample selections' : 'Identifying objects in your image'}</span>{[0,1,2,3].map(i => <div className={styles.skeleton} key={i} />)}</div>
-            : analysisError ? <div className={styles.errorPanel} role="alert"><p>{analysisError}</p><button onClick={() => setAnalysisRetry(value => value + 1)}>Try again</button></div>
-            : displayAsset.objects.length === 0 ? <div className={styles.errorPanel}><p>No editable objects were found in this image.</p><button onClick={() => setAnalysisRetry(value => value + 1)}>Analyze again</button></div>
+          {analyzing ? <div className={styles.scanning} role="status"><LoaderCircle className={styles.spin} size={23} /><strong>Loading object selections…</strong><span>{previewMode ? 'Preparing sample selections' : 'Preparing this image version'}</span>{[0,1,2,3].map(i => <div className={styles.skeleton} key={i} />)}</div>
+            : analysisError ? <div className={styles.errorPanel} role="alert"><p>{analysisError}</p><button onClick={() => requestAnalysis(failedAnalysis.current?.versionId === version.id && failedAnalysis.current.refresh)}>Try again</button></div>
+            : displayAsset.objects.length === 0 ? <div className={styles.errorPanel}><p>No editable objects were found in this image.</p><button onClick={() => requestAnalysis(true)}>Analyze again</button></div>
             : <div className={styles.objectList}>{displayAsset.objects.map(object => <button key={object.id} className={styles.objectCard}
               onClick={() => choose(object.id)} onMouseEnter={() => setHoverId(object.id)} onMouseLeave={() => setHoverId(undefined)} onFocus={() => setHoverId(object.id)} onBlur={() => setHoverId(undefined)}>
               <div className={styles.objectThumb}><EditorImage asset={displayAsset} version={version} crop={object.crop} /></div>
@@ -352,7 +369,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
             <div className={styles.divider} style={{ left: `${comparison}%` }}><span>↔</span></div>
             <input className={styles.compareRange} type="range" min="0" max="100" value={comparison} aria-label="Original versus selected version" onChange={event => setComparison(Number(event.target.value))} />
           </>}
-          {(editing || (mode === 'select' && (analyzing || (selecting && !!selected)))) && <div className={styles.busyImage}><div className={styles.scanLine} /><span><LoaderCircle size={16} className={styles.spin} />{editing ? previewMode ? 'Creating preview…' : statusMessage || 'Generating edit…' : selecting && selected ? 'Selecting object…' : 'Finding objects…'}</span></div>}
+          {(editing || (mode === 'select' && (analyzing || (selecting && !!selected)))) && <div className={styles.busyImage}><div className={styles.scanLine} /><span><LoaderCircle size={16} className={styles.spin} />{editing ? previewMode ? 'Creating preview…' : statusMessage || 'Generating edit…' : selecting && selected ? 'Selecting object…' : 'Loading object selections…'}</span></div>}
         </div>
       </div>
       <div className={styles.imageToolbar}><span>{version.label}{favorite && <Heart size={12} fill="currentColor" />}</span><button aria-label="Zoom out" disabled={zoom <= 0.8} onClick={() => setZoom(Math.max(.8, zoom - .2))}><ZoomOut size={16} /></button><button onClick={() => setZoom(1)} aria-label="Fit image">{Math.round(zoom * 100)}%</button><button aria-label="Zoom in" disabled={zoom >= 1.8} onClick={() => setZoom(Math.min(1.8, zoom + .2))}><ZoomIn size={16} /></button></div>

@@ -1,24 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { GoogleGenAI } from '@google/genai';
-import sharp from 'sharp';
 import { createClient } from '@/lib/supabase/server';
 import { FlowClientError } from '@/lib/flowClients';
-import { loadEditorImage, requireEditorImages } from '@/lib/imageEditorServer';
-import { analyzeEditorImage } from '@/lib/imageEditorAnalysis';
+import { requireEditorImages } from '@/lib/imageEditorServer';
+import { getImageEditorAnalysis } from '@/lib/imageEditorAnalysisService';
 
 export async function POST(request: NextRequest) {
   try {
     const db = await createClient();
     const { data: { user } } = await db.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    const { sourceId, nodeId, imageUrl } = await request.json();
+    const { sourceId, nodeId, imageUrl, versionId, refresh } = await request.json();
+    if (refresh !== undefined && typeof refresh !== 'boolean') throw new FlowClientError('Invalid analysis refresh request.');
     const [source] = await requireEditorImages(db, user.id, sourceId, nodeId, [imageUrl]);
-    const { original, width, height } = await loadEditorImage(source.url);
-    const preview = await sharp(original).resize({ width: 1536, height: 1536, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer();
-    if (!process.env.GOOGLE_AI_API_KEY) throw new Error('Image analysis is not configured.');
-    const ai = new GoogleGenAI({ apiKey: process.env.GOOGLE_AI_API_KEY });
-    const objects = await analyzeEditorImage(ai, preview);
-    return NextResponse.json({ width, height, objects });
+    const result = await getImageEditorAnalysis(db, { userId: user.id, sourceId, nodeId, imageRef: source.ref }, source.url, { versionId, refresh });
+    return NextResponse.json(result);
   } catch (error) {
     if (error instanceof FlowClientError) return NextResponse.json({ error: error.message }, { status: error.status });
     console.error('[image-editor/analyze] Provider or image request failed', {
