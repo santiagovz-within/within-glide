@@ -22,26 +22,85 @@ test('object masks expand slightly, blend only a narrow border, and leave cached
  const prepared=await processing.prepareObjectMaskImages(source,mask),weights=await rawMask(prepared.mask);
  assert.deepEqual(mask,before);
  assert.equal(weights[250*512+200],255);assert.equal(weights[250*512+199],255);
- assert.equal(weights[250*512+198],128);assert.equal(weights[250*512+197],0);
+ assert.equal(weights[250*512+196],128);assert.equal(weights[250*512+195],0);
  assert.ok(new Set(await rawMask(prepared.workingMask)).size===2,'provider input is still a hard mask');
  const generated=await solid(prepared.work.width,prepared.work.height,'#ff0000');
  const result=await processing.compositeMaskPixels(prepared.original,prepared.mask,generated,prepared.work);
  const pixels=await sharp(result.buffer).ensureAlpha().raw().toBuffer();
  const base=await sharp(prepared.original).ensureAlpha().raw().toBuffer();
  for(let i=0;i<weights.length;i++)if(weights[i]===0)assert.deepEqual(pixels.subarray(i*4,i*4+4),base.subarray(i*4,i*4+4));
- assert.deepEqual([...pixels.subarray((250*512+198)*4,(250*512+198)*4+4)],[255,127,127,255]);
+ assert.deepEqual([...pixels.subarray((250*512+196)*4,(250*512+196)*4+4)],[255,127,127,255]);
  assert.deepEqual(await rawMask((await processing.prepareObjectMaskImages(source,mask)).mask),weights,'cache reuse never expands twice');
 });
-test('feathering scales with resolution, clips at image edges and preserves zero-sized gaps beyond its support',async()=>{
+test('small-object margins stay bounded regardless of canvas size and clip at image edges',async()=>{
  for(const size of [128,1024,2048]){
   const prepared=await processing.prepareObjectMaskImages(await solid(size,size,'white'),await rectangle(size,size,0,0,32));
-  const weights=await rawMask(prepared.mask),expansion=Math.max(2,Math.min(8,Math.round(size/256)));
+  const weights=await rawMask(prepared.mask),expansion=2;
   assert.equal(weights[0],255);assert.ok(weights[16*size+31+expansion]>0&&weights[16*size+31+expansion]<255);
   assert.equal(weights[16*size+31+expansion+Math.max(2,Math.round(expansion/2))],0);
   assert.equal((await sharp(prepared.mask).metadata()).width,size);
  }
  await assert.rejects(processing.prepareObjectMaskImages(await solid(16,16,'white'),await solid(16,16,'black')),/empty/);
  await assert.rejects(processing.prepareObjectMaskImages(await solid(16,16,'white'),await solid(32,32,'white')),/dimensions/);
+});
+test('close-up edits retain native detail, persist their placement, and change no pixels outside the full-image mask',async()=>{
+ const width=1800,height=2300;
+ const base=Buffer.alloc(width*height*4);
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+  const i=(y*width+x)*4;base[i]=x%251;base[i+1]=y%241;base[i+2]=(x+y)%239;base[i+3]=255;
+ }
+ const source=await sharp(base,{raw:{width,height,channels:4}}).png().toBuffer();
+ const mask=await rectangle(width,height,650,850,660),saved=Buffer.from(mask);
+ const prepared=await processing.prepareObjectMaskImages(source,mask);
+ assert.deepEqual(mask,saved,'the cached SAM mask stays immutable');
+ const crop=prepared.work.crop;
+ assert.deepEqual(crop,{left:339,top:539,width:1280,height:1280});
+ assert.equal(prepared.work.contentWidth,crop.width,'the close-up is not reduced to the old full-image scale');
+ assert.equal((await sharp(prepared.original).metadata()).height,height);
+ assert.equal((await sharp(prepared.mask).metadata()).height,height,'analysis and compositing keep full-image coordinates');
+ const expectedInput=await sharp(source).extract(crop).removeAlpha().raw().toBuffer();
+ assert.deepEqual(await sharp(prepared.workingSource).removeAlpha().raw().toBuffer(),expectedInput);
+ const edited=Buffer.alloc(crop.width*crop.height*4);
+ for(let y=0;y<crop.height;y++)for(let x=0;x<crop.width;x++){
+  const i=(y*crop.width+x)*4;edited[i]=x%256;edited[i+1]=y%256;edited[i+2]=90;edited[i+3]=255;
+ }
+ const generated=await sharp(edited,{raw:{width:crop.width,height:crop.height,channels:4}}).png().toBuffer();
+ const result=await processing.compositeMaskPixels(prepared.original,prepared.mask,generated,JSON.parse(JSON.stringify(prepared.work)));
+ const pixels=await sharp(result.buffer).ensureAlpha().raw().toBuffer(),weights=await rawMask(prepared.mask);
+ let outsideChanges=0,changed=0;
+ for(let i=0;i<weights.length;i++){
+  const offset=i*4,differs=!pixels.subarray(offset,offset+4).equals(base.subarray(offset,offset+4));
+  if(differs){changed++;if(weights[i]===0)outsideChanges++;}
+ }
+ assert.ok(changed>100_000);assert.equal(outsideChanges,0);
+ const offset=(1000*width+900)*4;
+ assert.deepEqual([...pixels.subarray(offset,offset+4)],[(900-crop.left)%256,(1000-crop.top)%256,90,255]);
+ assert.equal(weights[1000*width+626],128,'24px expansion has its midpoint at the expected source coordinate');
+ assert.equal(weights[1000*width+622],0,'8px feather has bounded support');
+ assert.deepEqual([result.width,result.height],[width,height]);
+});
+test('narrow edge crops remove provider padding and paste into the correct original coordinates',async()=>{
+ const source=await solid(180,1200,'white'),mask=await rectangle(180,1200,100,1100,60);
+ const prepared=await processing.prepareObjectMaskImages(source,mask),{work}=prepared;
+ assert.deepEqual(work.crop,{left:0,top:688,width:180,height:512});
+ assert.equal(work.left,166);assert.equal(work.width,512);
+ const generated=await sharp(await solid(512,512,'red')).composite([{input:await solid(180,512,'blue'),left:166,top:0}]).png().toBuffer();
+ const result=await processing.compositeMaskPixels(prepared.original,prepared.mask,generated,work);
+ const pixels=await sharp(result.buffer).ensureAlpha().raw().toBuffer();
+ assert.deepEqual([...pixels.subarray((1120*180+120)*4,(1120*180+120)*4+4)],[0,0,255,255]);
+ assert.deepEqual([...pixels.subarray((500*180+120)*4,(500*180+120)*4+4)],[255,255,255,255]);
+ assert.equal(result.height,1200);
+});
+test('broad selections and painted masks retain full-scene behavior; corrupt crop metadata is rejected',async()=>{
+ const source=await solid(800,600,'white'),mask=await rectangle(800,600,50,50,500);
+ const object=await processing.prepareObjectMaskImages(source,mask);
+ assert.equal(object.work.crop,undefined);
+ const painted=await processing.prepareBinaryMaskImages(source,mask);
+ assert.equal(painted.work.crop,undefined);
+ const generated=await solid(800,600,'red');
+ for(const crop of [{left:-1,top:0,width:100,height:100},{left:750,top:0,width:100,height:100},{left:0,top:.5,width:100,height:100}]){
+  await assert.rejects(processing.compositeMaskPixels(source,mask,generated,{...painted.work,crop}),/region/);
+ }
 });
 test('fractional blending handles transparent RGBA without dark halos, while 0 and 255 stay byte exact',async()=>{
  const source=await solid(3,1,{r:0,g:0,b:255,alpha:.5});

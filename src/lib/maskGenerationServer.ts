@@ -5,6 +5,30 @@ import { signGcsRef } from './gcs';
 const MAX_BYTES = 128 * 1024 * 1024;
 const sharpOptions = { limitInputPixels: 80_000_000 };
 
+interface MaskCrop { left: number; top: number; width: number; height: number }
+
+function validateMaskCrop(crop: MaskCrop, width: number, height: number) {
+  if (![crop.left, crop.top, crop.width, crop.height].every(Number.isSafeInteger)
+    || crop.left < 0 || crop.top < 0 || crop.width < 1 || crop.height < 1
+    || crop.left + crop.width > width || crop.top + crop.height > height) {
+    throw new Error('Stored edit region does not match the source. Select the object again.');
+  }
+}
+
+/** Keep an object and surrounding context at native detail whenever possible.
+ * Broad selections retain the full scene. Round the context size to avoid a
+ * different working resolution for every one-pixel change in a cached mask. */
+function objectMaskCrop(width: number, height: number, bounds: MaskCrop): MaskCrop | undefined {
+  const side = Math.max(512, Math.round(Math.max(bounds.width, bounds.height) * 2 / 128) * 128);
+  const cropWidth = Math.min(width, side), cropHeight = Math.min(height, side);
+  if (cropWidth * cropHeight >= width * height * .7) return;
+  const centerX = Math.floor(bounds.left + (bounds.width - 1) / 2);
+  const centerY = Math.floor(bounds.top + (bounds.height - 1) / 2);
+  return { left: Math.max(0, Math.min(width - cropWidth, centerX - Math.floor(cropWidth / 2))),
+    top: Math.max(0, Math.min(height - cropHeight, centerY - Math.floor(cropHeight / 2))),
+    width: cropWidth, height: cropHeight };
+}
+
 export function validateMaskSourceUrl(value: unknown): asserts value is string {
   if (typeof value !== 'string') throw new Error('Connect a source image.');
   let url: URL;
@@ -66,7 +90,7 @@ export async function prepareMaskImages(source: Buffer, drawing: MaskDrawing) {
 }
 
 /** Shared preparation for painted masks and object segmentation masks. */
-export async function prepareBinaryMaskImages(source: Buffer, binaryMask: Buffer) {
+export async function prepareBinaryMaskImages(source: Buffer, binaryMask: Buffer, crop?: MaskCrop) {
   const original = await sharp(source, sharpOptions).rotate().toColourspace('srgb').ensureAlpha().png().toBuffer();
   const metadata = await sharp(original, sharpOptions).metadata();
   const maskMetadata = await sharp(binaryMask, sharpOptions).metadata();
@@ -74,31 +98,43 @@ export async function prepareBinaryMaskImages(source: Buffer, binaryMask: Buffer
     throw new Error('The selection dimensions do not match the image. Select the object again.');
   }
   const mask = await sharp(binaryMask, sharpOptions).removeAlpha().greyscale().threshold(128).png().toBuffer();
-  const work = maskWorkingSize(metadata.width!, metadata.height!);
+  const region = crop ?? { left: 0, top: 0, width: metadata.width!, height: metadata.height! };
+  validateMaskCrop(region, metadata.width!, metadata.height!);
+  const work: MaskCompositeSource['work'] = { ...maskWorkingSize(region.width, region.height), ...(crop ? { crop } : {}) };
   const extend = { left: work.left, top: work.top, right: work.width - work.contentWidth - work.left,
     bottom: work.height - work.contentHeight - work.top, background: '#000000' };
   // Hard-mask generation requires an opaque BASE_IMAGE. Preserve source alpha
   // in `original`; the final compositor restores every unmasked RGBA pixel.
-  const workingSource = await sharp(original, sharpOptions).flatten({ background: '#ffffff' })
+  const workingSource = await sharp(original, sharpOptions).extract(region).flatten({ background: '#ffffff' })
     .resize(work.contentWidth, work.contentHeight).extend(extend).removeAlpha().png().toBuffer();
-  const workingMask = await sharp(mask, sharpOptions).resize(work.contentWidth, work.contentHeight, { kernel: 'nearest' })
+  const workingMask = await sharp(mask, sharpOptions).extract(region).resize(work.contentWidth, work.contentHeight, { kernel: 'nearest' })
     .extend(extend).removeAlpha().greyscale().threshold(128).png().toBuffer();
   const maskPixels = await sharp(workingMask).raw().toBuffer();
   if (!maskPixels.some(value => value === 255)) throw new Error('The painted area is too small. Use a larger brush.');
   return { original, mask, workingSource, workingMask, work };
 }
 
-/** Keep the saved SAM mask exact. Only object edits get this small safety margin.
+/** Keep the saved SAM mask exact. Object edits use a close-up and safety margin.
  * A bounded chamfer distance transform avoids a blur's infinite tail and keeps
  * every pixel outside the expanded selection completely unchanged. */
 export async function prepareObjectMaskImages(source: Buffer, binaryMask: Buffer) {
   const { data, info: { width, height } } = await sharp(binaryMask, sharpOptions)
     .removeAlpha().greyscale().threshold(128).raw().toBuffer({ resolveWithObject: true });
-  if (!data.some(value => value === 255)) throw new Error('The selection is empty. Select the object again.');
-  // At 1K: expand 4px, feather the outer 2px. Scale down for small images,
-  // with an 8px expansion cap so large images never get a broad soft halo.
-  const expansion = Math.max(2, Math.min(8, Math.round(Math.min(width, height) / 256)));
-  const feather = Math.max(2, Math.round(expansion / 2));
+  let left = width, top = height, right = 0, bottom = 0;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    if (data[y * width + x]) {
+      left = Math.min(left, x); top = Math.min(top, y);
+      right = Math.max(right, x + 1); bottom = Math.max(bottom, y + 1);
+    }
+  }
+  if (right <= left || bottom <= top) throw new Error('The selection is empty. Select the object again.');
+  const bounds = { left, top, width: right - left, height: bottom - top };
+  const crop = objectMaskCrop(width, height, bounds);
+  // Scale to the selected object, not the full image: a ~660px cap uses the
+  // validated 24px expansion / 8px feather. Small objects get smaller margins;
+  // the 24px ceiling limits reconstruction of neighboring details.
+  const expansion = Math.max(2, Math.min(24, Math.round(Math.max(bounds.width, bounds.height) * .036)));
+  const feather = Math.max(2, Math.round(expansion / 3));
   const inner = expansion - feather / 2;
   const outer = expansion + feather / 2;
   const limit = Math.ceil(outer * 3) + 1;
@@ -135,11 +171,11 @@ export async function prepareObjectMaskImages(source: Buffer, binaryMask: Buffer
   }
   const raw = { width, height, channels: 1 as const };
   const generationMask = await sharp(data, { raw }).png().toBuffer();
-  const prepared = await prepareBinaryMaskImages(source, generationMask);
+  const prepared = await prepareBinaryMaskImages(source, generationMask, crop);
   // When downsampling, nearest-neighbor rounding can miss a fraction of the
   // blend support. One working pixel of padding covers that sampling error;
   // the full-resolution blend still strictly limits which pixels can change.
-  const workingMask = prepared.work.contentWidth < width || prepared.work.contentHeight < height
+  const workingMask = prepared.work.contentWidth < (crop?.width ?? width) || prepared.work.contentHeight < (crop?.height ?? height)
     ? await sharp(prepared.workingMask).convolve({ width: 3, height: 3, kernel: Array(9).fill(1) }).threshold(1).png().toBuffer()
     : prepared.workingMask;
   return { ...prepared, workingMask, mask: await sharp(blend, { raw }).png().toBuffer() };
@@ -148,7 +184,8 @@ export async function prepareObjectMaskImages(source: Buffer, binaryMask: Buffer
 export interface MaskCompositeSource {
   sourceRef: string;
   maskRef: string;
-  work: ReturnType<typeof maskWorkingSize>;
+  // Optional for compatibility with already queued full-image edits and painted masks.
+  work: ReturnType<typeof maskWorkingSize> & { crop?: MaskCrop };
 }
 
 /** Binary masks retain the original byte-copy behavior. Object edits additionally
@@ -156,23 +193,27 @@ export interface MaskCompositeSource {
 export async function compositeMaskPixels(source: Buffer, mask: Buffer, generated: Buffer, work: MaskCompositeSource['work']) {
   const original = await sharp(source, sharpOptions).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const { width, height } = original.info;
+  const region = work.crop ?? { left: 0, top: 0, width, height };
+  validateMaskCrop(region, width, height);
   const edit = await sharp(generated, sharpOptions).rotate().resize(work.width, work.height, { fit: 'fill' }).png().toBuffer();
   const edited = await sharp(edit).extract({ left: work.left, top: work.top, width: work.contentWidth, height: work.contentHeight })
-    .resize(width, height, { fit: 'fill' }).toColourspace('srgb').ensureAlpha().raw().toBuffer();
+    .resize(region.width, region.height, { fit: 'fill' }).toColourspace('srgb').ensureAlpha().raw().toBuffer();
   const maskPixels = await sharp(mask, sharpOptions).removeAlpha().greyscale().raw().toBuffer({ resolveWithObject: true });
   if (maskPixels.info.width !== width || maskPixels.info.height !== height) throw new Error('Stored mask dimensions do not match the source.');
-  for (let i = 0; i < width * height; i++) {
+  for (let y = 0; y < region.height; y++) for (let x = 0; x < region.width; x++) {
+    const i = (region.top + y) * width + region.left + x;
     const weight = maskPixels.data[i] / 255;
     if (weight === 0) continue;
     const offset = i * 4;
-    if (weight === 1) { edited.copy(original.data, offset, offset, offset + 4); continue; }
+    const editedOffset = (y * region.width + x) * 4;
+    if (weight === 1) { edited.copy(original.data, offset, editedOffset, editedOffset + 4); continue; }
     // Interpolate premultiplied colors so transparent pixels do not add dark halos.
     const baseAlpha = original.data[offset + 3] / 255 * (1 - weight);
-    const editAlpha = edited[offset + 3] / 255 * weight;
+    const editAlpha = edited[editedOffset + 3] / 255 * weight;
     const alpha = baseAlpha + editAlpha;
     for (let channel = 0; channel < 3; channel++) {
       original.data[offset + channel] = alpha === 0 ? 0 : Math.round(
-        (original.data[offset + channel] * baseAlpha + edited[offset + channel] * editAlpha) / alpha);
+        (original.data[offset + channel] * baseAlpha + edited[editedOffset + channel] * editAlpha) / alpha);
     }
     original.data[offset + 3] = Math.round(alpha * 255);
   }
