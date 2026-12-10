@@ -1,6 +1,6 @@
 'use client';
 
-import { currentImageModel, getGptImage26Size, type GptImageOutputFormat } from '@/lib/gptImage26';
+import { currentImageModel, getGptImage26Size } from '@/lib/gptImage26';
 import { GenerationPreview } from './GenerationPreview';
 import { useGenerationHistoryPrompt } from '@/lib/useGenerationHistoryPrompt';
 
@@ -9,7 +9,8 @@ import { Aperture, Download, ChevronLeft, ChevronRight, RefreshCw, Pencil, Star 
 import { SendToFigmaButton } from './SendToFigmaButton';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Image from 'next/image';
-import { downloadAllFromUrls, downloadFromUrl } from '@/lib/utils/download';
+import { downloadGeneratedImages as downloadAllFromUrls, downloadGeneratedImage as downloadFromUrl } from '@/lib/utils/imageDownload';
+import { imageOutputFormats, imageFormatLabel, imageFormatFromLabel, normalizeImageFormat, NANO_BANANA_SVG_ENDPOINT } from '@/lib/imageOutputFormats';
 import { CanvasImage } from '@/components/canvas/CanvasMedia';
 import { useCanvasReadOnly } from '@/components/canvas/CanvasGenerationPreview';
 import { NodeWrapper } from './NodeWrapper';
@@ -99,7 +100,8 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
 
   const selectedModel = currentImageModel(data.model);
   const isGptImage26 = selectedModel === 'gpt-image-2-6';
-  const outputFormat = data.outputFormat ?? 'png';
+  const isNanoBanana3 = selectedModel === 'nano-banana-3';
+  const outputFormat = normalizeImageFormat(selectedModel, data.outputFormat);
   const isGif = isGptImage26 && outputFormat === 'gif';
   const modelConfig = IMAGE_MODELS.find((m) => m.id === selectedModel);
   const aspectOptions = modelConfig?.supportedAspectRatios.length
@@ -136,7 +138,7 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
   const hasImageInput = connectedImageCount > 0;
   const isEditMode = hasEditVariant && hasImageInput;
   const requestedImageCount = Math.min(4, Math.max(1, Math.round(data.numImages)));
-  const pricingEndpoint = falConfig
+  const pricingEndpoint = isNanoBanana3 && outputFormat === 'svg' ? NANO_BANANA_SVG_ENDPOINT : falConfig
     ? isEditMode && 'editEndpoint' in falConfig
       ? falConfig.editEndpoint
       : hasImageInput && 'styleReferenceEndpoint' in falConfig
@@ -153,7 +155,7 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
   useLayoutEffect(() => {
     if (!isMultiImageModel || !rowsListRef.current) return;
     setRowsStartTop(rowsListRef.current.offsetTop);
-  }, [isMultiImageModel, portCount, data.generatedImages?.length, data.status, isGptImage26, isGif]);
+  }, [isMultiImageModel, portCount, data.generatedImages?.length, data.status, isGptImage26, isNanoBanana3, isGif, outputFormat]);
 
   function updateData(updates: Partial<ImageGenNodeData>) {
     document.dispatchEvent(new CustomEvent('node:update', {
@@ -176,6 +178,7 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
       : newModelConfig?.supportedResolutions[0] ?? data.resolution;
     const modelUpdates = {
       model: newModel,
+      outputFormat: normalizeImageFormat(newModel, data.outputFormat),
       aspectRatio: nextAspectRatio,
       resolution: nextResolution,
     };
@@ -248,7 +251,7 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
 
     const payload = {
       model: selectedModel,
-      ...(isGptImage26 ? { outputFormat } : {}),
+      ...(isGptImage26 || isNanoBanana3 ? { outputFormat } : {}),
       prompt: compiledPrompt,
       aspectRatio: selectedAspectRatio,
       resolution: selectedResolution,
@@ -359,7 +362,7 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
 
   useLayoutEffect(() => {
     updateNodeInternals(id);
-  }, [id, outputCount, outputTops, hasLegacyOutput, updateNodeInternals, isGptImage26, isGif]);
+  }, [id, outputCount, outputTops, hasLegacyOutput, updateNodeInternals, isGptImage26, isNanoBanana3, isGif, outputFormat]);
 
   const footer = (
     <div className={glassStyles.footerStack}>
@@ -573,17 +576,18 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
         />
       </div>
 
-      {isGptImage26 && (
+      {(isGptImage26 || isNanoBanana3) && (
         <div className={glassStyles.sliderSection}>
           <label className={glassStyles.microLabel}>Output format</label>
           <NodeSelect
             label="Output format"
-            options={['PNG', 'JPG', 'GIF']}
-            value={outputFormat === 'jpeg' ? 'JPG' : outputFormat.toUpperCase()}
-            onChange={(value) => updateData({ outputFormat: (value === 'JPG' ? 'jpeg' : value.toLowerCase()) as GptImageOutputFormat })}
+            options={imageOutputFormats(selectedModel).map(imageFormatLabel)}
+            value={imageFormatLabel(outputFormat)}
+            onChange={(value) => updateData({ outputFormat: imageFormatFromLabel(value) })}
             appearance="imageGenerationGlass"
           />
           {isGif && <p className={glassStyles.microLabel}>9 frames · 200 ms per frame · 1.8 seconds</p>}
+          {outputFormat === 'svg' && <p className={glassStyles.microLabel}>Editable SVG download · PNG preview for image connections</p>}
         </div>
       )}
 

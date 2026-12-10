@@ -22,7 +22,7 @@ export function getGptImage26Size(aspectRatio: string, resolution: string, forma
   };
 }
 
-export function gptImage26Output(format: unknown = 'png') {
+export function gptImage26Output(format: unknown = 'png'): { output_format: GptImageOutputFormat; frame_count?: number; frame_duration_ms?: number } {
   if (format !== 'png' && format !== 'jpeg' && format !== 'gif') {
     throw new Error('GPT Image 2.6 output format must be PNG, JPG, or GIF.');
   }

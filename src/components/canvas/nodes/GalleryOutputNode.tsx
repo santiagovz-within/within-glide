@@ -7,6 +7,7 @@ import { AudioTrack } from './AudioTrack';
 import { NodeWrapper } from './NodeWrapper';
 import { TypedHandle } from './TypedHandle';
 import { downloadFromUrl } from '@/lib/utils/download';
+import { downloadGeneratedImage } from '@/lib/utils/imageDownload';
 import { CanvasImage, CanvasVideo } from '@/components/canvas/CanvasMedia';
 import { getNodeMediaUrls, getSourceMediaType } from '../mediaOutputs';
 import type { GalleryOutputNodeData, NodeData } from '@/types';
@@ -23,7 +24,8 @@ interface MediaItem {
 async function downloadAll(items: MediaItem[]) {
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    await downloadFromUrl(item.url, item.type === 'audio' ? `gallery-${i + 1}` : `gallery-${i + 1}.${item.extension}`);
+    if (item.type === 'image') await downloadGeneratedImage(item.url, `gallery-${i + 1}`);
+    else await downloadFromUrl(item.url, item.type === 'audio' ? `gallery-${i + 1}` : `gallery-${i + 1}.${item.extension}`);
     // small delay to avoid browser blocking multiple downloads
     await new Promise((r) => setTimeout(r, 300));
   }

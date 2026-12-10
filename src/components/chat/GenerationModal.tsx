@@ -5,6 +5,7 @@ import { X, Download, Trash2, Pencil } from 'lucide-react';
 import type { Generation } from '@/types';
 import { formatDate } from '@/lib/utils/date';
 import { downloadFromUrl } from '@/lib/utils/download';
+import { downloadGeneratedImage } from '@/lib/utils/imageDownload';
 import { resolveMediaUrl } from '@/lib/utils/mediaUtils';
 import { UseImageReferenceButton } from './UseImageReferenceButton';
 import { useMediaImageEditor } from '@/lib/useMediaImageEditor';
@@ -202,7 +203,7 @@ export function GenerationModal<T extends GenerationDetails>({
 
           {/* Download — white pill */}
           <button
-            onClick={(e) => { e.stopPropagation(); downloadFromUrl(mediaUrl); }}
+            onClick={(e) => { e.stopPropagation(); void (generation.media_type === 'image' ? downloadGeneratedImage : downloadFromUrl)(mediaUrl); }}
             disabled={!mediaUrl}
             className="flex items-center justify-center gap-2 py-2.5 rounded-full text-sm font-semibold transition-opacity hover:opacity-85"
             style={{ background: '#fff', color: '#000', border: 'none', cursor: 'pointer' }}

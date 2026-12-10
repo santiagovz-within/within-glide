@@ -10,6 +10,7 @@ import { TypedHandle, PORT_COLORS } from './TypedHandle';
 import { SourceThumbnails, THUMBNAIL_GRID_STYLE, THUMBNAIL_RADIUS } from './SourceThumbnails';
 import { useFlowStore } from '@/lib/stores/flowStore';
 import { downloadFromUrl } from '@/lib/utils/download';
+import { downloadGeneratedImage } from '@/lib/utils/imageDownload';
 import { cssAspectRatio, nearestAspectRatio } from '@/lib/utils/aspectRatio';
 import type {
   SelectNodeData,
@@ -99,7 +100,7 @@ export function SelectNode({ data, selected, id }: NodeProps & { data: SelectNod
       {/* Download + Send to Figma (images only) */}
       <div className={glassStyles.footerSecondary}>
         <button
-          onClick={() => downloadFromUrl(currentUrl)}
+          onClick={() => (mediaType === 'image' ? downloadGeneratedImage : downloadFromUrl)(currentUrl)}
           className={cn(
             glassStyles.glassSurface,
             glassStyles.button,

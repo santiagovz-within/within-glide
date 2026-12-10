@@ -55,6 +55,7 @@ export interface EditorEditRequest {
 }
 
 export interface ImageEditorPreviewProps {
+  layerizeScope?: import('./EditorLayerizePanel').EditorLayerizeScope;
   asset: ImageEditorAsset;
   versions: ImageEditorVersion[];
   favoriteId?: string;

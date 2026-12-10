@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import type { Generation } from '@/types';
 import { resolveMediaUrl } from '@/lib/utils/mediaUtils';
 import { downloadFromUrl } from '@/lib/utils/download';
+import { downloadGeneratedImage } from '@/lib/utils/imageDownload';
 import { useGenerationLikesStore } from '@/lib/stores/generationLikesStore';
 import { getMusicModel, isRawMusicUrl } from '@/lib/api/music';
 import styles from './ImageVideo.module.css';
@@ -84,7 +85,7 @@ export function GenerationCard({ generation, onClick, onCopyPrompt }: Generation
           <div className={styles.tileActions}>
             <button onClick={() => toggleLike(generation.id)} aria-pressed={liked} title={liked ? 'Unlike' : 'Like'} aria-label={liked ? 'Unlike' : 'Like'}><Heart size={15} fill={liked ? 'currentColor' : 'none'} /></button>
             <div className={styles.editDownload}>{editable && <button className={styles.editImage} onClick={()=>setEditing(true)} title="Edit image" aria-label="Edit image"><Pencil size={15}/></button>}
-            <button onClick={() => downloadFromUrl(resolvedUrl, `canvasflow-${generation.id.slice(0, 8)}`)} disabled={!resolvedUrl} title="Download" aria-label="Download"><Download size={15} /></button></div>
+            <button onClick={() => (generation.media_type === 'image' ? downloadGeneratedImage : downloadFromUrl)(resolvedUrl, `canvasflow-${generation.id.slice(0, 8)}`)} disabled={!resolvedUrl} title="Download" aria-label="Download"><Download size={15} /></button></div>
             <button onClick={() => onCopyPrompt(generation.prompt ?? '')} disabled={!generation.prompt} title="Copy prompt" aria-label="Copy prompt"><Copy size={15} /></button>
             {editable && <UseImageReferenceButton url={outputUrl} compact/>}
           </div>

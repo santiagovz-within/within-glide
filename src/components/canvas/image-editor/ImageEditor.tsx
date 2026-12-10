@@ -160,6 +160,7 @@ export function ImageEditor({ nodeId, originalImageUrl, model, onClose }: {
   return <ImageEditorPreview
     asset={{ id: canonicalizeGcsUrl(originalImageUrl), title: 'Generated image', model, originalUrl: displayUrl(originalImageUrl), objects: [] }}
     versions={versions} favoriteId={history?.favoriteVersionId} previewMode={false}
+    layerizeScope={flowId ? { sourceId: flowId, nodeId } : undefined}
     onAnalyze={analyze} onCreateVersion={createVersion}
     onFavorite={favorite} onClose={onClose} pending={jobs.pending} statusMessage={status} editPhase={editPhase}
     recoveryError={hostError || jobs.error} onRetryRecovery={retryRecovery}

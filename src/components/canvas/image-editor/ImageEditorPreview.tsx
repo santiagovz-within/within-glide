@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { ReactFlowProvider } from '@xyflow/react';
-import { ArrowLeft, ArrowUp, Brush, Check, ChevronRight, Columns2, Heart, History, LoaderCircle, MoreHorizontal, MousePointer2, Plus, Redo2, RefreshCw, Sparkles, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, ArrowUp, Brush, Check, ChevronRight, Columns2, Heart, History, Layers, LoaderCircle, MoreHorizontal, MousePointer2, Plus, Redo2, RefreshCw, Sparkles, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { PromptTag } from '@/types';
 import { imageTagLabel, labelInputsForTags, missingPromptTags, reconcileMediaPromptTags, syncTagsWithText } from '@/lib/promptTags';
 import { MAX_IMAGE_EDITOR_REFERENCES } from '@/lib/imageEditorReferences';
@@ -20,6 +20,7 @@ import FalCostEstimate from '../nodes/FalCostEstimate';
 import { PromptEditor } from '../nodes/PromptEditor';
 import { effectiveEditorVersion, type EditorAnalysis, type EditorAnalysisOptions, type ImageEditorPreviewProps } from './types';
 import styles from './ImageEditorPreview.module.css';
+import { EditorLayerizePanel, type LayerPreview } from './EditorLayerizePanel';
 
 const COLORS = ['#e5d9bc', '#896b5f', '#727e64', '#3c526f', '#b66f55', '#323130', '#f4f1e9'];
 const PAINTED_AREA = { id: 'painted-area', label: 'Painted area', description: '', color: '#ffc9d9', outline: '',
@@ -32,10 +33,12 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   outputDescription = 'Favorite a version to use it on the canvas. Otherwise, the latest edit is used.',
   pendingDescription = 'You can return to the canvas while it finishes.',
   previewMode = true, onAnalyze, pending = false, editPhase, statusMessage, recoveryError, onRetryRecovery,
+  layerizeScope,
 }: ImageEditorPreviewProps) {
   const effective = effectiveEditorVersion(versions, favoriteId);
   const [viewId, setViewId] = useState(effective.id);
-  const [mode, setMode] = useState<'mask' | 'select' | 'compare' | 'history'>('mask');
+  const [mode, setMode] = useState<'mask' | 'select' | 'layerize' | 'compare' | 'history'>('mask');
+  const [layerPreview, setLayerPreview] = useState<LayerPreview>();
   const [analyzing, setAnalyzing] = useState(false);
   const [checkingAnalysis, setCheckingAnalysis] = useState(false);
   const [selectedId, setSelectedId] = useState<string>();
@@ -73,7 +76,8 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   const preparing = useRef(false);
   const referenceUrls = useRef(new Set<string>());
   const version = versions.find(item => item.id === viewId) ?? effective;
-  const imageState = useEditorImageReady(version.id, version.imageUrl);
+  const visibleLayer = mode === 'layerize' && layerPreview?.versionId === version.id ? layerPreview : undefined;
+  const imageState = useEditorImageReady(version.id, visibleLayer?.url ?? version.imageUrl);
   const naturalSize = imageState.size ?? { width: asset.width ?? 1000, height: asset.height ?? 1000 };
   const brush = useBrushMask(version.id, naturalSize.width, naturalSize.height);
   const index = versions.indexOf(version);
@@ -293,6 +297,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
     <nav className={styles.rail} aria-label="Editing tools">
       <button aria-label="Paint mask" title="Paint mask" aria-pressed={mode === 'mask'} disabled={editing} onClick={() => setMode('mask')}><Brush size={22} /><span>Mask</span></button>
       <button aria-label="Select objects" title="Select objects" aria-pressed={mode === 'select'} disabled={editing} onClick={() => setMode('select')}><MousePointer2 size={22} /><span>Select</span></button>
+      <button aria-label="Layerize image" title="Layerize image" aria-pressed={mode === 'layerize'} disabled={editing} onClick={() => setMode('layerize')}><Layers size={22} /><span>Layerize</span></button>
       <button aria-label="Compare with original" title="Compare with original" aria-pressed={mode === 'compare'} disabled={!canCompare || editing} onClick={compare}><Columns2 size={22} /><span>Compare</span></button>
       <button aria-label="Version history" title="Version history" aria-pressed={mode === 'history'} disabled={editing} onClick={() => setMode('history')}><History size={22} /><span>Versions</span></button>
     </nav>
@@ -301,6 +306,8 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
       {recoveryError && <div className={styles.errorPanel} role="alert"><p>{recoveryError}</p>{onRetryRecovery && <button onClick={onRetryRecovery}>Check status</button>}</div>}
       {editing && !previewMode && <p className={styles.finePrint} role="status">{statusMessage || 'Generating your edit…'} {pendingDescription}</p>}
       {imageState.error && <p className={styles.errorPanel} role="alert">{imageState.error}</p>}
+      {mode === 'layerize' && <EditorLayerizePanel scope={layerizeScope} versions={versions} version={version} disabled={editing}
+        onVersion={setViewId} onPreview={setLayerPreview} />}
       {(mode === 'select' || mode === 'mask') && <>
         {!selected ? <>
           <div className={styles.panelHeading}><h2>Select</h2>{!analyzing && !checkingAnalysis && (previewMode || currentAnalysis) && <span>{displayAsset.objects.length} items</span>}</div>
@@ -367,7 +374,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
       <div ref={imageScroll} className={styles.imageScroll}>
         <div className={styles.imageSizer} style={frameSize ? { width: frameSize.width * zoom, height: frameSize.height * zoom } : undefined}>
         <div ref={imageFrame} className={`${styles.imageFrame} ${imageState.visible ? styles.imageVisible : ''} ${mode === 'select' ? styles.perspective : ''}`} style={{ '--zoom': zoom, ...(frameSize ? { width: frameSize.width, height: frameSize.height, aspectRatio: 'auto' } : {}) } as CSSProperties}>
-          <EditorImage asset={displayAsset} version={version} />
+          <EditorImage className={visibleLayer ? styles.layerizeImage : undefined} asset={displayAsset} version={visibleLayer ? { ...version, label: `${version.label} · ${visibleLayer.label}`, imageUrl: visibleLayer.url } : version} />
           {mode === 'mask' && imageState.ready && <BrushMaskCanvas key={version.id} brush={brush} disabled={editing} />}
           {mode === 'select' && !analyzing && !editing && <>
             <svg className={styles.selectionOutline} viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
@@ -394,7 +401,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
       </div>
       </div>
       <div className={styles.imageEdges} aria-hidden="true" />
-      <div className={styles.imageToolbar}><span>{version.label}{favorite && <Heart size={12} fill="currentColor" />}</span><button aria-label="Zoom out" disabled={zoom <= 0.8} onClick={() => setZoom(Math.max(.8, zoom - .2))}><ZoomOut size={16} /></button><button onClick={() => setZoom(1)} aria-label="Fit image">{Math.round(zoom * 100)}%</button><button aria-label="Zoom in" disabled={zoom >= 1.8} onClick={() => setZoom(Math.min(1.8, zoom + .2))}><ZoomIn size={16} /></button></div>
+      <div className={styles.imageToolbar}><span>{version.label}{visibleLayer && ` · ${visibleLayer.label}`}{favorite && <Heart size={12} fill="currentColor" />}</span><button aria-label="Zoom out" disabled={zoom <= 0.8} onClick={() => setZoom(Math.max(.8, zoom - .2))}><ZoomOut size={16} /></button><button onClick={() => setZoom(1)} aria-label="Fit image">{Math.round(zoom * 100)}%</button><button aria-label="Zoom in" disabled={zoom >= 1.8} onClick={() => setZoom(Math.min(1.8, zoom + .2))}><ZoomIn size={16} /></button></div>
     </main>
     <footer className={styles.footer}><span><Sparkles size={14} />{versions.length > 1 ? `${versions.length - 1} saved edit${versions.length > 2 ? 's' : ''}` : 'Your original is always preserved'}</span><span className={styles.outputStatus}><Check size={14} />{outputLabel}: <strong>{effective.label}</strong><span>{favoriteId ? 'Favorite' : versions.length > 1 ? 'Latest edit' : 'Original'}</span></span></footer>
   </div>, document.body);

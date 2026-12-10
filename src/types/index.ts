@@ -198,7 +198,7 @@ export interface GenerationPromptSnapshot {
 }
 
 export interface ImageGenNodeData extends Record<string, unknown> {
-  outputFormat?: 'png' | 'jpeg' | 'gif';
+  outputFormat?: import('@/lib/imageOutputFormats').ImageOutputFormat;
   model: string;
   aspectRatio: string;
   resolution: string;
@@ -514,7 +514,7 @@ export interface ModelConfig {
 }
 
 export interface GenerateImageRequest {
-  outputFormat?: 'png' | 'jpeg' | 'gif';
+  outputFormat?: import('@/lib/imageOutputFormats').ImageOutputFormat;
   model: string;
   prompt: string;
   negativePrompt?: string;
@@ -617,6 +617,7 @@ export interface BugReportDetail extends BugReport {
 export type ChatMode = 'image' | 'video';
 
 export interface ChatSettings {
+  outputFormat?: import('@/lib/imageOutputFormats').ImageOutputFormat;
   model: string;
   aspectRatio: string;
   resolution: string;

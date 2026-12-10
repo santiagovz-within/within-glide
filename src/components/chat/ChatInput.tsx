@@ -12,6 +12,7 @@ import { processImageFile } from '@/lib/utils/imageProcessing';
 import { getVideoGenerationSettings } from '@/lib/videoGenerationSettings';
 import { useFalCostEstimateValue } from '@/lib/useFalCostEstimate';
 import { formatFalCostEstimate } from '@/lib/falPricing';
+import { imageOutputFormats, imageFormatLabel, imageFormatFromLabel, normalizeImageFormat, NANO_BANANA_SVG_ENDPOINT } from '@/lib/imageOutputFormats';
 import { ExpensiveGenerationDialog } from '@/components/canvas/nodes/ExpensiveGenerationDialog';
 import { SeedanceDraftToggle } from '@/components/canvas/nodes/SeedanceDraftControls';
 
@@ -57,7 +58,7 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
     endpoint: video.endpoint, aspectRatio: settings.aspectRatio, resolution: video.resolution,
     duration: video.duration, generateAudio: settings.generateAudio ?? true,
   } : settings.model === 'nano-banana-3' ? {
-    endpoint: imageReferenceCount > 0 ? FAL_MODELS['nano-banana-3'].editEndpoint : FAL_MODELS['nano-banana-3'].endpoint,
+    endpoint: settings.outputFormat === 'svg' ? NANO_BANANA_SVG_ENDPOINT : imageReferenceCount > 0 ? FAL_MODELS['nano-banana-3'].editEndpoint : FAL_MODELS['nano-banana-3'].endpoint,
     resolution: settings.resolution, prompt, referenceImageCount: imageReferenceCount, outputCount: settings.numGenerations,
   } : null);
   const validAspects = currentModel?.supportedAspectRatios ?? [];
@@ -326,6 +327,9 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
         {mode === 'image' ? (
           <>
             <NodeSelect standalone size="large" placement="top" label="Resolution" options={currentModel?.supportedResolutions ?? ['1K']} value={settings.resolution} onChange={resolution => updateSettings({ resolution: resolution as typeof settings.resolution })} leadingIcon={<Maximize size={12} />} />
+            {settings.model === 'nano-banana-3' && <NodeSelect standalone size="large" placement="top" label="Output format"
+              options={imageOutputFormats(settings.model).map(imageFormatLabel)} value={imageFormatLabel(normalizeImageFormat(settings.model, settings.outputFormat))}
+              onChange={value => updateSettings({ outputFormat: imageFormatFromLabel(value) })} />}
             <div className={cn(glass.glassSurface, styles.stepper)} role="group" aria-label="Number of images">
               <button onClick={() => updateSettings({ numGenerations: settings.numGenerations - 1 })} disabled={settings.numGenerations <= 1} title="Fewer images" aria-label="Fewer images"><Minus size={13} /></button>
               <output aria-label="Image count">{settings.numGenerations}/4</output>

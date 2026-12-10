@@ -1,4 +1,23 @@
-export const LAYERIZE_ENDPOINT = 'bytedance/seedream/v5/pro/layerize';
+export const LAYERIZE_ENDPOINT = 'google/nano-banana-3/layer-decomposition';
+/** Saved requests must finish on the provider originally used to create them. */
+export const LEGACY_LAYERIZE_ENDPOINT = 'bytedance/seedream/v5/pro/layerize';
+
+export function normalizeFalLayers(value: unknown, endpoint: string): FalLayer[] {
+  if (!Array.isArray(value)) throw new Error('Layerize returned no valid layer set.');
+  if (endpoint === LAYERIZE_ENDPOINT) {
+    if (value.length < 3 || value.length > 6 || value.some(layer => !layer || typeof layer.url !== 'string' || !/^https:\/\//.test(layer.url))) {
+      throw new Error('Nano Banana 3 returned an invalid layer set.');
+    }
+    // NB3 layers cover the whole canvas, already aligned and ordered back to front.
+    return value.map((image, index) => ({ image, z_index: index }));
+  }
+  if (value.length < 2 || value.length > 17 || value.some(layer => !layer?.image?.url || !Number.isFinite(layer.z_index))) {
+    throw new Error('Layerize returned no valid layer set.');
+  }
+  const layers = [...value].sort((a, b) => a.z_index - b.z_index);
+  if (layers[0].z_index !== 0) throw new Error('Layerize returned no background layer.');
+  return layers;
+}
 
 export interface FalLayer {
   image: { url: string; width?: number; height?: number };

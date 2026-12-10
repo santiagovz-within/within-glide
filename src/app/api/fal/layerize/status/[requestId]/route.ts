@@ -7,13 +7,16 @@ import { uploadMediaToGCS } from '@/lib/mediaDerivatives';
 import { describeFalError, isTerminalFalError } from '@/lib/falErrors';
 import { failGeneration } from '@/lib/generationFailures';
 import { fetchFalQueueResult, getFalBillingColumns, mergeFalBillingParameters, persistFalBillingBestEffort } from '@/lib/falResult';
-import { createEditableLayers, LAYERIZE_ENDPOINT, type EditableLayer, type FalLayer } from '@/lib/layerize';
+import { createEditableLayers, LAYERIZE_ENDPOINT, LEGACY_LAYERIZE_ENDPOINT, normalizeFalLayers, type EditableLayer } from '@/lib/layerize';
 
 fal.config({ credentials: process.env.FAL_KEY });
 export const maxDuration = 300;
 
-async function signLayers(layers: EditableLayer[]) {
-  return Promise.all(layers.map(async layer => ({ ...layer, imageUrl: await signGcsRef(layer.imageUrl) })));
+async function signLayers(layers: EditableLayer[], userId: string) {
+  return Promise.all(layers.map(async layer => {
+    if (layer.imageUrl.startsWith('gcs:') && !layer.imageUrl.startsWith(`gcs:${userId}/`)) throw new Error('This layer does not belong to your account.');
+    return { ...layer, imageUrl: await signGcsRef(layer.imageUrl) };
+  }));
 }
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ requestId: string }> }) {
@@ -23,8 +26,8 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     const { requestId } = await params;
     const { data: generation, error } = await supabase.from('generations')
-      .select('id, status, media_url, parameters, error_message')
-      .eq('fal_request_id', requestId).eq('user_id', user.id).eq('model', LAYERIZE_ENDPOINT).maybeSingle();
+      .select('id, model, status, media_url, parameters, error_message')
+      .eq('fal_request_id', requestId).eq('user_id', user.id).in('model', [LAYERIZE_ENDPOINT, LEGACY_LAYERIZE_ENDPOINT]).maybeSingle();
     if (error) throw new Error(error.message);
     if (!generation) return NextResponse.json({ error: 'Layerize request not found.' }, { status: 404 });
     if (generation.status === 'failed') {
@@ -33,29 +36,28 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     if (generation.status === 'completed') {
       return NextResponse.json({
         status: 'completed',
-        layers: await signLayers(generation.parameters.layers),
+        layers: await signLayers(generation.parameters.layers, user.id),
         imageUrl: await signGcsRef(generation.media_url),
       });
     }
-    const status = await fal.queue.status(LAYERIZE_ENDPOINT, { requestId, logs: false });
+    const endpoint = generation.model;
+    const status = await fal.queue.status(endpoint, { requestId, logs: false });
+    if (['FAILED', 'ERROR', 'CANCELLED', 'CANCELED'].includes(status.status)) return failGeneration(supabase, user.id, requestId, 'Layerize failed. Please try again.');
     if (status.status !== 'COMPLETED') return NextResponse.json({ status: 'pending' });
 
     let result;
     try {
-      result = await fetchFalQueueResult<{ layers: FalLayer[] }>(status.response_url, requestId);
+      result = await fetchFalQueueResult<{ layers: unknown }>(status.response_url, requestId);
     } catch (error) {
       if (!isTerminalFalError(error)) throw error;
       return failGeneration(supabase, user.id, requestId, describeFalError(error));
     }
-    const rawLayers = result.data.layers;
-    if (!Array.isArray(rawLayers) || rawLayers.length < 2 || rawLayers.length > 17 || rawLayers.some(layer => !layer.image?.url || !Number.isFinite(layer.z_index))) {
-      return failGeneration(supabase, user.id, requestId, 'Layerize returned no valid layer set.');
-    }
-    rawLayers.sort((a, b) => a.z_index - b.z_index);
-    if (rawLayers[0].z_index !== 0) return failGeneration(supabase, user.id, requestId, 'Layerize returned no background layer.');
+    let rawLayers;
+    try { rawLayers = normalizeFalLayers(result.data.layers, endpoint); }
+    catch (error) { return failGeneration(supabase, user.id, requestId, (error as Error).message); }
     // Fetch all temporary outputs first, before their FAL storage window expires.
     const buffers = await Promise.all(rawLayers.map(async layer => {
-      const response = await fetch(layer.image.url);
+      const response = await fetch(layer.image.url, { signal: AbortSignal.timeout(60_000) });
       if (!response.ok) throw new Error(`Could not download layer (${response.status}).`);
       return Buffer.from(await response.arrayBuffer());
     }));
@@ -87,7 +89,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     const composition = await sharp({ create: { width, height, channels: 4, background: '#00000000' } })
       .composite(overlays.filter(overlay => overlay !== null)).png().toBuffer();
     const imageRef = await uploadMediaToGCS(composition, `${user.id}/${generation.id}.png`, 'image/png');
-    const billing = await getFalBillingColumns(LAYERIZE_ENDPOINT, result.billableUnits);
+    const billing = await getFalBillingColumns(endpoint, result.billableUnits);
     const { error: saveError } = await supabase.from('generations').update({
       status: 'completed',
       media_url: imageRef,
@@ -96,7 +98,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
     if (saveError) throw new Error(`Could not save layers: ${saveError.message}`);
     await persistFalBillingBestEffort(billing, columns => supabase.from('generations').update(columns)
       .eq('id', generation.id).eq('user_id', user.id), `Layerize ${generation.id}`);
-    return NextResponse.json({ status: 'completed', layers: await signLayers(storedLayers), imageUrl: await signGcsRef(imageRef) });
+    return NextResponse.json({ status: 'completed', layers: await signLayers(storedLayers, user.id), imageUrl: await signGcsRef(imageRef) });
   } catch (error) {
     return NextResponse.json({ error: describeFalError(error) }, { status: 500 });
   }

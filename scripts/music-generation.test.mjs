@@ -181,6 +181,8 @@ function audioStatusHarness(format, { result = { audio: { url: 'https://media.ex
     return q;
   } };
   const route = load('src/app/api/fal/status/[requestId]/route.ts', {
+    '@/lib/imageOutputFormats': load('src/lib/imageOutputFormats.ts'),
+    '@/lib/layerize': load('src/lib/layerize.ts'),
     'next/server': { NextResponse: { json: (body, options) => Response.json(body, options) } },
     '@/lib/supabase/server': { createClient: async () => db },
     '@fal-ai/client': { ApiError: class extends Error {}, fal: { config() {}, queue: { status: async endpoint => {

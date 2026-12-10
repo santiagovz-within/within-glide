@@ -7,6 +7,7 @@ import { NodeWrapper } from './NodeWrapper';
 import { TypedHandle, PORT_COLORS } from './TypedHandle';
 import type { OutputNodeData, VideoGenNodeData } from '@/types';
 import { downloadFromUrl } from '@/lib/utils/download';
+import { downloadGeneratedImage } from '@/lib/utils/imageDownload';
 import { useFlowStore } from '@/lib/stores/flowStore';
 import { CanvasImage, CanvasVideo } from '@/components/canvas/CanvasMedia';
 import { cn } from '@/lib/utils/cn';
@@ -42,7 +43,7 @@ export function OutputNode({ data, selected, id }: NodeProps & { data: OutputNod
       footer={mediaUrl ? (
         <div className={glassStyles.footerStack}>
           <button
-            onClick={() => downloadFromUrl(mediaUrl)}
+            onClick={() => (mediaType === 'image' ? downloadGeneratedImage : downloadFromUrl)(mediaUrl)}
             className={cn(
               glassStyles.glassSurface,
               glassStyles.button,

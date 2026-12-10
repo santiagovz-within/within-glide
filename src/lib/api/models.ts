@@ -2,7 +2,8 @@ import type { ModelConfig, PromptReferenceStyle } from '@/types';
 import type { FalPricingRule } from '@/lib/falPricing';
 import { DEFAULT_PROMPT_REFERENCE } from '@/lib/promptTags';
 import { REFERENCE_VIDEO_MODELS } from './referenceVideo';
-import { LAYERIZE_ENDPOINT } from '@/lib/layerize';
+import { LAYERIZE_ENDPOINT, LEGACY_LAYERIZE_ENDPOINT } from '@/lib/layerize';
+import { NANO_BANANA_SVG_ENDPOINT } from '@/lib/imageOutputFormats';
 
 // Google Gemini image generation model IDs — keyed by our internal model ID
 export const GOOGLE_IMAGE_MODELS: Record<string, string> = {};
@@ -386,7 +387,7 @@ export function resolveUpscaleVariant(modelId: string, requested?: string): stri
 export function getFalPricingEndpointIds(): string[] {
   // Layer counts are model-selected, so price actual billable units without
   // presenting a fixed pre-generation estimate for Layerize.
-  const endpoints = new Set<string>(['fal-ai/elevenlabs/music', 'sonilo/v1.1/text-to-music', LAYERIZE_ENDPOINT, ...REFERENCE_VIDEO_MODELS.map(model => model.endpoint)]);
+  const endpoints = new Set<string>(['fal-ai/elevenlabs/music', 'sonilo/v1.1/text-to-music', LAYERIZE_ENDPOINT, LEGACY_LAYERIZE_ENDPOINT, NANO_BANANA_SVG_ENDPOINT, ...REFERENCE_VIDEO_MODELS.map(model => model.endpoint)]);
   for (const config of Object.values(FAL_MODELS)) {
     endpoints.add(config.endpoint);
     if ('editEndpoint' in config) endpoints.add(config.editEndpoint);

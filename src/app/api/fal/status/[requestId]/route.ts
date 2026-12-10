@@ -10,6 +10,8 @@ import { describeFalError, isTerminalFalError } from '@/lib/falErrors';
 import { failGeneration } from '@/lib/generationFailures';
 import { expireUnverifiedGeneration, rememberActiveGeneration } from '@/lib/falRecovery';
 import { saveVideoResultParameters, videoGenerationMetadata } from '@/lib/seedanceDraft';
+import { NANO_BANANA_SVG_ENDPOINT } from '@/lib/imageOutputFormats';
+import { LAYERIZE_ENDPOINT, LEGACY_LAYERIZE_ENDPOINT } from '@/lib/layerize';
 import {
   fetchFalQueueResult,
   getFalBillingColumns,
@@ -68,6 +70,12 @@ export async function GET(
     const endpoint = storedEndpoint
       ?? requestedEndpoint
       ?? 'fal-ai/kling-video/v3/pro/text-to-video';
+
+    // Session recovery also sees editor jobs. Layer results need their own
+    // persistence path, rather than the ordinary single-image result decoder.
+    if ([LAYERIZE_ENDPOINT, LEGACY_LAYERIZE_ENDPOINT].includes(endpoint)) {
+      return new Response(null, { status: 307, headers: { Location: `/api/fal/layerize/status/${encodeURIComponent(requestId)}` } });
+    }
 
     if (existingGeneration?.status === 'completed' && existingGeneration.media_url) {
       const mediaUrl = isGcsRef(existingGeneration.media_url)
@@ -158,6 +166,20 @@ export async function GET(
       }
 
       if (mediaType === 'image') {
+        if (endpoint === NANO_BANANA_SVG_ENDPOINT && existingGeneration) {
+          const { saveNanoBananaSvg } = await import('@/lib/nanoBananaSvgServer');
+          const saved = await saveNanoBananaSvg(result.data, user.id, existingGeneration.id);
+          const previewRef = await uploadMediaToGCS(saved.preview, `${user.id}/${existingGeneration.id}.png`, 'image/png');
+          const billing = await getFalBillingColumns(endpoint, result.billableUnits);
+          const { error } = await supabase.from('generations').update({
+            media_url: previewRef, status: 'completed', width: saved.width, height: saved.height,
+            parameters: mergeFalBillingParameters({ ...storedParameters, svgUrl: saved.svgRef, outputFormat: 'svg' }, billing),
+          }).eq('id', existingGeneration.id).eq('user_id', user.id);
+          if (error) throw new Error(`Could not save the SVG generation: ${error.message}`);
+          await persistFalBillingBestEffort(billing, columns => supabase.from('generations').update(columns)
+            .eq('id', existingGeneration.id).eq('user_id', user.id), `SVG ${existingGeneration.id}`);
+          return NextResponse.json({ status: 'completed', mediaUrls: [await signGcsRef(previewRef)], generationId: existingGeneration.id });
+        }
         const falResult = result.data as {
           images?: Array<{ url: string; content_type?: string; width?: number; height?: number }>;
           image?: { url: string; content_type?: string; width?: number; height?: number };

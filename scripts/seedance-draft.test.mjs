@@ -16,6 +16,8 @@ function load(path, dependencies = {}) {
     : name === '@/lib/generationPromptHistory' ? load('src/lib/generationPromptHistory.ts')
     : name === '@/lib/flowClients' ? load('src/lib/flowClients.ts')
     : name === '@/lib/api/music' ? load('src/lib/api/music.ts')
+    : name === '@/lib/imageOutputFormats' ? load('src/lib/imageOutputFormats.ts')
+    : name === '@/lib/layerize' ? load('src/lib/layerize.ts')
     : name === '@/lib/seedanceDraft' ? draftTools : require(name), loadedModule, loadedModule.exports);
   return loadedModule.exports;
 }

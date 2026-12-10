@@ -1,6 +1,7 @@
 import { MODELS, getDefaultImageModel, getDefaultVideoModel } from '@/lib/api/models';
 import { getVideoGenerationSettings } from '@/lib/videoGenerationSettings';
 import type { ChatMode, ChatSettings } from '@/types';
+import { normalizeImageFormat } from '@/lib/imageOutputFormats';
 
 export function normalizeChatSettings(mode: ChatMode, settings: ChatSettings): ChatSettings {
   const candidate = MODELS[settings.model];
@@ -12,6 +13,7 @@ export function normalizeChatSettings(mode: ChatMode, settings: ChatSettings): C
       videoResolution: video.resolution, draftMode: model.id === 'seedance-2-5' && settings.draftMode === true };
   }
   return { ...settings, model: model.id, draftMode: false,
+    outputFormat: normalizeImageFormat(model.id, settings.outputFormat),
     aspectRatio: model.supportedAspectRatios.includes(settings.aspectRatio) ? settings.aspectRatio : model.supportedAspectRatios[0],
     resolution: model.supportedResolutions.includes(settings.resolution) ? settings.resolution : model.supportedResolutions[0] ?? '1K',
   };
@@ -24,6 +26,7 @@ export function buildChatGenerationRequest(
   const common = { model: normalized.model, prompt, aspectRatio: normalized.aspectRatio,
     sourceType: 'chat' as const, sourceId: sessionId };
   if (mode === 'image') return { ...common, resolution: normalized.resolution, numImages: 1,
+    ...(['nano-banana-3', 'gpt-image-2-6'].includes(normalized.model) ? { outputFormat: normalized.outputFormat } : {}),
     referenceImageUrls: referenceImages.filter(Boolean) };
   const video = getVideoGenerationSettings({ ...normalized, startFrameUrl: referenceImages[0] });
   return { ...common, duration: video.duration, videoResolution: video.resolution,

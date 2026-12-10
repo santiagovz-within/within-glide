@@ -55,7 +55,7 @@ export async function uploadToGCS(
   buffer: Buffer | ArrayBuffer,
   objectPath: string,
   contentType: string,
-  options: { cacheControl?: string } = {},
+  options: { cacheControl?: string; contentDisposition?: string } = {},
 ): Promise<string> {
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
   const file = getGcsBucket().file(objectPath);
@@ -63,6 +63,7 @@ export async function uploadToGCS(
     metadata: {
       contentType,
       ...(options.cacheControl ? { cacheControl: options.cacheControl } : {}),
+      ...(options.contentDisposition ? { contentDisposition: options.contentDisposition } : {}),
     },
     resumable: false,
   });

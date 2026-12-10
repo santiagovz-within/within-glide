@@ -98,6 +98,7 @@ export function MediaImageEditor({ target, imageUrl, model, onClose, returnLabel
   if(!asset)return <EditorLoadScreen imageUrl={imageUrl} returnLabel={returnLabel} onClose={onClose} failed={bootFailed} errorMessage={error} onRetry={recover}/>;
   return <ImageEditorPreview asset={{id:asset.id,title:reference?'Reference image':'Gallery image',model:asset.model||model,originalUrl:display(original),objects:[]}}
     versions={versions} favoriteId={history.favoriteVersionId} previewMode={false} onAnalyze={analyze} onCreateVersion={createVersion}
+    layerizeScope={{ assetId: asset.id }}
     onFavorite={id=>{void favoriteMediaImage(asset,id).then(()=>{if(mounted.current)setError('');}).catch(reason=>{if(mounted.current)setError(reason.message);});}}
     onClose={onClose} pending={pending} editPhase={phase} statusMessage={status} recoveryError={error||jobError} onRetryRecovery={recover}
     returnLabel={returnLabel} outputLabel={reference?'Reference image':'Image output'}

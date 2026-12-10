@@ -106,7 +106,7 @@ for (const sourceType of ['canvas', 'chat']) {
           const queued = route.submitted.at(-1);
           const endpoint = `google/nano-banana-3${edit ? '/edit' : ''}`;
           assert.equal(queued.endpoint, endpoint);
-          assert.deepEqual(queued.input, { prompt: 'A product photo', aspect_ratio: aspectRatio, resolution,
+          assert.deepEqual(queued.input, { prompt: 'A product photo', output_format: 'png', aspect_ratio: aspectRatio, resolution,
             ...(edit ? { image_urls: refs } : {}) });
           assert.deepEqual(queued.headers, { 'test-storage': 'preserved' });
           const result = await response.json();

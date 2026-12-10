@@ -16,6 +16,8 @@ function load(path, dependencies = {}) {
     name => name in dependencies ? dependencies[name]
     : name === '@/lib/generationPromptHistory' ? load('src/lib/generationPromptHistory.ts')
       : name === '@/lib/api/music' ? load('src/lib/api/music.ts')
+      : name === '@/lib/imageOutputFormats' ? load('src/lib/imageOutputFormats.ts')
+      : name === '@/lib/layerize' ? load('src/lib/layerize.ts')
       : name === '@/lib/seedanceDraft' ? load('src/lib/seedanceDraft.ts') : require(name), loadedModule, loadedModule.exports,
   );
   return loadedModule.exports;

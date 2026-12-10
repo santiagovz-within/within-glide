@@ -15,12 +15,17 @@ export async function DELETE(
 
   const { data: gen } = await supabase
     .from('generations')
-    .select('id, media_url, media_type, user_id')
+    .select('id, media_url, media_type, user_id, parameters')
     .eq('id', id)
     .eq('user_id', user.id)
     .single();
 
   if (!gen) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+
+  const svg = gen.parameters?.svgUrl;
+  if (typeof svg === 'string' && svg.startsWith(`gcs:${user.id}/`) && svg.endsWith('.svg')) {
+    await deleteFromGCS(gcsPathFromRef(svg)).catch(() => {});
+  }
 
   if (gen.media_url) {
     if (isGcsRef(gen.media_url)) {

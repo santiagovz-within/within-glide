@@ -14,6 +14,7 @@ import { currentImageModel, getGptImage26Size, gptImage26Output } from '@/lib/gp
 import type { GenerateImageRequest } from '@/types';
 import { validateSeedanceDraft } from '@/lib/seedanceDraft';
 import { readPromptSnapshot } from '@/lib/generationPromptHistory';
+import { nanoBananaOutput, NANO_BANANA_SVG_ENDPOINT } from '@/lib/imageOutputFormats';
 
 fal.config({ credentials: process.env.FAL_KEY });
 
@@ -396,7 +397,8 @@ export async function POST(request: NextRequest) {
     // Image generation
     const useEditEndpoint = referenceImageUrls.length > 0 && 'editEndpoint' in modelConfig;
     const useStyleEndpoint = referenceImageUrls.length > 0 && 'styleReferenceEndpoint' in modelConfig;
-    const endpoint = useEditEndpoint
+    const isNanoSvg = model === 'nano-banana-3' && body.outputFormat === 'svg';
+    const endpoint = isNanoSvg ? NANO_BANANA_SVG_ENDPOINT : useEditEndpoint
       ? modelConfig.editEndpoint
       : useStyleEndpoint
         ? modelConfig.styleReferenceEndpoint
@@ -416,6 +418,11 @@ export async function POST(request: NextRequest) {
     const pricingRule = modelConfig.pricing as FalPricingRule | undefined;
     const isGptImage26 = model === 'gpt-image-2-6';
     let outputSettings: ReturnType<typeof gptImage26Output> | undefined;
+    let nanoOutput: Record<string, string> | undefined;
+    if (model === 'nano-banana-3') {
+      try { nanoOutput = nanoBananaOutput(body.outputFormat); }
+      catch (error) { return NextResponse.json({ error: (error as Error).message }, { status: 400 }); }
+    }
     if (isGptImage26) {
       try {
         outputSettings = gptImage26Output(body.outputFormat);
@@ -424,7 +431,7 @@ export async function POST(request: NextRequest) {
       }
     }
     const gptImageSize = isGptImage26
-      ? getGptImage26Size(aspectRatio, resolution, body.outputFormat ?? 'png') : null;
+      ? getGptImage26Size(aspectRatio, resolution, outputSettings!.output_format) : null;
     if (isGptImage26 && !gptImageSize) {
       return NextResponse.json({ error: 'Invalid GPT Image 2.6 aspect ratio or resolution.' }, { status: 400 });
     }
@@ -437,6 +444,7 @@ export async function POST(request: NextRequest) {
     const baseInput: Record<string, unknown> = {
       prompt,
       ...outputSettings,
+      ...nanoOutput,
       ...(usesAspectRatio
         ? { aspect_ratio: aspectRatio, ...(supportsResolution ? { resolution } : {}) }
         : usesImageSize
@@ -489,6 +497,7 @@ export async function POST(request: NextRequest) {
           parameters: {
             generationRunId: body.generationRunId, aspectRatio, resolution, endpoint, slotIndex: body.slotIndex,
             promptSnapshot: readPromptSnapshot(body.promptSnapshot),
+            ...(model === 'nano-banana-3' ? { outputFormat: body.outputFormat ?? 'png' } : {}),
             ...(outputSettings ? { outputFormat: outputSettings.output_format,
               ...(outputSettings.output_format === 'gif' ? {
                 frameCount: outputSettings.frame_count, frameDurationMs: outputSettings.frame_duration_ms,

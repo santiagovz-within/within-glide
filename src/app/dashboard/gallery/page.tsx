@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight, Grid, Play, Music, Pencil, Download, Star } 
 import { UseImageReferenceButton } from '@/components/chat/UseImageReferenceButton';
 import { useMediaImageEditor } from '@/lib/useMediaImageEditor';
 import { MediaImageEditorEntry } from '@/components/canvas/image-editor/MediaImageEditorEntry';
-import { downloadFromUrl } from '@/lib/utils/download';
+import { downloadGeneratedImage as downloadFromUrl } from '@/lib/utils/imageDownload';
 import { resolveMediaUrl } from '@/lib/utils/mediaUtils';
 import editorStyles from '@/components/chat/ImageVideo.module.css';
 import { GenerationModal } from '@/components/chat/GenerationModal';

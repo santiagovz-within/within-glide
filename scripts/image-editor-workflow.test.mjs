@@ -111,6 +111,59 @@ function preview(extra = {}) {
   return Object.assign(h, { props });
 }
 
+test('Layerize sits below Select, uses the selected version, and never triggers object analysis', async () => {
+  let scans = 0;
+  const scope = { assetId: 'asset' };
+  const h = preview({ versions: [original, edited], layerizeScope: scope, onAnalyze: async () => { scans++; return analysis; } });
+  try {
+    await h.flush();
+    const tools = elements(h.tree).find(n => n.type === 'nav');
+    assert.deepEqual(elements(tools).filter(n => n.type === 'button').map(n => n.props['aria-label']),
+      ['Paint mask', 'Select objects', 'Layerize image', 'Compare with original', 'Version history']);
+    button(h, 'Layerize image').props.onClick(); await h.flush();
+    let panel = elements(h.tree).find(n => n.type?.name === 'EditorLayerizePanel');
+    assert.equal(panel.props.version.id, edited.id); assert.deepEqual(panel.props.scope, scope);
+    panel.props.onVersion(original.id); await h.flush();
+    panel = elements(h.tree).find(n => n.type?.name === 'EditorLayerizePanel');
+    assert.equal(panel.props.version.id, original.id); assert.equal(scans, 0);
+  } finally { h.close(); }
+});
+
+test('Layerize checks saved work on open, only submits on click, and recovers on reopen', async () => {
+  const requests = [], previews = []; let saved = false;
+  const layers = [0,1,2,3].map(i => ({ id:`layer-${i}`,name:i ? `Layer ${i}`:'Background',imageUrl:`https://images/layer-${i}` }));
+  async function fetch(url, options) {
+    requests.push({ url, options });
+    if (options?.method === 'POST') { saved = true; return Response.json({ requestId: 'request', status: 'pending' }); }
+    if (url.includes('/status/')) return Response.json({ status: 'completed', layers, imageUrl: 'https://images/composite' });
+    return Response.json(saved ? { requestId: 'request', status: 'completed' } : null);
+  }
+  function panel() {
+    const h = hooks();
+    const { EditorLayerizePanel } = load('src/components/canvas/image-editor/EditorLayerizePanel.tsx', {
+      react:h.react, '@/lib/budgetClient':{ budgetFetch:fetch },
+      'lucide-react':new Proxy({}, { get:(_,key)=>String(key) }),
+      './ImageEditorPreview.module.css':{ __esModule:true,default:new Proxy({}, { get:(_,key)=>String(key) }) },
+    });
+    const props = { scope:{assetId:'asset'},versions:[original,edited],version:edited,disabled:false,onVersion(){},onPreview:value=>previews.push(value) };
+    h.mount(()=>EditorLayerizePanel(props)); return h;
+  }
+  const h = panel();
+  try {
+    await h.flush(); assert.equal(requests.length,1); assert.equal(requests[0].options.method,undefined);
+    const generate = elements(h.tree).find(n=>n.type==='button'&&text(n).trim()==='Layerize');
+    assert.equal(generate.props.disabled,false); await generate.props.onClick(); await h.flush();
+    assert.equal(requests.filter(r=>r.options.method==='POST').length,1);
+    assert.equal(JSON.parse(requests.find(r=>r.options.method==='POST').options.body).imageUrl,edited.imageUrl);
+    const choose = elements(h.tree).find(n=>n.type==='button'&&text(n)==='Layer 1');
+    choose.props.onClick(); await h.flush(); assert.deepEqual(previews.at(-1),{versionId:edited.id,url:'https://images/layer-1',label:'Layer 1'});
+    assert.equal(elements(h.tree).some(n=>n.type==='button'&&text(n).trim()==='Saved'),true);
+  } finally { h.close(); }
+  const reopened = panel();
+  try { await reopened.flush(); assert.equal(requests.filter(r=>r.options.method==='POST').length,1); button(reopened,'Download all'); }
+  finally { reopened.close(); }
+});
+
 test('edited versions open with a cache-only lookup; scanning is explicit and cached versions remain selectable', async () => {
   const calls = []; let saved = null;
   const h = preview({ versions: [original, edited], onAnalyze: async (version, _signal, options) => {

@@ -49,8 +49,8 @@ async function validateSource(blob: Blob) {
   const bitmap = await createImageBitmap(blob);
   const { width, height } = bitmap;
   bitmap.close();
-  if (width * height < 512 * 512 || width * height > 6000 * 6000 || width / height < 1 / 16 || width / height > 16) {
-    throw new Error('Source must contain 262,144 to 36,000,000 pixels with an aspect ratio between 1:16 and 16:1.');
+  if (width < 1 || height < 1 || width * height > 80_000_000) {
+    throw new Error('Choose an image with no more than 80 million pixels.');
   }
 }
 
@@ -237,7 +237,7 @@ export function LayerizePanel({ id, data, connectedImage, sourceSlotRef, updateD
     setDownloading(true);
     setError(undefined);
     try {
-      if (all) await downloadAllFromUrls(layers.map(layer => layer.imageUrl), 'seedream-layers');
+      if (all) await downloadAllFromUrls(layers.map(layer => layer.imageUrl), 'nano-banana-3-layers');
       else {
         const blob = await compositionBlob(layers);
         const url = URL.createObjectURL(blob);
@@ -250,7 +250,7 @@ export function LayerizePanel({ id, data, connectedImage, sourceSlotRef, updateD
   }
 
   return <div className={cn(styles.panel, 'nodrag nowheel nopan')}>
-    <div className={styles.heading}><span>Seedream 5 Pro</span></div>
+    <div className={styles.heading}><span>Nano Banana 3</span></div>
     <div ref={sourceSlotRef} className={styles.sourceHeading}>
       <span>Source Image</span>
       {!connectedImage && <IconButton title={source ? 'Replace source image' : 'Upload source image'} disabled={busy || uploading} onClick={() => sourceInput.current?.click()}><ImagePlus size={14} /></IconButton>}
