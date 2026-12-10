@@ -11,18 +11,30 @@ function load(file,deps={},globals={}) {
  new Function('require','module','exports',...Object.keys(globals),outputText)(n=>n==='server-only'?{}:n in deps?deps[n]:require(n),m,m.exports,...Object.values(globals));return m.exports;
 }
 const user=randomUUID(),other=randomUUID(),brand=randomUUID(),flow=randomUUID();
-async function database(){
+async function database(beforeUsageMigration){
  const db=new PGlite();
  await db.exec(`CREATE ROLE anon;CREATE ROLE authenticated;CREATE ROLE service_role;CREATE SCHEMA auth;
  CREATE TABLE auth.users(id uuid PRIMARY KEY); CREATE TABLE profiles(id uuid PRIMARY KEY,approved boolean DEFAULT true,is_admin boolean DEFAULT false);
  CREATE TABLE clients(id uuid PRIMARY KEY,name text);
- CREATE TABLE generations(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid,client_id uuid,source_type text,source_id uuid,node_id text,created_at timestamptz DEFAULT now(),status text,fal_request_id text,fal_cost_usd numeric,parameters jsonb);
+ CREATE TABLE generations(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),user_id uuid,client_id uuid,source_type text,source_id text,node_id text,created_at timestamptz DEFAULT now(),status text,fal_request_id text,fal_cost_usd numeric,parameters jsonb);
  CREATE TABLE realtime_usage(user_id uuid,usage_date date,cost_usd numeric,request_count integer,PRIMARY KEY(user_id,usage_date));
  INSERT INTO auth.users VALUES('${user}'),('${other}');INSERT INTO profiles(id) VALUES('${user}'),('${other}');INSERT INTO clients VALUES('${brand}','Brand');`);
  await db.exec(readFileSync(new URL('../supabase/migrations/020_daily_budgets.sql',import.meta.url),'utf8'));
+ if(beforeUsageMigration)await beforeUsageMigration(db);
  await db.exec(readFileSync(new URL('../supabase/migrations/021_fal_usage_attribution.sql',import.meta.url),'utf8'));
  return db;
 }
+test('usage migration backfills existing generations with text source IDs without losing attribution',async()=>{
+ const id=randomUUID(),source='legacy-gallery-source';
+ const db=await database(async db=>{
+  await db.query('INSERT INTO generations(user_id,client_id,source_type,source_id,node_id,fal_request_id) VALUES($1,$2,$3,$4,$5,$6)',[user,brand,'gallery',source,'node','legacy-job']);
+  await db.query('SELECT glide_reserve_budget($1,$2,$3,$4,$5)',[user,id,'fal-ai/nano-banana-2/edit',.1,.1]);
+  await db.query('UPDATE daily_budget_ledger SET provider_request_id=$1 WHERE id=$2',['legacy-job',id]);
+ });try{
+  const row=(await db.query('SELECT client_id,source_type,source_id,node_id,operation FROM daily_budget_ledger WHERE id=$1',[id])).rows[0];
+  assert.deepEqual(row,{client_id:brand,source_type:'gallery',source_id:source,node_id:'node',operation:'generation'});
+ }finally{await db.close()}
+});
 test('usage migration preserves per-user reservations, binds requests idempotently and rejects reassignment',async()=>{
  const db=await database();try{
   const id=randomUUID();await db.query('SELECT glide_reserve_budget($1,$2,$3,$4,$5)',[user,id,'fal-ai/sam-3/image',.01,.01]);

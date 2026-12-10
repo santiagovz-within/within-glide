@@ -4,7 +4,7 @@ BEGIN;
 ALTER TABLE public.daily_budget_ledger
   ADD COLUMN client_id uuid REFERENCES public.clients(id) ON DELETE SET NULL,
   ADD COLUMN source_type text,
-  ADD COLUMN source_id uuid,
+  ADD COLUMN source_id text,
   ADD COLUMN node_id text,
   ADD COLUMN operation text,
   ADD COLUMN media_ref text,
