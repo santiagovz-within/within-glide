@@ -61,6 +61,10 @@ export interface ImageEditorPreviewProps {
   onFavorite: (versionId?: string) => void;
   onCreateVersion: (edit: EditorEditRequest) => Promise<string>;
   onClose: () => void;
+  returnLabel?: string;
+  outputLabel?: string;
+  outputDescription?: string;
+  pendingDescription?: string;
   /** The local review keeps its fixture workflow; production explicitly disables it. */
   previewMode?: boolean;
   onAnalyze?: (version: ImageEditorVersion, signal: AbortSignal, options?: EditorAnalysisOptions) => Promise<EditorAnalysis | null>;

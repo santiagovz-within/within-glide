@@ -339,3 +339,16 @@ test('a failed receipt repair never polls an unconfirmed request or loses recove
     else delete globalThis.localStorage;
   }
 });
+
+
+test('media asset recovery uses the asset route and cannot mutate the active canvas', async () => {
+  const h=trackerHarness('active-canvas'), before=globalThis.fetch, calls=[];
+  globalThis.fetch=async url=>{calls.push(String(url));return response({jobs:[{...version('1'),nodeId:'node',status:'completed'}]});};
+  try {
+    await h.tracker.recoverImageEdits('asset:media-asset');
+    assert.equal(calls[0],'/api/image-editor/edit?assetId=media-asset');
+    assert.equal(h.get().imageEdits,undefined);
+    h.tracker.seedMediaImageEditJobs('media-asset',[{...version('2'),nodeId:'node',status:'completed'}]);
+    assert.equal(h.get().imageEdits,undefined);
+  }finally{globalThis.fetch=before;}
+});

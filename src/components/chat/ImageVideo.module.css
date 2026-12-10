@@ -211,3 +211,21 @@
 
 @media (hover: none) { .tileActions { opacity: 1; } }
 @media (max-width: 767px) { .sessions { display: none; } }
+
+/* The pencil stays in the lower left; remove stays in the upper right. */
+.referenceItem { display:flex; flex-direction:column; gap:5px; flex-shrink:0; }
+.referenceItem>span { font-size:10px; color:#aaa; }
+.editableReference { width:66px; height:66px; }
+.reference .referenceEdit { top:auto; right:auto; bottom:3px; left:3px; width:24px; height:24px; align-items:center; justify-content:center; color:#ffc9d9; }
+.reference .referenceRemove { top:3px; right:3px; }
+.referenceStar { position:absolute; left:5px; top:5px; color:#ffc9d9; filter:drop-shadow(0 1px 2px #000); }
+.editedImage { box-shadow:inset 0 0 0 2px #ffc9d9; }
+.editedImage::after { content:''; position:absolute; inset:0; border:2px solid #ffc9d9; border-radius:inherit; pointer-events:none; }
+.editedStar { position:absolute; top:8px; left:8px; color:#ffc9d9; background:#0008; padding:4px; border-radius:5px; pointer-events:none; }
+.editDownload { display:flex; gap:5px; }
+.tileActions { align-items:flex-end; }
+.tileActions .editImage { color:#ffc9d9; }
+.mediaEditAction { display:flex; align-items:center; gap:7px; padding:8px 12px; border:var(--border-default); border-radius:8px; font-size:12px; color:#ffc9d9; cursor:pointer; }
+
+.referenceAction { display:flex; align-items:center; justify-content:center; width:30px; height:30px; border-radius:50%; background:rgba(0,0,0,.65); color:white; backdrop-filter:blur(8px); text-decoration:none; }
+.referenceAction:hover { background:rgba(0,0,0,.85); }

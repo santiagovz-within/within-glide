@@ -1,11 +1,15 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { X, Download, Trash2 } from 'lucide-react';
+import { X, Download, Trash2, Pencil } from 'lucide-react';
 import type { Generation } from '@/types';
 import { formatDate } from '@/lib/utils/date';
 import { downloadFromUrl } from '@/lib/utils/download';
 import { resolveMediaUrl } from '@/lib/utils/mediaUtils';
+import { UseImageReferenceButton } from './UseImageReferenceButton';
+import { useMediaImageEditor } from '@/lib/useMediaImageEditor';
+import { MediaImageEditorEntry } from '@/components/canvas/image-editor/MediaImageEditorEntry';
+import styles from './ImageVideo.module.css';
 import { AudioTrack } from '@/components/canvas/nodes/AudioTrack';
 import { ProgressiveImage } from '@/components/ui/ProgressiveImage';
 
@@ -48,6 +52,9 @@ export function GenerationModal<T extends GenerationDetails>({
   actions?: ReactNode;
   deleting?: boolean;
 }) {
+  const [editing,setEditing] = useState(false);
+  const editable = !!generation.id && generation.media_type === 'image' && generation.status === 'completed';
+  const {outputUrl} = useMediaImageEditor(editable ? {generationId:generation.id!}:undefined,generation.media_url);
   const isVideo = generation.media_type === 'video';
   const [expanded, setExpanded] = useState(false);
   const [mediaUrl, setMediaUrl] = useState('');
@@ -55,11 +62,11 @@ export function GenerationModal<T extends GenerationDetails>({
 
   useEffect(() => {
     let cancelled = false;
-    resolveMediaUrl(generation.media_url)
+    resolveMediaUrl(outputUrl)
       .then(url => { if (!cancelled) setMediaUrl(url); })
-      .catch(() => { if (!cancelled) setMediaUrl(generation.media_url); });
+      .catch(() => { if (!cancelled) setMediaUrl(''); });
     return () => { cancelled = true; };
-  }, [generation.media_url]);
+  }, [outputUrl]);
 
   useEffect(() => {
     const previousFocus = document.activeElement as HTMLElement | null;
@@ -84,6 +91,7 @@ export function GenerationModal<T extends GenerationDetails>({
   ];
 
   return (
+    <>
     <div
       ref={dialogRef}
       role="dialog"
@@ -203,6 +211,8 @@ export function GenerationModal<T extends GenerationDetails>({
             Download
           </button>
 
+          {editable && <button className={styles.mediaEditAction} onClick={()=>setEditing(true)}><Pencil size={15}/>Edit image</button>}
+          {editable && <UseImageReferenceButton url={outputUrl} onAdded={onClose}/>}
           {actions}
 
           {/* Details list */}
@@ -250,5 +260,7 @@ export function GenerationModal<T extends GenerationDetails>({
         </div>}
       </div>
     </div>
+    {editing && <MediaImageEditorEntry target={{generationId:generation.id!}} imageUrl={mediaUrl||generation.media_url} model={generation.model??'Image'} returnLabel="Back to image" onClose={()=>setEditing(false)}/>}
+    </>
   );
 }

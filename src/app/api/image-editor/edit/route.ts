@@ -1,5 +1,6 @@
 import { submitBudgetedFal } from '@/lib/budgetedFal';
 import { assertDailyBudget, budgetErrorResponse } from '@/lib/dailyBudgetServer';
+import { requireEditorScope, requireMediaEditorAsset, mediaEditorJobs } from '@/lib/mediaImageEditorServer';
 import { NextRequest, NextResponse } from 'next/server';
 import { ApiError, fal } from '@fal-ai/client';
 import { createClient } from '@/lib/supabase/server';
@@ -26,33 +27,36 @@ export async function POST(request: NextRequest) {
     await assertDailyBudget(user.id);
     ensureEditorSigningConfigured();
     const body = await request.json();
-    const { sourceId, nodeId, versionId, imageUrl, originalImageUrl, baseVersionId, prompt, selectionToken, referenceImageUrl, referenceImageUrls, promptTags } = body;
+    const { assetId, sourceId: requestedSourceId, nodeId: requestedNodeId, versionId, imageUrl, originalImageUrl, baseVersionId, prompt, selectionToken, referenceImageUrl, referenceImageUrls, promptTags } = body;
     let drawing: MaskDrawing | undefined;
     if (body.drawing !== undefined) {
       if (selectionToken !== undefined) throw new FlowClientError('Choose either a painted mask or an object selection.');
       try { drawing = validateMaskDrawing(body.drawing); }
       catch (error) { throw new FlowClientError(error instanceof Error ? error.message : 'Invalid painted mask.'); }
     }
-    validateEditorIds(sourceId, nodeId);
+    const scope = await requireEditorScope(db, user.id, { assetId, sourceId: requestedSourceId, nodeId: requestedNodeId });
+    const { sourceId, nodeId, sourceType } = scope;
+    await requireGenerationClient(db, user.id, { sourceType, sourceId });
     if (!isClientId(versionId) || typeof nodeId !== 'string' || !nodeId
       || typeof prompt !== 'string' || prompt.trim().length < 3 || prompt.length > 49_000
       || (baseVersionId !== undefined && typeof baseVersionId !== 'string')) throw new FlowClientError('Describe the change in at least 3 characters and select an object.');
-    await requireGenerationClient(db, user.id, { sourceType: 'canvas', sourceId });
-    const { data: existing, error: lookupError } = await db.from('generations').select('fal_request_id,status,source_id,node_id,parameters')
+
+    const { data: existing, error: lookupError } = await db.from('generations').select('fal_request_id,status,source_type,source_id,node_id,parameters')
       .eq('id', versionId).eq('user_id', user.id).maybeSingle();
     if (lookupError) throw new Error(lookupError.message);
     if (existing) {
-      if (existing.source_id !== sourceId || existing.node_id !== nodeId || existing.parameters?.operation !== 'image-edit') {
+      if (existing.source_type !== sourceType || existing.source_id !== sourceId || existing.node_id !== nodeId || existing.parameters?.operation !== 'image-edit' || (existing.parameters?.imageEditorAssetId ?? undefined) !== scope.assetId) {
         throw new FlowClientError('This edit identifier is already in use.', 409);
       }
       return NextResponse.json({ requestId: existing.fal_request_id, status: existing.status, versionId, endpoint: MASK_ENDPOINT });
     }
-    const [source, original] = await requireEditorImages(db, user.id, sourceId, nodeId, [imageUrl, originalImageUrl]);
+    const [source, original] = await requireEditorImages(db, user.id, sourceId, nodeId, [imageUrl, originalImageUrl], scope);
+    if (scope.originalImageUrl && original.ref !== scope.originalImageUrl) throw new FlowClientError('Choose the original image for this editor.', 403);
     const selection = drawing ? undefined : verifyEditorSelection(selectionToken, { userId: user.id, sourceId, nodeId, imageUrl: source.ref });
     const objectLabel = selection?.objectLabel ?? 'painted area';
     if (baseVersionId && baseVersionId !== 'original') {
       const { data: base, error } = await db.from('generations').select('media_url,parameters')
-        .eq('id', baseVersionId).eq('user_id', user.id).eq('source_id', sourceId).eq('node_id', nodeId).eq('status', 'completed').maybeSingle();
+        .eq('id', baseVersionId).eq('user_id', user.id).eq('source_type', sourceType).eq('source_id', sourceId).eq('node_id', nodeId).eq('status', 'completed').maybeSingle();
       if (error) throw new Error(error.message);
       if (!base || canonicalizeGcsUrl(base.media_url) !== source.ref || canonicalizeGcsUrl(base.parameters?.imageEditVersion?.originalImageUrl ?? '') !== original.ref) {
         throw new FlowClientError('The selected version does not belong to this original image. Reopen the image editor.');
@@ -102,10 +106,12 @@ export async function POST(request: NextRequest) {
     const version = canonicalizeGcsValue({ id: versionId, originalImageUrl: original.ref, baseImageUrl: source.ref,
       baseVersionId: baseVersionId === 'original' ? undefined : baseVersionId, prompt: prompt.trim(),
       createdAt: new Date().toISOString(), objectId: selection?.objectId, objectLabel });
-    const parameters = { operation: 'image-edit', endpoint: MASK_ENDPOINT, resolution: MASK_RESOLUTION,
+    const mediaAsset = scope.assetId ? await requireMediaEditorAsset(db, user.id, scope.assetId) : undefined;
+    const hideVersion = mediaAsset ? !!mediaAsset.generation_id || (await mediaEditorJobs(db, user.id, mediaAsset)).some(job => job.status === 'completed') : false;
+    const parameters = { operation: 'image-edit', ...(hideVersion ? { imageEditorHidden: true } : {}), ...(scope.assetId ? { imageEditorAssetId: scope.assetId } : {}), endpoint: MASK_ENDPOINT, resolution: MASK_RESOLUTION,
       imageEditVersion: version, maskComposite: { sourceRef, maskRef, work: prepared.work } };
     const { error: insertError } = await db.from('generations').insert({ id: versionId, user_id: user.id,
-      source_type: 'canvas', source_id: sourceId, node_id: nodeId, model: 'nano-banana-3', prompt: prompt.trim(),
+      source_type: sourceType, source_id: sourceId, node_id: nodeId, model: 'nano-banana-3', prompt: prompt.trim(),
       reference_image_urls: [source.ref, ...references.map(reference => reference.ref)], parameters,
       width: loaded.width, height: loaded.height, media_type: 'image', media_url: '', status: 'processing' });
     if (insertError) {
@@ -114,7 +120,7 @@ export async function POST(request: NextRequest) {
     }
     let requestId: string;
     try {
-      const headers = await getFalStorageHeaders({ userId: user.id, sourceType: 'canvas', sourceId });
+      const headers = await getFalStorageHeaders({ userId: user.id, sourceType, sourceId });
       const [baseUrl, maskUrl] = await Promise.all([getSignedReadUrl(workingKey), getSignedReadUrl(`${prefix}-working-mask.png`)]);
       const images = [baseUrl, ...await Promise.all(referenceRefs.map(ref => signGcsRef(ref)))];
       submissionAttempted = true;
@@ -122,7 +128,7 @@ export async function POST(request: NextRequest) {
         prompt: `Edit only the selected ${objectLabel} inside the white mask in the first image. ${compiledPrompt}\nPreserve all other objects, composition, lighting, and pixels outside the mask.${referenceRefs.length ? ' Use the remaining images only as visual references for the selected object.' : ''}`,
         image_urls: images, mask_url: maskUrl, output_format: 'png', resolution: MASK_RESOLUTION,
         aspect_ratio: 'auto', num_images: 1, limit_generations: true,
-      }, headers, usage: { sourceType: 'canvas', sourceId, nodeId, operation: drawing ? 'mask-edit' : 'object-edit' } });
+      }, headers, usage: { sourceType, sourceId, nodeId, operation: drawing ? 'mask-edit' : 'object-edit' } });
       requestId = queued.request_id;
     } catch (error) {
       // A lost response can hide an accepted, billable request. Keep that edit
@@ -193,6 +199,11 @@ export async function GET(request: NextRequest) {
     const db = await createClient();
     const { data: { user } } = await db.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const assetId = request.nextUrl.searchParams.get('assetId');
+    if (assetId) {
+      const asset = await requireMediaEditorAsset(db, user.id, assetId);
+      return NextResponse.json({ jobs: await mediaEditorJobs(db, user.id, asset) });
+    }
     const sourceId = request.nextUrl.searchParams.get('sourceId');
     const nodeId = request.nextUrl.searchParams.get('nodeId') ?? undefined;
     validateEditorIds(sourceId, nodeId);

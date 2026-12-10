@@ -6,7 +6,7 @@ import { FlowClientError } from '@/lib/flowClients';
 import { validateEditorObject, type DetectedEditorObject } from '@/lib/imageEditorServer';
 import { canonicalizeGcsUrl } from '@/lib/utils/mediaUtils';
 
-export interface ImageAnalysisScope { userId: string; sourceId: string; nodeId: string; imageRef: string }
+export interface ImageAnalysisScope { userId: string; sourceId: string; nodeId: string; imageRef: string; sourceType?: 'canvas' | 'chat' }
 export interface SavedEditorAnalysis { width: number; height: number; objects: DetectedEditorObject[] }
 
 // Change this version when detection/coordinate contracts become incompatible.

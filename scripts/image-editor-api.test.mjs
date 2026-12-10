@@ -42,11 +42,12 @@ const selection = () => helper.signEditorSelection({ userId, sourceId, nodeId, i
   objectId: object.id, objectLabel: object.label, expiresAt: Date.now() + 3600000 });
 const solid = (width, height, background) => sharp({ create: { width, height, channels: 4, background } }).png().toBuffer();
 
-function dbHarness({ authenticated = true, owned = true, saved = [original], generations = [], failRequestSave = false, nodeType = 'imageGenNode', nodeData } = {}) {
+function dbHarness({ authenticated = true, owned = true, saved = [original], generations = [], failRequestSave = false, nodeType = 'imageGenNode', nodeData, assets = [], chatSessions = [] } = {}) {
   const rows = generations.map(row => ({ user_id: userId, source_type: 'canvas', source_id: sourceId, node_id: nodeId, ...row }));
   const inserts = [], updates = [], selects = [];
   const db = { auth: { getUser: async () => ({ data: { user: authenticated ? { id: userId } : null } }) }, from(table) {
     const filters = []; let selection = '', update, range;
+    const tableRows = table === 'image_editor_assets' ? assets : table === 'chat_sessions' ? chatSessions : rows;
     const matches = row => filters.every(([k, v]) => k === 'parameters->>operation' ? row.parameters?.operation === v : row[k] === v);
     const query = {
       select(value) { selection = value; selects.push([table, value]); return query; },
@@ -59,7 +60,7 @@ function dbHarness({ authenticated = true, owned = true, saved = [original], gen
           assert.ok(['client_id','flow_data'].includes(selection), `Unexpected flows column ${selection}`);
           return { data: owned ? { client_id: 'client', flow_data: { nodes: [{ id: nodeId, type: nodeType, data: nodeData ?? { generatedImages: saved } }] } } : null };
         }
-        return { data: rows.find(matches) ?? null };
+        return { data: tableRows.find(matches) ?? null };
       },
       then(resolve, reject) {
         if (update) {
@@ -67,7 +68,7 @@ function dbHarness({ authenticated = true, owned = true, saved = [original], gen
           rows.filter(matches).forEach(row => Object.assign(row,update));
           return Promise.resolve({ error: null }).then(resolve,reject);
         }
-        const found = rows.filter(matches);
+        const found = tableRows.filter(matches);
         return Promise.resolve({ data: range ? found.slice(range[0],range[1]+1) : found, error: null }).then(resolve,reject);
       },
     };
@@ -549,4 +550,27 @@ test('history includes nodeId and signs only media fields, never user text',asyn
   const {jobs}=await response.json();assert.equal(jobs.length,1);assert.equal(jobs[0].nodeId,nodeId);
   assert.equal(jobs[0].prompt,'gcs:another-user/private.png');
   assert.ok(!setup.signedFields.includes(jobs[0].prompt));
+});
+
+
+test('media asset edits use the saved chat scope, track costs, preserve masks and recover without a canvas', async () => {
+  const assetId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const asset={id:assetId,user_id:userId,source_type:'chat',source_id:sourceId,node_id:nodeId,original_image_url:original,model:'Uploaded image',generation_id:null};
+  const harness=dbHarness({assets:[asset],chatSessions:[{id:sourceId,user_id:userId}]});
+  const setup=routes(harness);const source=await solid(32,24,'blue');const before=globalThis.fetch;
+  globalThis.fetch=async()=>new Response(source);
+  const payload={assetId,sourceId:'ignored-client-scope',nodeId:'ignored-node',versionId,imageUrl:original,originalImageUrl:original,prompt:'Paint red',drawing:paintedDrawing};
+  try {
+    const response=await setup.route.POST({json:async()=>payload});assert.equal(response.status,200,await response.clone().text());
+    assert.equal(harness.inserts[0].source_type,'chat');assert.equal(harness.inserts[0].source_id,sourceId);
+    assert.equal(harness.inserts[0].parameters.imageEditorAssetId,assetId);
+    assert.equal(setup.submitted[0].usage.sourceType,'chat');assert.equal(setup.submitted[0].usage.sourceId,sourceId);
+    const history=await setup.route.GET({nextUrl:new URL(`http://localhost/api/image-editor/edit?assetId=${assetId}`)});
+    assert.equal(history.status,200);assert.equal((await history.json()).jobs[0].id,versionId);
+    assert.equal((await setup.route.POST({json:async()=>payload})).status,200);assert.equal(setup.submitted.length,1);
+    const otherAsset={...asset,id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',user_id:'other'};
+    harness.rows.length=0;const foreign=routes(dbHarness({assets:[otherAsset]}));
+    assert.equal((await foreign.route.POST({json:async()=>({...payload,assetId:otherAsset.id})})).status,404);
+    assert.equal(foreign.submitted.length,0);
+  }finally{globalThis.fetch=before;}
 });

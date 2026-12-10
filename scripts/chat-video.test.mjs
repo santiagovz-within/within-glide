@@ -130,6 +130,7 @@ function composer(model, { draftMode = false, cost = 1, references = [], mode = 
     '@/components/canvas/nodes/AspectRatioGlyph': { AspectRatioGlyph: 'AspectRatioGlyph' },
     '@/components/canvas/nodes/SeedanceDraftControls': { SeedanceDraftToggle: 'DraftToggle' },
     '@/components/canvas/nodes/ExpensiveGenerationDialog': { ExpensiveGenerationDialog: 'ConfirmDialog' },
+    './EditableReferenceThumbnail': { EditableReferenceThumbnail: 'EditableReferenceThumbnail' },
     '@/components/canvas/nodes/ImageGenerationGlass.module.css': {}, './ImageVideo.module.css': {},
   });
   const tree = ChatInput({ onSubmit: () => { submitted++; } });

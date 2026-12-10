@@ -6,6 +6,7 @@ import sharp from 'sharp';
 import { FlowClientError, isClientId, requireGenerationClient } from '@/lib/flowClients';
 import { signGcsRef } from '@/lib/gcs';
 import { canonicalizeGcsUrl } from '@/lib/utils/mediaUtils';
+import { requireAssetImages, type EditorScope } from '@/lib/mediaImageEditorServer';
 import { isImageEditorNode } from '@/lib/imageEdits';
 import { fetchMaskImage, validateMaskSourceUrl } from '@/lib/maskGenerationServer';
 
@@ -53,7 +54,8 @@ export function validateEditorIds(sourceId: unknown, nodeId?: unknown): asserts 
 }
 
 /** Allow only source images already belonging to this user's node/flow. */
-export async function requireEditorImages(db: SupabaseClient, userId: string, sourceId: string, nodeId: string, values: unknown[]) {
+export async function requireEditorImages(db: SupabaseClient, userId: string, sourceId: string, nodeId: string, values: unknown[], scope?: EditorScope) {
+  if (scope?.assetId) return requireAssetImages(db, userId, scope, values);
   validateEditorIds(sourceId, nodeId);
   if (typeof nodeId !== 'string' || !nodeId) throw new FlowClientError('Choose an image node.');
   await requireGenerationClient(db, userId, { sourceType: 'canvas', sourceId });

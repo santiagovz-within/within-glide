@@ -28,6 +28,9 @@ interface EditorReference { id: string; file: File; url: string }
 
 /** The same presentation supports the approved preview and real tracked edits. */
 export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, onCreateVersion, onClose,
+  returnLabel = 'Back to canvas', outputLabel = 'Canvas output',
+  outputDescription = 'Favorite a version to use it on the canvas. Otherwise, the latest edit is used.',
+  pendingDescription = 'You can return to the canvas while it finishes.',
   previewMode = true, onAnalyze, pending = false, editPhase, statusMessage, recoveryError, onRetryRecovery,
 }: ImageEditorPreviewProps) {
   const effective = effectiveEditorVersion(versions, favoriteId);
@@ -268,7 +271,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
     <div className={styles.shade} />
     <header className={styles.header}>
       <div className={styles.headerLeft}>
-        <button className={styles.iconButton} aria-label="Back to canvas" title="Back to canvas" disabled={previewMode && editing} onClick={onClose}><ArrowLeft size={21} /></button>
+        <button className={styles.iconButton} aria-label={returnLabel} title={returnLabel} disabled={previewMode && editing} onClick={onClose}><ArrowLeft size={21} /></button>
         <div><strong>Image editor</strong><span>{asset.model} <span className={styles.dot}>·</span> Editing with Nano Banana 3</span></div>
       </div>
       {previewMode && <span className={styles.previewBadge}>UI preview <i /> No AI calls</span>}
@@ -296,7 +299,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
 
     <aside className={styles.sidebar}>
       {recoveryError && <div className={styles.errorPanel} role="alert"><p>{recoveryError}</p>{onRetryRecovery && <button onClick={onRetryRecovery}>Check status</button>}</div>}
-      {editing && !previewMode && <p className={styles.finePrint} role="status">{statusMessage || 'Generating your edit…'} You can return to the canvas while it finishes.</p>}
+      {editing && !previewMode && <p className={styles.finePrint} role="status">{statusMessage || 'Generating your edit…'} {pendingDescription}</p>}
       {imageState.error && <p className={styles.errorPanel} role="alert">{imageState.error}</p>}
       {(mode === 'select' || mode === 'mask') && <>
         {!selected ? <>
@@ -346,9 +349,9 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
         </>}
       </>}
       {mode === 'history' && <>
-        <div className={styles.panelHeading}><h2>Versions</h2><span>{versions.length}</span></div><p className={styles.panelHelp}>Favorite a version to use it on the canvas. Otherwise, the latest edit is used.</p>
+        <div className={styles.panelHeading}><h2>Versions</h2><span>{versions.length}</span></div><p className={styles.panelHelp}>{outputDescription}</p>
         <div className={styles.versionList}>{[...versions].reverse().map(item => <div className={`${styles.versionCard} ${item.id === version.id ? styles.activeVersion : ''}`} key={item.id}>
-          <button className={styles.versionSelect} disabled={editing} aria-label={`View ${item.label}`} onClick={() => setViewId(item.id)}><div className={styles.versionThumb}><EditorImage asset={displayAsset} version={item} /></div><div><strong>{item.label}</strong><span>{item.prompt || 'Your original generation'}</span>{item.id === effective.id && <small><Check size={10} />Canvas output</small>}</div></button>
+          <button className={styles.versionSelect} disabled={editing} aria-label={`View ${item.label}`} onClick={() => setViewId(item.id)}><div className={styles.versionThumb}><EditorImage asset={displayAsset} version={item} /></div><div><strong>{item.label}</strong><span>{item.prompt || 'Your original generation'}</span>{item.id === effective.id && <small><Check size={10} />{outputLabel}</small>}</div></button>
           <button className={`${styles.iconButton} ${item.id === favoriteId ? styles.favorited : ''}`} disabled={editing} aria-label={`${item.id === favoriteId ? 'Unfavorite' : 'Favorite'} ${item.label}`} aria-pressed={item.id === favoriteId} onClick={() => onFavorite(item.id === favoriteId ? undefined : item.id)}><Heart size={16} fill={item.id === favoriteId ? 'currentColor' : 'none'} /></button>
         </div>)}</div>
       </>}
@@ -393,6 +396,6 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
       <div className={styles.imageEdges} aria-hidden="true" />
       <div className={styles.imageToolbar}><span>{version.label}{favorite && <Heart size={12} fill="currentColor" />}</span><button aria-label="Zoom out" disabled={zoom <= 0.8} onClick={() => setZoom(Math.max(.8, zoom - .2))}><ZoomOut size={16} /></button><button onClick={() => setZoom(1)} aria-label="Fit image">{Math.round(zoom * 100)}%</button><button aria-label="Zoom in" disabled={zoom >= 1.8} onClick={() => setZoom(Math.min(1.8, zoom + .2))}><ZoomIn size={16} /></button></div>
     </main>
-    <footer className={styles.footer}><span><Sparkles size={14} />{versions.length > 1 ? `${versions.length - 1} saved edit${versions.length > 2 ? 's' : ''}` : 'Your original is always preserved'}</span><span className={styles.outputStatus}><Check size={14} />Canvas output: <strong>{effective.label}</strong><span>{favoriteId ? 'Favorite' : versions.length > 1 ? 'Latest edit' : 'Original'}</span></span></footer>
+    <footer className={styles.footer}><span><Sparkles size={14} />{versions.length > 1 ? `${versions.length - 1} saved edit${versions.length > 2 ? 's' : ''}` : 'Your original is always preserved'}</span><span className={styles.outputStatus}><Check size={14} />{outputLabel}: <strong>{effective.label}</strong><span>{favoriteId ? 'Favorite' : versions.length > 1 ? 'Latest edit' : 'Original'}</span></span></footer>
   </div>, document.body);
 }

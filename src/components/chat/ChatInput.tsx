@@ -1,5 +1,6 @@
 'use client';
 
+import { EditableReferenceThumbnail } from './EditableReferenceThumbnail';
 import { budgetFetch as fetch } from '@/lib/budgetClient';
 
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -27,7 +28,7 @@ interface ChatInputProps {
 
 export function ChatInput({ onSubmit }: ChatInputProps) {
   const {
-    mode, setMode,
+    activeSessionId, mode, setMode,
     prompt, setPrompt,
     referenceImages, setReferenceImages, addReferenceImage, removeReferenceImage,
     settings, updateSettings,
@@ -193,11 +194,8 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
       {mode === 'image' && (referenceImages.length > 0 || imgUploadingCount > 0) && (
         <div className={styles.references}>
           {referenceImages.map((url, index) => (
-            <div key={`${url}-${index}`} className={styles.reference}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={url} alt={`Reference ${index + 1}`} />
-              <button onClick={() => removeReferenceImage(url)} title="Remove reference" aria-label={`Remove reference ${index + 1}`}><X size={11} /></button>
-            </div>
+            <EditableReferenceThumbnail key={`${url}-${index}`} url={url} index={index} sessionId={activeSessionId??undefined}
+              onRemove={()=>removeReferenceImage(url)}/>
           ))}
           {Array.from({ length: imgUploadingCount }, (_, index) => (
             <div key={index} className={styles.reference}><Loader2 size={16} className="animate-spin" /></div>
@@ -214,14 +212,11 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
             return (
               <div key={slot} className={styles.frame}>
                 <input ref={fileRef} type="file" accept={Object.keys(ACCEPTED_IMAGE_TYPES).join(',')} hidden onChange={e => handleVideoFrameChange(e, slot)} />
-                <button className={cn(glass.glassSurface, styles.frameButton)} onClick={() => fileRef.current?.click()} disabled={videoUploadingSlots.has(slot)} title={url ? `Replace ${label.toLowerCase()}` : label}>
-                  {videoUploadingSlots.has(slot) ? <Loader2 size={16} className="animate-spin" /> : url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={url} alt={label} />
-                  ) : <ImagePlus size={16} />}
-                  <span>{label}{slot === 1 && !url ? ' (optional)' : ''}</span>
-                </button>
-                {url && <button className={styles.removeFrame} onClick={() => clearVideoSlot(slot)} title={`Remove ${label.toLowerCase()}`} aria-label={`Remove ${label.toLowerCase()}`}><X size={12} /></button>}
+                {url ? <EditableReferenceThumbnail url={url} index={slot} label={label} sessionId={activeSessionId??undefined} onRemove={()=>clearVideoSlot(slot)}/> :
+                <button className={cn(glass.glassSurface, styles.frameButton)} onClick={() => fileRef.current?.click()} disabled={videoUploadingSlots.has(slot)} title={label}>
+                  {videoUploadingSlots.has(slot) ? <Loader2 size={16} className="animate-spin" /> : <ImagePlus size={16} />}
+                  <span>{label}{slot === 1 ? ' (optional)' : ''}</span>
+                </button>}
               </div>
             );
           })}

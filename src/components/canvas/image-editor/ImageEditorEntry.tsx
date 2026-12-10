@@ -14,8 +14,8 @@ interface EditorEntryProps {
 
 const loadEditor = () => import('./ImageEditor').then(module => ({ default: module.ImageEditor }));
 
-function EditorLoadScreen({ failed = false, onRetry, onClose, imageUrl }: {
-  failed?: boolean; onRetry?: () => void; onClose: () => void; imageUrl?: string;
+export function EditorLoadScreen({ failed = false, onRetry, onClose, imageUrl, errorMessage, returnLabel = "Back to canvas" }: {
+  failed?: boolean; onRetry?: () => void; onClose: () => void; imageUrl?: string; returnLabel?: string; errorMessage?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -42,12 +42,12 @@ function EditorLoadScreen({ failed = false, onRetry, onClose, imageUrl }: {
       <div className={styles.ambient} style={{ backgroundImage: imageUrl && !imageUrl.startsWith('gcs:') ? `url("${imageUrl}")` : undefined }} />
       <div className={styles.shade} />
       <header className={styles.header}><div className={styles.headerLeft}>
-        <button className={styles.iconButton} aria-label="Back to canvas" onClick={onClose}><ArrowLeft size={21} /></button>
+        <button className={styles.iconButton} aria-label={returnLabel} onClick={onClose}><ArrowLeft size={21} /></button>
         <div><strong>Image editor</strong><span>Editing with Nano Banana 3</span></div>
       </div></header>
     </> : <div className={styles.entryPanel}>
-      <button className={styles.entryClose} type="button" aria-label="Back to canvas" onClick={onClose}><X size={20}/></button>
-      <h2>Could not open the image editor</h2><p>Your image is unchanged. Try opening the editor again.</p><button className={styles.entryRetry} type="button" onClick={onRetry}>Try again</button>
+      <button className={styles.entryClose} type="button" aria-label={returnLabel} onClick={onClose}><X size={20}/></button>
+      <h2>Could not open the image editor</h2><p>{errorMessage || 'Your image is unchanged. Try opening the editor again.'}</p><button className={styles.entryRetry} type="button" onClick={onRetry}>Try again</button>
     </div>}
   </div>, document.body);
 }

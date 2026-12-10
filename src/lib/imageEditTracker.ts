@@ -4,6 +4,7 @@ import { budgetFetch as fetch } from '@/lib/budgetClient';
 
 import { useMemo } from 'react';
 import { create } from 'zustand';
+import { mediaEditorRecoveryKey } from '@/lib/mediaImageEdits';
 import type { PromptTag } from '@/types';
 import type { MaskDrawing } from '@/lib/maskGeneration';
 import { useFlowStore } from '@/lib/stores/flowStore';
@@ -129,7 +130,8 @@ export function recoverImageEdits(flowId: string): Promise<void> {
           publishJob(flowId, { ...job, errorMessage: `Could not save the edit receipt yet. ${(error as Error).message}` });
         }
       }
-      const response = await fetch(`/api/image-editor/edit?sourceId=${encodeURIComponent(flowId)}`, {
+      const query = flowId.startsWith('asset:') ? `assetId=${encodeURIComponent(flowId.slice(6))}` : `sourceId=${encodeURIComponent(flowId)}`;
+      const response = await fetch(`/api/image-editor/edit?${query}`, {
         signal: AbortSignal.timeout(60_000), cache: 'no-store',
       });
       const { jobs: savedJobs } = await jsonResponse<{ jobs: ImageEditJob[] }>(response);
@@ -203,6 +205,7 @@ export function startImageEditRecovery(flowId: string): () => void {
 }
 
 export interface SubmitImageEditInput {
+  assetId?: string;
   sourceId: string;
   nodeId: string;
   originalImageUrl: string;
@@ -238,7 +241,8 @@ function waitForVersion(flowId: string, id: string): Promise<ImageEditVersion> {
 
 /** One submission ID per user action. Closing the editor cannot cancel saved work. */
 export async function submitImageEdit(input: SubmitImageEditInput): Promise<ImageEditVersion> {
-  const duplicate = Object.values(useImageEditStore.getState().jobs).some(job => job.flowId === input.sourceId
+  const recoveryKey = input.assetId ? mediaEditorRecoveryKey(input.assetId) : input.sourceId;
+  const duplicate = Object.values(useImageEditStore.getState().jobs).some(job => job.flowId === recoveryKey
     && job.nodeId === input.nodeId && sameImageEditSource(job.originalImageUrl, input.originalImageUrl) && !terminal(job));
   if (duplicate) throw new Error('This image already has an edit processing. Wait for it to finish.');
   const id = crypto.randomUUID();
@@ -246,8 +250,8 @@ export async function submitImageEdit(input: SubmitImageEditInput): Promise<Imag
     id, nodeId: input.nodeId, originalImageUrl: input.originalImageUrl, baseImageUrl: input.imageUrl,
     baseVersionId: input.baseVersionId, prompt: input.prompt, createdAt: new Date().toISOString(), status: 'submitting',
   };
-  publishJob(input.sourceId, initial);
-  const stop = startImageEditRecovery(input.sourceId);
+  publishJob(recoveryKey, initial);
+  const stop = startImageEditRecovery(recoveryKey);
   try {
     let response: Response;
     try {
@@ -256,20 +260,20 @@ export async function submitImageEdit(input: SubmitImageEditInput): Promise<Imag
         body: JSON.stringify({ ...input, versionId: id }), signal: AbortSignal.timeout(120_000),
       });
     } catch {
-      publishJob(input.sourceId, { ...initial, status: 'checking', errorMessage: 'The submission could not be confirmed. Checking saved edits before retrying.' });
-      await recoverImageEdits(input.sourceId).catch(() => {});
+      publishJob(recoveryKey, { ...initial, status: 'checking', errorMessage: 'The submission could not be confirmed. Checking saved edits before retrying.' });
+      await recoverImageEdits(recoveryKey).catch(() => {});
       throw new Error('The submission could not be confirmed. Use Check status before trying another edit.');
     }
     const result = await response.json().catch(() => ({})) as { requestId?: string; status?: string; endpoint?: string; error?: string; submitted?: boolean | 'unknown'; recoveryReceipt?: string };
     if (!response.ok) {
-      publishJob(input.sourceId, { ...initial, status: (response.status >= 500 || response.status === 409) && result.submitted !== false ? 'checking' : 'failed', errorMessage: result.error || 'The edit could not be submitted.' });
-      await recoverImageEdits(input.sourceId).catch(() => {});
+      publishJob(recoveryKey, { ...initial, status: (response.status >= 500 || response.status === 409) && result.submitted !== false ? 'checking' : 'failed', errorMessage: result.error || 'The edit could not be submitted.' });
+      await recoverImageEdits(recoveryKey).catch(() => {});
       throw new Error(result.error || 'The edit could not be submitted. Check status before retrying.');
     }
-    publishJob(input.sourceId, { ...initial, status: result.status ?? 'processing', requestId: result.requestId,
+    publishJob(recoveryKey, { ...initial, status: result.status ?? 'processing', requestId: result.requestId,
       endpoint: result.endpoint ?? IMAGE_EDIT_ENDPOINT, recoveryReceipt: result.recoveryReceipt });
-    await recoverImageEdits(input.sourceId).catch(() => {});
-    return await waitForVersion(input.sourceId, id);
+    await recoverImageEdits(recoveryKey).catch(() => {});
+    return await waitForVersion(recoveryKey, id);
   } finally { stop(); }
 }
 
@@ -292,4 +296,9 @@ export function useImageEditJobs(flowId: string | undefined, nodeId: string, ori
     const latest = jobs.at(-1);
     return { jobs, pending: jobs.some(job => !terminal(job)), error: recoveryError ?? (latest?.status !== 'completed' ? latest?.errorMessage : undefined) };
   }, [all, flowId, nodeId, originalImageUrl, recoveryError]);
+}
+
+/** Hydrate durable media history without depending on the active canvas. */
+export function seedMediaImageEditJobs(assetId: string, jobs: ImageEditJob[]) {
+  for (const job of jobs) publishJob(mediaEditorRecoveryKey(assetId), job);
 }

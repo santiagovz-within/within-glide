@@ -1,6 +1,9 @@
 'use client';
 
-import { Copy, Download, Heart, Loader2, Play, AlertTriangle, AudioLines } from 'lucide-react';
+import { Copy, Download, Heart, Pencil, Star, Loader2, Play, AlertTriangle, AudioLines } from 'lucide-react';
+import { UseImageReferenceButton } from './UseImageReferenceButton';
+import { useMediaImageEditor } from '@/lib/useMediaImageEditor';
+import { MediaImageEditorEntry } from '@/components/canvas/image-editor/MediaImageEditorEntry';
 import { useEffect, useState } from 'react';
 import type { Generation } from '@/types';
 import { resolveMediaUrl } from '@/lib/utils/mediaUtils';
@@ -30,6 +33,9 @@ export function getGenerationAspectRatio(gen: Generation): number {
 
 export function GenerationCard({ generation, onClick, onCopyPrompt }: GenerationCardProps) {
   const [resolvedUrl, setResolvedUrl] = useState('');
+  const [editing,setEditing] = useState(false);
+  const editable = generation.media_type === 'image' && generation.status === 'completed';
+  const {outputUrl,edited} = useMediaImageEditor(editable ? {generationId:generation.id}:undefined,generation.media_url);
   const liked = useGenerationLikesStore(state => state.likedIds.includes(generation.id));
   const toggleLike = useGenerationLikesStore(state => state.toggleLike);
   const isVideo = generation.media_type === 'video';
@@ -39,14 +45,14 @@ export function GenerationCard({ generation, onClick, onCopyPrompt }: Generation
 
   useEffect(() => {
     let cancelled = false;
-    if (!pending && !failed && generation.media_url) {
-      resolveMediaUrl(generation.media_url).then(url => { if (!cancelled) setResolvedUrl(url); }).catch(() => {});
+    if (!pending && !failed && outputUrl) {
+      resolveMediaUrl(outputUrl).then(url => { if (!cancelled) setResolvedUrl(url); }).catch(() => {});
     }
     return () => { cancelled = true; };
-  }, [generation.media_url, pending, failed]);
+  }, [outputUrl, pending, failed]);
 
   return (
-    <article className={styles.tile} style={{ aspectRatio: getGenerationAspectRatio(generation) }}>
+    <article className={`${styles.tile} ${edited ? styles.editedImage : ''}`} style={{ aspectRatio: getGenerationAspectRatio(generation) }}>
       {pending || failed ? (
         <div className={styles.status} role="status">
           {failed ? <AlertTriangle size={20} style={{ color: 'var(--color-error)' }} /> : <Loader2 size={20} className="animate-spin" />}
@@ -74,13 +80,17 @@ export function GenerationCard({ generation, onClick, onCopyPrompt }: Generation
               : <audio src={resolvedUrl} controls preload="none" aria-label={`Play ${generation.prompt || 'recording'}`} />}
           </div>}
           {isVideo && <Play size={30} className={styles.play} />}
+          {edited && <Star className={styles.editedStar} size={24} fill="currentColor" strokeWidth={0} aria-label="Edited image"/>}
           <div className={styles.tileActions}>
             <button onClick={() => toggleLike(generation.id)} aria-pressed={liked} title={liked ? 'Unlike' : 'Like'} aria-label={liked ? 'Unlike' : 'Like'}><Heart size={15} fill={liked ? 'currentColor' : 'none'} /></button>
-            <button onClick={() => downloadFromUrl(resolvedUrl, `canvasflow-${generation.id.slice(0, 8)}`)} disabled={!resolvedUrl} title="Download" aria-label="Download"><Download size={15} /></button>
+            <div className={styles.editDownload}>{editable && <button className={styles.editImage} onClick={()=>setEditing(true)} title="Edit image" aria-label="Edit image"><Pencil size={15}/></button>}
+            <button onClick={() => downloadFromUrl(resolvedUrl, `canvasflow-${generation.id.slice(0, 8)}`)} disabled={!resolvedUrl} title="Download" aria-label="Download"><Download size={15} /></button></div>
             <button onClick={() => onCopyPrompt(generation.prompt ?? '')} disabled={!generation.prompt} title="Copy prompt" aria-label="Copy prompt"><Copy size={15} /></button>
+            {editable && <UseImageReferenceButton url={outputUrl} compact/>}
           </div>
         </>
       )}
+      {editing && <MediaImageEditorEntry target={{generationId:generation.id}} imageUrl={resolvedUrl||generation.media_url} model={generation.model} returnLabel="Back to Image & Video" onClose={()=>setEditing(false)}/>}
     </article>
   );
 }

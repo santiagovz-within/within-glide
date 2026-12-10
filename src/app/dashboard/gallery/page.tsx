@@ -1,7 +1,13 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Grid, Play, Music } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Grid, Play, Music, Pencil, Download, Star } from 'lucide-react';
+import { UseImageReferenceButton } from '@/components/chat/UseImageReferenceButton';
+import { useMediaImageEditor } from '@/lib/useMediaImageEditor';
+import { MediaImageEditorEntry } from '@/components/canvas/image-editor/MediaImageEditorEntry';
+import { downloadFromUrl } from '@/lib/utils/download';
+import { resolveMediaUrl } from '@/lib/utils/mediaUtils';
+import editorStyles from '@/components/chat/ImageVideo.module.css';
 import { GenerationModal } from '@/components/chat/GenerationModal';
 import { useGalleryStore } from '@/lib/stores/galleryStore';
 import { createClient } from '@/lib/supabase/client';
@@ -34,7 +40,7 @@ export default function GalleryPage() {
         .select('*', { count: 'exact' })
         .eq('user_id', user.id)
         .eq('status', 'completed')
-        .neq('media_type', 'prompt');
+        .neq('media_type', 'prompt').is('parameters->>imageEditorHidden', null);
 
       if (filter !== 'all') query = query.eq('media_type', filter);
 
@@ -210,21 +216,27 @@ export default function GalleryPage() {
 
 function GalleryThumbnail({ generation, onClick }: { generation: Generation; onClick: () => void }) {
   const isVideo = generation.media_type === 'video';
+  const [editing,setEditing] = useState(false);
+  const {outputUrl,edited} = useMediaImageEditor(generation.media_type === 'image' ? {generationId:generation.id}:undefined,generation.media_url);
+  const [resolved,setResolved] = useState(generation.media_url);
+  useEffect(()=>{let cancelled=false;void resolveMediaUrl(outputUrl).then(url=>{if(!cancelled)setResolved(url);}).catch(()=>{});return()=>{cancelled=true;};},[outputUrl]);
   return (
     <div
-      className="relative group rounded-xl overflow-hidden cursor-pointer"
+      className={`relative group rounded-xl overflow-hidden cursor-pointer ${edited ? editorStyles.editedImage : ''}`}
       style={{ aspectRatio: '1', border: 'var(--border-default)' }}
       onClick={onClick}
+      role="button" tabIndex={0} aria-label={`Open ${generation.media_type}`}
+      onKeyDown={event=>{if(event.target===event.currentTarget && (event.key==='Enter'||event.key===' ')){event.preventDefault();onClick();}}}
     >
       {generation.media_type === 'audio' ? (
         <div className="w-full h-full flex flex-col items-center justify-center gap-3" style={{ color: '#f59e0b', background: 'var(--color-bg-elevated)' }}>
           <Music size={32} /><span className="text-xs">Music</span>
         </div>
       ) : isVideo ? (
-        <video src={generation.media_url} className="w-full h-full object-cover" preload="metadata" />
+        <video src={resolved} className="w-full h-full object-cover" preload="metadata" />
       ) : (
         <ProgressiveImage
-          src={generation.media_url}
+          src={resolved}
           alt={generation.prompt ?? ''}
           className="w-full h-full object-cover"
           fill
@@ -246,6 +258,13 @@ function GalleryThumbnail({ generation, onClick }: { generation: Generation; onC
         <p className="text-xs truncate" style={{ color: '#fff' }}>{generation.model}</p>
         <p className="text-xs opacity-60" style={{ color: '#fff' }}>{formatDate(generation.created_at)}</p>
       </div>
+      {edited && <Star className={editorStyles.editedStar} size={24} fill="currentColor" strokeWidth={0} aria-label="Edited image"/>}
+      {generation.media_type === 'image' && <div className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 max-sm:opacity-100" onClick={event=>event.stopPropagation()}>
+        <button className="w-7 h-7 rounded-full flex items-center justify-center bg-black/65" style={{color:'#ffc9d9'}} title="Edit image" aria-label="Edit image" onClick={()=>setEditing(true)}><Pencil size={14}/></button>
+        <button className="w-7 h-7 rounded-full flex items-center justify-center bg-black/65 text-white" title="Download" aria-label="Download" onClick={()=>downloadFromUrl(resolved)}><Download size={14}/></button>
+        <UseImageReferenceButton url={outputUrl} compact/>
+      </div>}
+      {editing && <MediaImageEditorEntry target={{generationId:generation.id}} imageUrl={resolved} model={generation.model} returnLabel="Back to Gallery" onClose={()=>setEditing(false)}/>}
     </div>
   );
 }

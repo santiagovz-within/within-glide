@@ -1,5 +1,6 @@
 'use client';
 
+import { resolveMediaEditorReferences } from '@/lib/useMediaImageEditor';
 import { budgetFetch as fetch } from '@/lib/budgetClient';
 
 import { useEffect, useLayoutEffect, useCallback, useState, useRef } from 'react';
@@ -154,7 +155,7 @@ export default function ImageVideoPage() {
 
       // Capture before any async saves so values are stable
       const capturedPrompt = prompt;
-      const capturedRefImages = [...referenceImages];
+      const capturedRefImages = referenceImages.length ? await resolveMediaEditorReferences([...referenceImages], activeSessionId??undefined) : [];
 
       // Save user message (include reference images for display in history)
       const { data: userMsg } = await supabase
@@ -286,7 +287,7 @@ export default function ImageVideoPage() {
   const activeMessages = activeSessionId ? (messages[activeSessionId] ?? []) : [];
   const generationIds = new Set(activeMessages.flatMap(message => message.generation_ids ?? []));
   const activeGenerations = Object.values(generations)
-    .filter(gen => gen.media_type !== 'prompt' && (generationIds.has(gen.id) || (activeSessionId && gen.source_type === 'chat' && gen.source_id === activeSessionId)))
+    .filter(gen => !gen.parameters?.imageEditorHidden && gen.media_type !== 'prompt' && (generationIds.has(gen.id) || (activeSessionId && gen.source_type === 'chat' && gen.source_id === activeSessionId)))
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 
   return (

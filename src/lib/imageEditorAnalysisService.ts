@@ -18,7 +18,7 @@ interface AnalysisOptions { versionId?: string; refresh?: boolean; cacheOnly?: b
 async function editedImageLineage(db: SupabaseClient, scope: ImageAnalysisScope, versionId?: string) {
   if (versionId === 'original') return undefined;
   let query = db.from('generations').select('id,media_url,parameters')
-    .eq('user_id', scope.userId).eq('source_type', 'canvas').eq('source_id', scope.sourceId)
+    .eq('user_id', scope.userId).eq('source_type', scope.sourceType ?? 'canvas').eq('source_id', scope.sourceId)
     .eq('node_id', scope.nodeId).eq('status', 'completed').eq('parameters->>operation', 'image-edit');
   query = versionId ? query.eq('id', versionId) : query.eq('media_url', scope.imageRef);
   const { data: row, error } = await query.order('created_at', { ascending: false }).limit(1).maybeSingle();
