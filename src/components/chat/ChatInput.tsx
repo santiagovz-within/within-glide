@@ -39,6 +39,8 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
   const [imgUploadingCount, setImgUploadingCount] = useState(0);
   const [videoUploadingSlots, setVideoUploadingSlots] = useState<Set<0 | 1>>(new Set());
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const dragDepth = useRef(0);
 
   const fileImageRef = useRef<HTMLInputElement>(null);
   const fileStartRef = useRef<HTMLInputElement>(null);
@@ -64,7 +66,6 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
 
   // ── Shared upload pipeline: validate → compress → POST ──────────────────────
   async function uploadFile(file: File): Promise<string | null> {
-    setUploadError(null);
     const processed = await processImageFile(file, () => {});
     const formData = new FormData();
     formData.append('file', processed);
@@ -75,15 +76,15 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
   }
 
   // ── Image mode: multi-file reference images ──────────────────────────────────
-  async function handleImageFilesChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []);
-    e.target.value = '';
+  async function uploadImages(files: File[]) {
     if (!files.length) return;
+    setUploadError(null);
     setImgUploadingCount(c => c + files.length);
     await Promise.all(files.map(async (file) => {
       try {
         const url = await uploadFile(file);
-        if (url) addReferenceImage(url);
+        const latest = useChatStore.getState();
+        if (url && latest.mode === 'image' && latest.activeSessionId === activeSessionId) addReferenceImage(url);
       } catch (err) {
         setUploadError(err instanceof Error ? err.message : 'Upload failed');
       } finally {
@@ -92,17 +93,21 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
     }));
   }
 
-  // ── Video mode: slot-specific frame upload ───────────────────────────────────
-  async function handleVideoFrameChange(e: React.ChangeEvent<HTMLInputElement>, slot: 0 | 1) {
-    const file = e.target.files?.[0];
+  async function handleImageFilesChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
     e.target.value = '';
-    if (!file) return;
+    await uploadImages(files);
+  }
+
+  // ── Video mode: slot-specific frame upload ───────────────────────────────────
+  async function uploadVideoFrame(file: File, slot: 0 | 1) {
     setVideoUploadingSlots(prev => new Set([...prev, slot]));
     try {
       const url = await uploadFile(file);
       if (url) {
         const latest = useChatStore.getState();
-        if (latest.mode !== 'video') return;
+        if (latest.mode !== 'video' || latest.activeSessionId !== activeSessionId) return;
+        if (slot === 1 && !getVideoGenerationSettings({ ...latest.settings }).supportsEndFrame) return;
         const next = [...latest.referenceImages];
         next[slot] = url;
         setReferenceImages(next);
@@ -112,6 +117,14 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
     } finally {
       setVideoUploadingSlots(prev => { const n = new Set(prev); n.delete(slot); return n; });
     }
+  }
+
+  async function handleVideoFrameChange(e: React.ChangeEvent<HTMLInputElement>, slot: 0 | 1) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUploadError(null);
+    await uploadVideoFrame(file, slot);
   }
 
   function clearVideoSlot(slot: 0 | 1) {
@@ -136,6 +149,33 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
   }
 
   const isUploading = imgUploadingCount > 0 || videoUploadingSlots.size > 0;
+  const emptyFrameSlots = ([0, 1] as const).filter(slot => (slot === 0 || video.supportsEndFrame) && !referenceImages[slot]);
+  const canDropFiles = !isUploading && (mode === 'image' || emptyFrameSlots.length > 0);
+  const dropMessage = isUploading ? 'Wait for the current uploads to finish'
+    : mode === 'image' ? 'Drop images to add references'
+    : !emptyFrameSlots.length ? 'Remove a frame before adding another'
+    : emptyFrameSlots.length === 2 ? 'Drop images for start and end frames'
+    : `Drop an image for the ${emptyFrameSlots[0] === 0 ? 'start' : 'end'} frame`;
+
+  function resetFileDrag() {
+    dragDepth.current = 0;
+    setIsDraggingFiles(false);
+  }
+
+  async function handleFileDrop(event: React.DragEvent<HTMLDivElement>) {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    resetFileDrag();
+    const files = Array.from(event.dataTransfer.files);
+    if (!files.length) return;
+    if (!canDropFiles) { setUploadError(dropMessage); return; }
+    if (mode === 'image') { await uploadImages(files); return; }
+    setUploadError(null);
+    await Promise.all(emptyFrameSlots.slice(0, files.length).map((slot, index) => uploadVideoFrame(files[index], slot)));
+    if (files.length > emptyFrameSlots.length) setUploadError(`Only ${emptyFrameSlots.length} empty frame slot${emptyFrameSlots.length === 1 ? ' was' : 's were'} available. Extra files were not uploaded.`);
+  }
+
   const canGenerate = !!prompt.trim() && !isGenerating && !isUploading && !inputWarning;
   function submit() {
     if (!canGenerate) return;
@@ -162,7 +202,33 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
   }, [prompt]);
 
   return (
-    <div className={cn(glass.nodeShell, glass.nodeSurface, glass.glassSurface, styles.composer)}>
+    <div className={cn(glass.nodeShell, glass.nodeSurface, glass.glassSurface, styles.composer)}
+      onDragEnter={event => {
+        if (!event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        dragDepth.current++;
+        setIsDraggingFiles(true);
+      }}
+      onDragOver={event => {
+        if (!event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = canDropFiles ? 'copy' : 'none';
+      }}
+      onDragLeave={event => {
+        if (!dragDepth.current) return;
+        event.stopPropagation();
+        dragDepth.current = Math.max(0, dragDepth.current - 1);
+        if (!dragDepth.current) setIsDraggingFiles(false);
+      }}
+      onDragEnd={resetFileDrag}
+      onDrop={handleFileDrop}>
+      {isDraggingFiles && <div className={styles.dropOverlay} role="status">
+        <ImagePlus size={24} aria-hidden="true" />
+        <strong>{dropMessage}</strong>
+        {canDropFiles && <span>JPEG, PNG or WebP · compressed automatically</span>}
+      </div>}
       <div className={styles.promptRow}>
         <button
           className={cn(glass.glassSurface, styles.iconButton)}

@@ -110,19 +110,29 @@ function textContent(tree) {
   if (Array.isArray(tree)) return tree.map(textContent).join('');
   return tree?.props ? textContent(tree.props.children) : '';
 }
-function composer(model, { draftMode = false, cost = 1, references = [], mode = 'video', numGenerations = 1, resolution = '1K' } = {}) {
+function composer(model, { draftMode = false, cost = 1, references = [], mode = 'video', numGenerations = 1, resolution = '1K', processImage = async file => file } = {}) {
   let submitted = 0;
   const states = [];
   const estimates = [];
+  const uploads = [];
   const settings = chat.normalizeChatSettings(mode, { ...defaults, model, draftMode, numGenerations, resolution });
-  const state = { mode, settings, prompt: 'A scene', referenceImages: references, isGenerating: false };
+  const state = { mode, settings, prompt: 'A scene', referenceImages: [...references], isGenerating: false,
+    addReferenceImage: url => { state.referenceImages.push(url); },
+    setReferenceImages: urls => { state.referenceImages = urls; },
+  };
+  const useChatStore = Object.assign(() => state, { getState: () => state });
   const { ChatInput } = load('src/components/chat/ChatInput.tsx', {
     react: { useLayoutEffect() {}, useRef: () => ({ current: null }),
       useState: initial => [typeof initial === 'function' ? initial() : initial, value => states.push(value)] },
-    '@/lib/stores/chatStore': { useChatStore: () => state },
+    '@/lib/stores/chatStore': { useChatStore },
     '@/lib/api/models': models,
     '@/lib/videoGenerationSettings': videoTools,
-    '@/lib/utils/imageProcessing': {},
+    '@/lib/utils/imageProcessing': { processImageFile: processImage },
+    '@/lib/budgetClient': { budgetFetch: async (url, options) => {
+      assert.equal(url, '/api/upload');
+      const file = options.body.get('file'); uploads.push(file);
+      return Response.json({ url: `stored:${file.name}` });
+    } },
     '@/lib/useFalCostEstimate': { useFalCostEstimateValue: input => { estimates.push(input); return input ? cost : null; } },
     '@/lib/utils/cn': { cn: (...values) => values.filter(Boolean).join(' ') },
     '@/components/canvas/nodes/ModelSelect': { ModelSelect: 'ModelSelect' },
@@ -134,8 +144,78 @@ function composer(model, { draftMode = false, cost = 1, references = [], mode = 
     '@/components/canvas/nodes/ImageGenerationGlass.module.css': {}, './ImageVideo.module.css': {},
   });
   const tree = ChatInput({ onSubmit: () => { submitted++; } });
-  return { tree, elements: elements(tree), states, estimates, submissions: () => submitted };
+  return { tree, elements: elements(tree), states, estimates, state, uploads, submissions: () => submitted };
 }
+
+function fileDrop(files, types = ['Files']) {
+  return { dataTransfer: { files, types }, prevented: false, stopped: false,
+    preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; } };
+}
+
+test('dropping multiple images uses the same processed files and upload path as the picker', async () => {
+  const processed = [];
+  const c = composer('nano-banana-3', { mode: 'image', processImage: async file => {
+    processed.push(file.name);
+    return new File(['compressed'], `small-${file.name}`, { type: 'image/png' });
+  } });
+  const event = fileDrop([new File(['a'], 'first.png'), new File(['b'], 'second.png')]);
+  await c.tree.props.onDrop(event);
+  assert.equal(event.prevented, true); assert.equal(event.stopped, true);
+  const picker = c.elements.find(el => el.type === 'input' && el.props.multiple);
+  const target = { files: [new File(['c'], 'third.png')], value: 'third.png' };
+  await picker.props.onChange({ target });
+  assert.equal(target.value, '');
+  assert.deepEqual(processed, ['first.png', 'second.png', 'third.png']);
+  assert.deepEqual(c.uploads.map(file => file.name), ['small-first.png', 'small-second.png', 'small-third.png']);
+  assert.deepEqual(c.state.referenceImages, ['stored:small-first.png', 'stored:small-second.png', 'stored:small-third.png']);
+});
+
+test('unsupported dropped files show validation errors while valid images still upload', async () => {
+  const c = composer('nano-banana-3', { mode: 'image', processImage: async file => {
+    if (file.type !== 'image/png') throw new Error('Unsupported file type');
+    return file;
+  } });
+  await c.tree.props.onDrop(fileDrop([new File(['bad'], 'notes.txt'), new File(['image'], 'good.png', { type: 'image/png' })]));
+  assert.deepEqual(c.uploads.map(file => file.name), ['good.png']);
+  assert.ok(c.states.includes('Unsupported file type'));
+  assert.deepEqual(c.state.referenceImages, ['stored:good.png']);
+});
+
+test('text drags retain browser behavior and do not upload', async () => {
+  const c = composer('nano-banana-3', { mode: 'image' });
+  const event = fileDrop([], ['text/plain']);
+  c.tree.props.onDragEnter(event); c.tree.props.onDragOver(event); await c.tree.props.onDrop(event);
+  assert.equal(event.prevented, false); assert.equal(event.stopped, false);
+  assert.deepEqual(c.states, []); assert.deepEqual(c.uploads, []);
+});
+
+test('video drops fill empty supported frame slots and never replace an existing frame', async () => {
+  const files = [new File(['a'], 'start.png'), new File(['b'], 'end.png')];
+  const both = composer('wan-3-prime');
+  await both.tree.props.onDrop(fileDrop(files));
+  assert.deepEqual(both.state.referenceImages, ['stored:start.png', 'stored:end.png']);
+  const end = composer('wan-3-prime', { references: ['existing-start.png'] });
+  await end.tree.props.onDrop(fileDrop(files));
+  assert.deepEqual(end.state.referenceImages, ['existing-start.png', 'stored:start.png']);
+  assert.equal(end.uploads.length, 1); assert.ok(end.states.some(value => typeof value === 'string' && value.includes('Extra files')));
+  const full = composer('wan-3-prime', { references: ['start.png', 'end.png'] });
+  await full.tree.props.onDrop(fileDrop(files));
+  assert.deepEqual(full.uploads, []); assert.deepEqual(full.state.referenceImages, ['start.png', 'end.png']);
+  const startOnly = composer('flux-3');
+  await startOnly.tree.props.onDrop(fileDrop(files));
+  assert.deepEqual(startOnly.state.referenceImages, ['stored:start.png']); assert.equal(startOnly.uploads.length, 1);
+});
+
+test('uploads finishing after a mode or session change do not attach to the new context', async () => {
+  for (const context of ['mode', 'activeSessionId']) {
+    let finish;
+    const c = composer('nano-banana-3', { mode: 'image', processImage: file => new Promise(resolve => { finish = () => resolve(file); }) });
+    const pending = c.tree.props.onDrop(fileDrop([new File(['a'], 'first.png')]));
+    c.state[context] = context === 'mode' ? 'video' : 'different-session';
+    finish(); await pending;
+    assert.deepEqual(c.state.referenceImages, []);
+  }
+});
 
 test('Nano Banana 3 composer displays estimates for text, reference edits and multiple images', () => {
   for (const references of [[], ['first.png', '', 'second.png']]) {
