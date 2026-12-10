@@ -8,9 +8,10 @@ import { canonicalizeGcsUrl, resolveGcsRefs, resolveMediaUrl } from '@/lib/utils
 import { uploadImageRefToStorage } from '@/lib/utils/uploadImage';
 import { getImageEditHistory, ORIGINAL_IMAGE_VERSION_ID } from '@/lib/imageEdits';
 import { recoverImageEdits, setNodeImageEditFavorite, submitImageEdit, useImageEditJobs } from '@/lib/imageEditTracker';
+import { compileEditorPrompt, MAX_IMAGE_EDITOR_REFERENCES } from '@/lib/imageEditorReferences';
 import type { ImageGenNodeData } from '@/types';
 import { ImageEditorPreview } from './ImageEditorPreview';
-import type { EditorAnalysis, EditorEditRequest, EditorObject, EditorSelection, ImageEditorVersion } from './types';
+import type { EditorAnalysis, EditorAnalysisOptions, EditorEditPhase, EditorEditRequest, EditorObject, EditorSelection, ImageEditorVersion } from './types';
 
 const EMPTY_VERSIONS: never[] = [];
 
@@ -35,6 +36,7 @@ export function ImageEditor({ nodeId, originalImageUrl, model, onClose }: {
   const [signed, setSigned] = useState<Map<string, string>>(new Map());
   const [hostError, setHostError] = useState('');
   const [status, setStatus] = useState('');
+  const [editPhase, setEditPhase] = useState<EditorEditPhase>();
   const analysisCache = useRef(new Map<string, EditorAnalysis>());
   const selectionCache = useRef(new Map<string, { result: EditorSelection; createdAt: number }>());
   const mounted = useRef(true);
@@ -69,17 +71,18 @@ export function ImageEditor({ nodeId, originalImageUrl, model, onClose }: {
     return version.imageUrl;
   }, [nodeId, originalImageUrl]);
 
-  const analyze = useCallback(async (version: ImageEditorVersion, signal: AbortSignal, options?: { refresh?: boolean }): Promise<EditorAnalysis> => {
+  const analyze = useCallback(async (version: ImageEditorVersion, signal: AbortSignal, options?: EditorAnalysisOptions): Promise<EditorAnalysis | null> => {
     const sourceId = requireFlow();
     const imageUrl = sourceForVersion(version.id);
     const key = canonicalizeGcsUrl(imageUrl);
     if (options?.refresh) analysisCache.current.delete(key);
     const cached = analysisCache.current.get(key);
     if (cached) return cached;
-    const result = await postEditor<EditorAnalysis>('analyze', {
+    const result = await postEditor<EditorAnalysis | null>('analyze', {
       sourceId, nodeId, versionId: version.id, imageUrl: await resolveMediaUrl(imageUrl), refresh: options?.refresh === true,
+      cacheOnly: options?.cacheOnly === true,
     }, signal);
-    if (!signal.aborted) {
+    if (!signal.aborted && result) {
       analysisCache.current.set(key, result);
       if (options?.refresh) {
         for (const selectionKey of selectionCache.current.keys()) {
@@ -90,9 +93,9 @@ export function ImageEditor({ nodeId, originalImageUrl, model, onClose }: {
     return result;
   }, [requireFlow, sourceForVersion, nodeId]);
 
-  const selectObject = useCallback(async (version: ImageEditorVersion, object: EditorObject, signal: AbortSignal): Promise<EditorSelection> => {
+  const selectObject = useCallback(async (versionId: string, object: EditorObject, signal: AbortSignal): Promise<EditorSelection> => {
     const sourceId = requireFlow();
-    const imageUrl = sourceForVersion(version.id);
+    const imageUrl = sourceForVersion(versionId);
     const key = `${canonicalizeGcsUrl(imageUrl)}:${object.id}`;
     const cached = selectionCache.current.get(key);
     // Refresh short-lived credentials periodically; the server reuses the durable mask.
@@ -104,27 +107,34 @@ export function ImageEditor({ nodeId, originalImageUrl, model, onClose }: {
 
   const createVersion = useCallback(async (edit: EditorEditRequest) => {
     const sourceId = requireFlow();
-    if (!edit.selection) throw new Error('Select an object before generating an edit.');
+    if (!edit.object || edit.object.id !== edit.objectId) throw new Error('Select an object before generating an edit.');
+    if (edit.prompt.trim().length < 3 || edit.prompt.length > 49_000) throw new Error('Enter an edit prompt between 3 and 49,000 characters.');
     const imageUrl = sourceForVersion(edit.baseVersionId);
+    const referenceFiles = edit.referenceFiles ?? (edit.referenceFile ? [edit.referenceFile] : []);
+    if (referenceFiles.length > MAX_IMAGE_EDITOR_REFERENCES) throw new Error(`Add up to ${MAX_IMAGE_EDITOR_REFERENCES} reference images per edit.`);
+    // Validate reference pins before uploading or purchasing a selection.
+    compileEditorPrompt(edit.prompt, edit.promptTags, referenceFiles.map((_, index) => `reference-${index}`));
     setHostError('');
     try {
-      const referenceFiles = edit.referenceFiles ?? (edit.referenceFile ? [edit.referenceFile] : []);
+      if (mounted.current) setEditPhase('preparing');
       const referenceImageUrls: string[] = [];
       for (const [index, referenceFile] of referenceFiles.entries()) {
         if (mounted.current) setStatus(`Uploading reference ${index + 1} of ${referenceFiles.length}…`);
         referenceImageUrls.push(await uploadImageRefToStorage(referenceFile));
       }
-      if (mounted.current) setStatus('Generating your edit…');
+      requireFlow();
+      if (mounted.current) { setEditPhase('refining'); setStatus('Refining selection…'); }
+      const selection = await selectObject(edit.baseVersionId, edit.object, new AbortController().signal);
+      requireFlow();
+      if (mounted.current) { setEditPhase('generating'); setStatus('Generating your edit…'); }
       const result = await submitImageEdit({
         sourceId, nodeId, originalImageUrl, imageUrl, baseVersionId: edit.baseVersionId,
-        prompt: edit.prompt, promptTags: edit.promptTags, selectionToken: edit.selection.selectionToken, referenceImageUrls,
+        prompt: edit.prompt, promptTags: edit.promptTags, selectionToken: selection.selectionToken, referenceImageUrls,
       });
       return result.id;
-    } catch (error) {
-      selectionCache.current.delete(`${canonicalizeGcsUrl(imageUrl)}:${edit.objectId}`);
-      throw error;
-    } finally { if (mounted.current) setStatus(''); }
-  }, [requireFlow, sourceForVersion, nodeId, originalImageUrl]);
+    // Keep successful masks cached even if the subsequent generation fails.
+    } finally { if (mounted.current) { setStatus(''); setEditPhase(undefined); } }
+  }, [requireFlow, sourceForVersion, selectObject, nodeId, originalImageUrl]);
 
   function favorite(versionId?: string) {
     try { setNodeImageEditFavorite(requireFlow(), nodeId, originalImageUrl, versionId); setHostError(''); }
@@ -145,8 +155,8 @@ export function ImageEditor({ nodeId, originalImageUrl, model, onClose }: {
   return <ImageEditorPreview
     asset={{ id: canonicalizeGcsUrl(originalImageUrl), title: 'Generated image', model, originalUrl: displayUrl(originalImageUrl), objects: [] }}
     versions={versions} favoriteId={history?.favoriteVersionId} previewMode={false}
-    onAnalyze={analyze} onSelectObject={selectObject} onCreateVersion={createVersion}
-    onFavorite={favorite} onClose={onClose} pending={jobs.pending} statusMessage={status}
+    onAnalyze={analyze} onCreateVersion={createVersion}
+    onFavorite={favorite} onClose={onClose} pending={jobs.pending} statusMessage={status} editPhase={editPhase}
     recoveryError={hostError || jobs.error} onRetryRecovery={retryRecovery}
   />;
 }

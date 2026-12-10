@@ -119,6 +119,11 @@
 .scanning { display:flex; flex-direction:column; align-items:flex-start; gap:12px; padding:5px 0; color:#c9bfae; }
 .scanning strong { font-size:14px; font-weight:400; }
 .scanning>span { font-size:11px; }
+.scanPrompt { display:flex; flex-direction:column; align-items:flex-start; gap:18px; margin-top:24px; padding:22px 18px; border:1px solid #ffffff1f; border-radius:16px; background:#ffffff05; color:#ffc9d9; }
+.scanPrompt p { margin:0; color:#bcb6ae; font-size:12px; line-height:1.7; }
+.scanPrompt button { width:100%; min-width:0; padding:12px 10px; border:1px solid #ffc9d94d; border-radius:10px; background:#ffc9d914; color:#ffe2eb; font-size:12px; line-height:1.5; cursor:pointer; }
+.scanPrompt button:hover { background:#ffc9d926; }
+.scanPrompt button:disabled { opacity:.5; cursor:default; }
 .skeleton { width:100%; height:75px; border-radius:15px; background:linear-gradient(100deg,#ffffff07,#ffffff15,#ffffff07); background-size:200% 100%; animation:shimmer 2s infinite; }
 .spin { animation:spin 1.2s linear infinite; }
 .busyImage { position:absolute; inset:0; overflow:hidden; background:#211e1640; }

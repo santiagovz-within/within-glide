@@ -1,0 +1,256 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { test } from 'node:test';
+import ts from 'typescript';
+
+const require = createRequire(import.meta.url);
+function load(file, deps, cache = new Map()) {
+  file = path.resolve(file);
+  if (cache.has(file)) return cache.get(file).exports;
+  const loaded = { exports: {} }; cache.set(file, loaded);
+  const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
+  });
+  new Function('require', 'module', 'exports', outputText)(name => {
+    if (name in deps) return deps[name];
+    if (name.startsWith('@/') || name.startsWith('.')) {
+      const base = name.startsWith('@/') ? `src/${name.slice(2)}` : path.resolve(path.dirname(file), name);
+      return load(`${base}${existsSync(`${base}.ts`) ? '.ts' : '.tsx'}`, deps, cache);
+    }
+    return require(name);
+  }, loaded, loaded.exports);
+  return loaded.exports;
+}
+
+// Execute real component handlers and dependency-driven effects without a DOM renderer.
+function hooks() {
+  const slots = []; let cursor = 0, dirty = true, renderComponent, tree;
+  const effects = [];
+  const changed = (a, b) => !a || !b || a.length !== b.length || a.some((v, i) => !Object.is(v, b[i]));
+  function effect(run, deps) {
+    const index = cursor++, old = slots[index];
+    if (old && !changed(old.deps, deps)) return;
+    const slot = { deps }; slots[index] = slot;
+    effects.push(() => { old?.cleanup?.(); slot.cleanup = run(); });
+  }
+  function memo(fn, deps) {
+    const index = cursor++, old = slots[index];
+    if (!old || changed(old.deps, deps)) slots[index] = { deps, value: fn() };
+    return slots[index].value;
+  }
+  const react = {
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in slots)) slots[index] = { value: typeof initial === 'function' ? initial() : initial };
+      const slot = slots[index];
+      slot.set ??= value => { const next = typeof value === 'function' ? value(slot.value) : value;
+        if (!Object.is(next, slot.value)) { slot.value = next; dirty = true; } };
+      return [slot.value, slot.set];
+    },
+    useRef(initial) { const index = cursor++; return slots[index] ??= { current: initial }; },
+    useCallback: (fn, deps) => memo(() => fn, deps), useMemo: memo, useEffect: effect, useLayoutEffect: effect,
+  };
+  return {
+    react, mount(fn) { renderComponent = fn; }, update() { dirty = true; },
+    async flush() {
+      for (let pass = 0; pass < 40; pass++) {
+        if (dirty) { dirty = false; cursor = 0; tree = renderComponent(); }
+        effects.splice(0).forEach(run => run());
+        await Promise.resolve();
+      }
+      assert.equal(dirty, false, 'Component should settle');
+      return tree;
+    },
+    close() { slots.forEach(slot => slot?.cleanup?.()); },
+    get tree() { return tree; },
+  };
+}
+function elements(node) {
+  if (Array.isArray(node)) return node.flatMap(elements);
+  if (!node || typeof node !== 'object') return [];
+  return [node, ...elements(node.props?.children)];
+}
+function text(node) {
+  if (Array.isArray(node)) return node.map(text).join('');
+  return node && typeof node === 'object' ? text(node.props?.children) : typeof node === 'string' ? node : '';
+}
+function button(h, label) {
+  const found = elements(h.tree).find(n => n.type === 'button' && (n.props['aria-label'] === label || text(n) === label));
+  assert.ok(found, `Missing button: ${label}`); return found;
+}
+function deferred() { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
+const original = { id: 'original', label: 'Original', imageUrl: 'https://images/original', colors: {}, prompt: '', createdAt: '' };
+const edited = { ...original, id: 'v1', label: 'Edit 1', imageUrl: 'https://images/v1', baseVersionId: 'original' };
+const cap = { id: 'cap', label: 'Cap', description: 'Bottle cap', color: '#ddd', crop: { x: 40, y: 10, width: 20, height: 15 }, point: { x: 50, y: 20 }, outline: '' };
+const bottle = { ...cap, id: 'bottle', label: 'Bottle' };
+const analysis = { width: 900, height: 600, objects: [cap, bottle] };
+const previousDocument = globalThis.document, previousWindow = globalThis.window;
+test.before(() => {
+  globalThis.document = { body: { style: {} }, activeElement: null };
+  globalThis.window = { Image: class {}, setTimeout };
+});
+test.after(() => { globalThis.document = previousDocument; globalThis.window = previousWindow; });
+function preview(extra = {}) {
+  const h = hooks();
+  const { ImageEditorPreview } = load('src/components/canvas/image-editor/ImageEditorPreview.tsx', {
+    react: h.react, 'react-dom': { createPortal: node => node }, '@xyflow/react': { ReactFlowProvider: 'FlowProvider' },
+    'lucide-react': new Proxy({}, { get: (_, key) => String(key) }),
+    './EditorImage': { EditorImage: 'EditorImage' }, './browserZoom': { blockImageEditorBrowserZoom: () => () => {} },
+    './useEditorImageTilt': { useEditorImageTilt() {} },
+    '../nodes/FalCostEstimate': { __esModule: true, default: 'Cost' }, '../nodes/PromptEditor': { PromptEditor: 'PromptEditor' },
+    '@/lib/utils/imageProcessing': { processImageFile: async file => file },
+    './ImageEditorPreview.module.css': { __esModule: true, default: new Proxy({}, { get: (_, key) => String(key) }) },
+  });
+  const props = { asset: { id: 'asset', title: 'Image', model: 'Any', originalUrl: original.imageUrl, objects: [] },
+    versions: [original], previewMode: false, onFavorite() {}, onClose() {}, onCreateVersion: async () => 'v1',
+    onAnalyze: async () => analysis, ...extra };
+  h.mount(() => ImageEditorPreview(props));
+  return Object.assign(h, { props });
+}
+
+test('edited versions open with a cache-only lookup; scanning is explicit and cached versions remain selectable', async () => {
+  const calls = []; let saved = null;
+  const h = preview({ versions: [original, edited], onAnalyze: async (version, _signal, options) => {
+    calls.push({ id: version.id, ...options }); if (!options.cacheOnly) saved = analysis; return saved;
+  } });
+  try {
+    await h.flush();
+    assert.deepEqual(calls, [{ id: 'v1', refresh: false, cacheOnly: true }]);
+    button(h, 'Scan again to edit more');
+    assert.equal(elements(h.tree).some(n => n.props?.className === 'scanLine'), false);
+    button(h, 'Version history').props.onClick(); await h.flush();
+    button(h, 'Select objects').props.onClick(); await h.flush();
+    assert.equal(calls.at(-1).cacheOnly, true);
+    button(h, 'Scan again to edit more').props.onClick(); await h.flush();
+    assert.deepEqual(calls.at(-1), { id: 'v1', refresh: false, cacheOnly: false });
+    button(h, 'Select Cap');
+    button(h, 'Version history').props.onClick(); await h.flush();
+    button(h, 'Select objects').props.onClick(); await h.flush();
+    button(h, 'Select Cap'); assert.equal(calls.at(-1).cacheOnly, true);
+    assert.equal(calls.filter(call => !call.cacheOnly).length, 1);
+  } finally { h.close(); }
+});
+
+test('cache lookup failures retry without buying a scan, and late results cannot replace another version', async () => {
+  const calls = [], late = deferred(); let fail = true;
+  const h = preview({ versions: [original, edited], onAnalyze: async (version, _signal, options) => {
+    calls.push({ id: version.id, ...options });
+    if (fail) throw new Error('Storage unavailable');
+    return version.id === 'v1' ? late.promise : analysis;
+  } });
+  try {
+    await h.flush(); button(h, 'Try again').props.onClick(); await h.flush();
+    assert.ok(calls.every(call => call.cacheOnly));
+    fail = false; button(h, 'Try again').props.onClick(); await h.flush();
+    button(h, 'Previous version').props.onClick(); await h.flush(); button(h, 'Select Cap');
+    late.resolve({ ...analysis, objects: [{ ...cap, id: 'wrong', label: 'Wrong version' }] }); await h.flush();
+    assert.equal(elements(h.tree).some(n => n.props?.['aria-label'] === 'Select Wrong version'), false);
+    button(h, 'Select Cap');
+  } finally { h.close(); }
+});
+
+test('browsing objects does no refinement; Generate uses the final object once and a completed edit stays unscanned', async () => {
+  const calls = [], edits = [], completion = deferred();
+  const h = preview({ onAnalyze: async (version, _signal, options) => {
+    calls.push({ id: version.id, ...options }); return options.cacheOnly ? null : analysis;
+  }, onCreateVersion: edit => { edits.push(edit); return completion.promise; } });
+  try {
+    await h.flush(); button(h, 'Select Cap').props.onClick(); await h.flush();
+    assert.ok(elements(h.tree).some(n => n.type === 'PromptEditor'));
+    assert.equal(edits.length, 0); assert.equal(calls.length, 1);
+    button(h, 'Back to objects').props.onClick(); await h.flush();
+    button(h, 'Select Bottle').props.onClick(); await h.flush();
+    elements(h.tree).find(n => n.type === 'PromptEditor').props.onChange({ prompt: 'Make it red', tags: [] }); await h.flush();
+    const generate = button(h, 'Generate edit'); assert.equal(generate.props.disabled, false);
+    generate.props.onClick(); generate.props.onClick(); await h.flush();
+    assert.equal(edits.length, 1); assert.equal(edits[0].object.id, bottle.id);
+    h.props.editPhase = 'refining'; h.update(); await h.flush();
+    await new Promise(resolve => setTimeout(resolve, 270)); await h.flush();
+    assert.ok(elements(h.tree).some(n => n.props?.className === 'refiningSelection'));
+    assert.equal(elements(h.tree).some(n => n.props?.className === 'scanLine'), false);
+    h.props.editPhase = 'generating'; h.update(); await h.flush();
+    assert.ok(elements(h.tree).some(n => n.props?.className === 'scanLine'));
+    h.props.versions = [original, edited]; h.update(); completion.resolve('v1'); await h.flush();
+    button(h, 'Scan again to edit more');
+    assert.deepEqual(calls.at(-1), { id: 'v1', refresh: false, cacheOnly: true });
+    assert.equal(calls.filter(call => !call.cacheOnly).length, 1);
+  } finally { h.close(); }
+});
+
+test('a generation failure leaves the prompt and selection ready to retry without reanalysis', async () => {
+  let scans = 0, attempts = 0;
+  const h = preview({ onAnalyze: async () => { scans++; return analysis; },
+    onCreateVersion: async () => { attempts++; throw new Error('Provider unavailable'); } });
+  try {
+    await h.flush(); button(h, 'Select Cap').props.onClick(); await h.flush();
+    elements(h.tree).find(n => n.type === 'PromptEditor').props.onChange({ prompt: 'Make it red', tags: [] }); await h.flush();
+    button(h, 'Generate edit').props.onClick(); await h.flush();
+    assert.equal(elements(h.tree).find(n => n.type === 'PromptEditor').props.value, 'Make it red');
+    assert.equal(button(h, 'Generate edit').props.disabled, false);
+    button(h, 'Generate edit').props.onClick(); await h.flush();
+    assert.equal(attempts, 2); assert.equal(scans, 1);
+  } finally { h.close(); }
+});
+
+function host(overrides = {}) {
+  const h = hooks(), events = [];
+  const state = { currentFlow: { id: 'flow' }, nodes: [{ id: 'node', data: {} }] };
+  const store = selector => selector(state); store.getState = () => state;
+  const { ImageEditor } = load('src/components/canvas/image-editor/ImageEditor.tsx', {
+    react: h.react, '@/lib/stores/flowStore': { useFlowStore: store },
+    '@/lib/utils/mediaUtils': { canonicalizeGcsUrl: url => url, resolveGcsRefs: async () => new Map(), resolveMediaUrl: async url => url },
+    '@/lib/utils/uploadImage': { uploadImageRefToStorage: async file => { events.push(`upload:${file.name}`); return `https://refs/${file.name}`; } },
+    '@/lib/budgetClient': { budgetFetch: async (url, options) => {
+      const body = JSON.parse(options.body); events.push({ url, body });
+      return Response.json(url.endsWith('analyze') ? null : { selectionToken: 'cached-token', maskUrl: 'https://mask', width: 900, height: 600 });
+    } },
+    '@/lib/imageEditTracker': { useImageEditJobs: () => ({ pending: false }),
+      submitImageEdit: async edit => { events.push({ edit }); return { id: 'v1' }; }, ...overrides.tracker },
+    './ImageEditorPreview': { ImageEditorPreview: 'Preview' }, ...overrides.deps,
+  });
+  h.mount(() => ImageEditor({ nodeId: 'node', originalImageUrl: original.imageUrl, model: 'Any', onClose() {} }));
+  return Object.assign(h, { events, state });
+}
+const request = { baseVersionId: 'original', prompt: 'Make the cap red', objectId: 'cap', object: cap, color: '#f00' };
+
+test('live host validates/uploads first, then refines, then generates; retries reuse the successful mask', async () => {
+  const generation = deferred(); let attempts = 0;
+  const h = host({ tracker: { submitImageEdit: async edit => {
+    h.events.push({ edit }); attempts++; if (attempts === 1) return generation.promise; return { id: 'v1' };
+  } } });
+  try {
+    await h.flush(); assert.equal(h.events.length, 0); assert.equal(h.tree.props.onSelectObject, undefined);
+    const pending = h.tree.props.onCreateVersion({ ...request, referenceFiles: [{ name: 'ref.png' }] });
+    const rejected = assert.rejects(pending, /Provider unavailable/);
+    await h.flush();
+    assert.equal(h.events[0], 'upload:ref.png');
+    assert.equal(h.events[1].url, '/api/image-editor/segment');
+    assert.equal(h.events[1].body.object.id, 'cap');
+    assert.equal(h.events[2].edit.selectionToken, 'cached-token');
+    assert.equal(h.tree.props.editPhase, 'generating');
+    generation.reject(new Error('Provider unavailable')); await rejected; await h.flush();
+    assert.equal(h.tree.props.editPhase, undefined);
+    assert.equal(await h.tree.props.onCreateVersion(request), 'v1');
+    assert.equal(h.events.filter(event => event.url?.endsWith('/segment')).length, 1);
+    assert.equal(attempts, 2);
+  } finally { h.close(); }
+});
+
+test('invalid prompts, missing references and failed uploads never purchase a mask', async () => {
+  const h = host();
+  try {
+    await h.flush();
+    for (const change of [{ prompt: 'x' }, { prompt: 'x'.repeat(49_001) }, { prompt: 'Use @image1' }, { referenceFiles: Array(14).fill({ name: 'ref.png' }) }]) {
+      await assert.rejects(h.tree.props.onCreateVersion({ ...request, ...change }));
+    }
+    assert.equal(h.events.length, 0);
+  } finally { h.close(); }
+  const failed = host({ deps: { '@/lib/utils/uploadImage': { uploadImageRefToStorage: async () => { throw new Error('Upload failed'); } } } });
+  try {
+    await failed.flush();
+    await assert.rejects(failed.tree.props.onCreateVersion({ ...request, referenceFiles: [{ name: 'ref.png' }] }), /Upload failed/);
+    assert.equal(failed.events.length, 0);
+  } finally { failed.close(); }
+});

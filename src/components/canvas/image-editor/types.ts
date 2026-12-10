@@ -36,12 +36,14 @@ export interface ImageEditorVersion {
 
 export interface EditorAnalysis { width: number; height: number; objects: EditorObject[] }
 export interface EditorSelection { selectionToken: string; maskUrl: string; width: number; height: number }
+export interface EditorAnalysisOptions { refresh?: boolean; cacheOnly?: boolean }
+export type EditorEditPhase = 'preparing' | 'refining' | 'generating';
 export interface EditorEditRequest {
   baseVersionId: string;
   prompt: string;
   objectId: string;
+  object: EditorObject;
   color: string;
-  selection?: EditorSelection;
   /** Prepared by the shared canvas upload pipeline, in provider reference order. */
   referenceFiles?: File[];
   /** Stable visible labels, reconciled to the current reference indexes. */
@@ -59,9 +61,9 @@ export interface ImageEditorPreviewProps {
   onClose: () => void;
   /** The local review keeps its fixture workflow; production explicitly disables it. */
   previewMode?: boolean;
-  onAnalyze?: (version: ImageEditorVersion, signal: AbortSignal, options?: { refresh?: boolean }) => Promise<EditorAnalysis>;
-  onSelectObject?: (version: ImageEditorVersion, object: EditorObject, signal: AbortSignal) => Promise<EditorSelection>;
+  onAnalyze?: (version: ImageEditorVersion, signal: AbortSignal, options?: EditorAnalysisOptions) => Promise<EditorAnalysis | null>;
   pending?: boolean;
+  editPhase?: EditorEditPhase;
   statusMessage?: string;
   recoveryError?: string;
   onRetryRecovery?: () => void;

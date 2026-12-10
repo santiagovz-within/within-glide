@@ -10,11 +10,14 @@ export async function POST(request: NextRequest) {
     const db = await createClient();
     const { data: { user } } = await db.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    await assertDailyBudget(user.id);
-    const { sourceId, nodeId, imageUrl, versionId, refresh } = await request.json();
+    const { sourceId, nodeId, imageUrl, versionId, refresh, cacheOnly } = await request.json();
     if (refresh !== undefined && typeof refresh !== 'boolean') throw new FlowClientError('Invalid analysis refresh request.');
+    if (cacheOnly !== undefined && typeof cacheOnly !== 'boolean') throw new FlowClientError('Invalid saved analysis request.');
+    if (cacheOnly && refresh) throw new FlowClientError('A saved analysis lookup cannot request a new scan.');
     const [source] = await requireEditorImages(db, user.id, sourceId, nodeId, [imageUrl]);
-    const result = await getImageEditorAnalysis(db, { userId: user.id, sourceId, nodeId, imageRef: source.ref }, source.url, { versionId, refresh });
+    // Browsing saved selections never starts a model and remains available at the budget limit.
+    if (!cacheOnly) await assertDailyBudget(user.id);
+    const result = await getImageEditorAnalysis(db, { userId: user.id, sourceId, nodeId, imageRef: source.ref }, source.url, { versionId, refresh, cacheOnly });
     return NextResponse.json(result);
   } catch (error) {
     { const response = budgetErrorResponse(error); if (response) return response; }

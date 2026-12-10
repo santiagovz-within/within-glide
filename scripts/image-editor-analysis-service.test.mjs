@@ -31,8 +31,8 @@ const baseRef = `gcs:${userId}/original.png`, editedRef = `gcs:${userId}/edited.
 const scope = { userId, sourceId, nodeId: 'image-node', imageRef: editedRef };
 const parent = { width: 900, height: 600, objects: [{ id: 'bottle-a' }, { id: 'bottle-b' }, { id: 'bottle-c' }] };
 const changed = { ...parent, objects: [parent.objects[0], { id: 'new-bottle-b' }, parent.objects[2]] };
-function harness({ row, dbError, maskError, cached, base = parent, regional = changed, fullObjects = [{ id: 'full-scan' }], denied = false, authenticated = true } = {}) {
-  const calls = { full: 0, region: [], image: 0, mask: [], cache: [], filters: [] };
+function harness({ row, dbError, maskError, cached, base = parent, regional = changed, fullObjects = [{ id: 'full-scan' }], denied = false, authenticated = true, budgetExceeded = false } = {}) {
+  const calls = { full: 0, region: [], image: 0, mask: [], cache: [], reads: [], filters: [], budget: 0 };
   const saved = new Map(cached ? [[editedRef, cached]] : []);
   const lineage = row ?? { id: versionId, media_url: editedRef, parameters: { operation: 'image-edit',
     imageEditVersion: { baseImageUrl: baseRef, objectId: 'bottle-b' },
@@ -44,6 +44,10 @@ function harness({ row, dbError, maskError, cached, base = parent, regional = ch
     return query;
   } };
   const deps = {
+    '@/lib/dailyBudgetServer': {
+      assertDailyBudget: async () => { calls.budget++; if (budgetExceeded) throw new Error('budget-exceeded'); },
+      budgetErrorResponse: error => error.message === 'budget-exceeded' ? Response.json({ error: error.message }, { status: 402 }) : null,
+    },
     'next/server': { NextResponse: { json: Response.json } },
     '@google/genai': { GoogleGenAI: class {} },
     sharp: () => ({ resize() { return this; }, jpeg() { return this; }, toBuffer: async () => Buffer.from('preview') }),
@@ -61,7 +65,7 @@ function harness({ row, dbError, maskError, cached, base = parent, regional = ch
         if (!options.refresh && saved.has(scope.imageRef)) return saved.get(scope.imageRef);
         const value = await create(); saved.set(scope.imageRef, value); return value;
       },
-      readEditorAnalysis: async scope => scope.imageRef === baseRef ? base : undefined,
+      readEditorAnalysis: async scope => { calls.reads.push(scope); return saved.get(scope.imageRef) ?? (scope.imageRef === baseRef ? base : undefined); },
     },
     '@/lib/imageEditorRegionalAnalysis': { analyzeEditedRegion: async (_ai, input) => { calls.region.push(input); return regional; } },
     '@/lib/imageEditorAnalysis': { analyzeEditorImage: async (_ai, _jpeg, options) => { calls.full++; calls.fullOptions = options; return fullObjects; } },
@@ -148,10 +152,51 @@ test('auth and current image access are checked even when analysis is already ca
     }
   } finally { console.error = originalError; }
 });
-test('invalid refresh and version hints fail before scans or cache replacement', async () => {
-  for (const extra of [{ refresh: 'yes' }, { versionId: '../../other' }]) {
+test('invalid refresh, cache-only and version hints fail before scans or cache replacement', async () => {
+  for (const extra of [{ refresh: 'yes' }, { versionId: '../../other' }, { cacheOnly: 'yes' }, { cacheOnly: true, refresh: true }]) {
     const h = harness({ cached: changed });
     const response = await h.route.POST({ json: async () => ({ sourceId, nodeId: scope.nodeId, imageUrl: editedRef, ...extra }) });
     assert.equal(response.status, 400); assert.equal(h.calls.image, 0); assert.equal(h.calls.cache.length, 0);
   }
+});
+
+test('opening an unscanned edit checks only its cache, never its parent, image, mask or model', async () => {
+  const h = harness();
+  const payload = { sourceId, nodeId: scope.nodeId, imageUrl: editedRef, versionId, cacheOnly: true };
+  for (let reopen = 0; reopen < 2; reopen++) {
+    const response = await h.route.POST({ json: async () => payload });
+    assert.equal(response.status, 200); assert.equal(await response.json(), null);
+  }
+  assert.deepEqual(h.calls.reads, [scope, scope]);
+  assert.equal(h.calls.cache.length, 0); assert.equal(h.saved.size, 0);
+  assert.equal(h.calls.image, 0); assert.equal(h.calls.mask.length, 0); assert.equal(h.calls.filters.length, 0);
+  assert.equal(h.calls.full, 0); assert.equal(h.calls.region.length, 0); assert.equal(h.calls.budget, 0);
+  // Only the user's subsequent scan starts regional analysis and persists it.
+  assert.deepEqual(await (await h.route.POST({ json: async () => ({ ...payload, cacheOnly: false }) })).json(), changed);
+  assert.equal(h.calls.region.length, 1);
+  assert.deepEqual(await (await h.route.POST({ json: async () => payload })).json(), changed);
+  assert.equal(h.calls.region.length, 1); assert.equal(h.calls.image, 1);
+});
+
+test('saved selections, including an empty scene, remain readable at the budget limit', async () => {
+  for (const cached of [changed, { ...changed, objects: [] }]) {
+    const h = harness({ cached, budgetExceeded: true });
+    const payload = { sourceId, nodeId: scope.nodeId, imageUrl: editedRef, versionId, cacheOnly: true };
+    const response = await h.route.POST({ json: async () => payload });
+    assert.equal(response.status, 200); assert.deepEqual(await response.json(), cached);
+    assert.equal(h.calls.budget, 0); assert.equal(h.calls.full, 0); assert.equal(h.calls.region.length, 0);
+    assert.equal((await h.route.POST({ json: async () => ({ ...payload, cacheOnly: false, refresh: true }) })).status, 402);
+    assert.equal(h.calls.full, 0);
+  }
+});
+
+test('cache-only lookups still require authentication and current image access', async () => {
+  const originalError = console.error; console.error = () => {};
+  try {
+    for (const options of [{ authenticated: false }, { denied: true }]) {
+      const h = harness({ ...options, cached: changed });
+      const response = await h.route.POST({ json: async () => ({ sourceId, nodeId: scope.nodeId, imageUrl: editedRef, versionId, cacheOnly: true }) });
+      assert.ok(response.status >= 400); assert.equal(h.calls.reads.length, 0);
+    }
+  } finally { console.error = originalError; }
 });

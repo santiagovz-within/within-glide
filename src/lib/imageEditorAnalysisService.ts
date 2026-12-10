@@ -12,7 +12,7 @@ import { loadEditorImage } from '@/lib/imageEditorServer';
 import { validateMaskSourceUrl } from '@/lib/maskGenerationServer';
 import { canonicalizeGcsUrl } from '@/lib/utils/mediaUtils';
 
-interface AnalysisOptions { versionId?: string; refresh?: boolean }
+interface AnalysisOptions { versionId?: string; refresh?: boolean; cacheOnly?: boolean }
 
 /** Use only the saved, completed edit's lineage, never client-supplied masks/parents. */
 async function editedImageLineage(db: SupabaseClient, scope: ImageAnalysisScope, versionId?: string) {
@@ -57,6 +57,8 @@ export async function getImageEditorAnalysis(db: SupabaseClient, scope: ImageAna
   if (options.versionId !== undefined && options.versionId !== 'original' && !isClientId(options.versionId)) {
     throw new FlowClientError('Choose a saved image version.');
   }
+  // A cache miss is intentional: an edited version is scanned only on request.
+  if (options.cacheOnly) return (await readEditorAnalysis(scope)) ?? null;
   return getOrCreateEditorAnalysis(scope, async () => {
     const [image, lineage] = await Promise.all([
       loadEditorImage(sourceUrl), editedImageLineage(db, scope, options.versionId),
