@@ -1,5 +1,7 @@
 'use client';
 
+import { budgetFetch as fetch } from '@/lib/budgetClient';
+
 import { Position, type NodeProps } from '@xyflow/react';
 import { Type, Sunrise, Droplet, Plus, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';

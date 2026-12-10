@@ -1,3 +1,4 @@
+import { withBudgetStubs } from './helpers/budget-stubs.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -7,6 +8,7 @@ import ts from 'typescript';
 const require = createRequire(import.meta.url);
 // Compile the production modules without adding a second application bundler.
 function load(path, dependencies = {}) {
+  dependencies = withBudgetStubs(dependencies);
   const source = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },

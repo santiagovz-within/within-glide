@@ -1,3 +1,5 @@
+import { submitBudgetedFal } from '@/lib/budgetedFal';
+import { assertDailyBudget, budgetErrorResponse } from '@/lib/dailyBudgetServer';
 import { NextRequest, NextResponse } from 'next/server';
 import { fal } from '@fal-ai/client';
 import { createClient } from '@/lib/supabase/server';
@@ -14,6 +16,7 @@ export async function POST(request: NextRequest) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    await assertDailyBudget(user.id);
     const body = await request.json().catch(() => null);
     let settings;
     try {
@@ -50,7 +53,7 @@ export async function POST(request: NextRequest) {
     if (insertError) throw new Error(`Could not save music generation: ${insertError.message}`);
     let requestId: string;
     try {
-      ({ request_id: requestId } = await fal.queue.submit(model.endpoint, { input, headers }));
+      ({ request_id: requestId } = await submitBudgetedFal(user.id, model.endpoint, { input, headers }));
     } catch (error) {
       await supabase.from('generations').update({ status: 'failed', error_message: describeFalError(error) }).eq('id', id).eq('user_id', user.id);
       throw error;
@@ -63,6 +66,7 @@ export async function POST(request: NextRequest) {
     }
     return NextResponse.json({ status: 'pending', requests: [{ requestId, endpoint: model.endpoint, generationId: id }] });
   } catch (error) {
+    { const response = budgetErrorResponse(error); if (response) return response; }
     if (error instanceof FlowClientError) return NextResponse.json({ error: error.message }, { status: error.status });
     return NextResponse.json({ error: 'Music generation failed', details: describeFalError(error) }, { status: 500 });
   }

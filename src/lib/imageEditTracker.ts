@@ -1,5 +1,7 @@
 'use client';
 
+import { budgetFetch as fetch } from '@/lib/budgetClient';
+
 import { useMemo } from 'react';
 import { create } from 'zustand';
 import type { ImageGenNodeData, PromptTag } from '@/types';

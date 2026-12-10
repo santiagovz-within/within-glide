@@ -1,3 +1,4 @@
+import { assertDailyBudget, budgetErrorResponse } from '@/lib/dailyBudgetServer';
 import { FlowClientError, requireGenerationClient } from '@/lib/flowClients';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
@@ -31,6 +32,7 @@ export async function POST(request: NextRequest) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    await assertDailyBudget(user.id);
 
     const body: GenerateBody = await request.json();
     const {
@@ -114,6 +116,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ mediaUrls, status: 'completed' });
   } catch (err) {
+    { const response = budgetErrorResponse(err); if (response) return response; }
     if (err instanceof FlowClientError) return NextResponse.json({ error: err.message }, { status: err.status });
     const details = err instanceof Error ? err.message : JSON.stringify(err);
     console.error('Google generate error:', details);

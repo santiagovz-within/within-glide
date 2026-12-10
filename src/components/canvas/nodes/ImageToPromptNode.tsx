@@ -1,5 +1,7 @@
 'use client';
 
+import { budgetFetch as fetch } from '@/lib/budgetClient';
+
 import { Position, type NodeProps } from '@xyflow/react';
 import { Wand2, RefreshCw, Copy, Check, AlertTriangle, ChevronLeft, ChevronRight, Layout, AlignLeft } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';

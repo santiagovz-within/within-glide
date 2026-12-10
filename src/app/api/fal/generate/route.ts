@@ -1,3 +1,5 @@
+import { submitBudgetedFal } from '@/lib/budgetedFal';
+import { assertDailyBudget, budgetErrorResponse } from '@/lib/dailyBudgetServer';
 import { FlowClientError } from '@/lib/flowClients';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
@@ -52,6 +54,7 @@ export async function POST(request: NextRequest) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    await assertDailyBudget(user.id);
 
     const body: GenerateRequestBody = await request.json();
     const { model: requestedModel, prompt, aspectRatio = '1:1', resolution = '1K', numImages = 1, referenceImageUrls = [], sourceType, sourceId, nodeId } = body;
@@ -90,7 +93,7 @@ export async function POST(request: NextRequest) {
       }
       const { endpoint, input } = referenceRequest;
       await registerGenerationAttempt(supabase, user.id, body);
-      const { request_id } = await fal.queue.submit(endpoint, { input, headers: falHeaders });
+      const { request_id } = await submitBudgetedFal(user.id, endpoint, { input, headers: falHeaders });
       const { data: gen, error: insertError } = await supabase.from('generations').insert({
         user_id: user.id,
         source_type: sourceType,
@@ -348,7 +351,7 @@ export async function POST(request: NextRequest) {
       }
 
       await registerGenerationAttempt(supabase, user.id, body);
-      const { request_id } = await fal.queue.submit(endpoint as string, {
+      const { request_id } = await submitBudgetedFal(user.id, endpoint as string, {
         input: videoInput,
         headers: falHeaders,
       });
@@ -470,7 +473,7 @@ export async function POST(request: NextRequest) {
     for (let i = 0; i < numImages; i++) {
         console.log(`[fal/generate] queue image ${i + 1}/${numImages}`);
       await registerGenerationAttempt(supabase, user.id, body);
-      const { request_id } = await fal.queue.submit(endpoint as string, {
+      const { request_id } = await submitBudgetedFal(user.id, endpoint as string, {
         input: baseInput,
         headers: falHeaders,
       });
@@ -523,6 +526,7 @@ export async function POST(request: NextRequest) {
       status: 'pending',
     });
   } catch (err) {
+    { const response = budgetErrorResponse(err); if (response) return response; }
     if (err instanceof FlowClientError) return NextResponse.json({ error: err.message }, { status: err.status });
     const details = describeFalError(err);
     console.error('Generation error:', details);

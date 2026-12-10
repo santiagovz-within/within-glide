@@ -1,3 +1,4 @@
+import { settleFalBudget } from '@/lib/budgetedFal';
 import { NextResponse } from 'next/server';
 import type { createClient } from '@/lib/supabase/server';
 
@@ -22,5 +23,6 @@ export async function failGeneration(
     .eq('fal_request_id', requestId)
     .eq('user_id', userId);
   if (error) throw new Error(`Could not persist generation failure: ${error.message}`);
+  await settleFalBudget(requestId, null, true);
   return NextResponse.json({ status: 'failed', error: message, requestId });
 }

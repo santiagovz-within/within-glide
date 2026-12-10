@@ -1,3 +1,4 @@
+import { budgetFetch as fetch } from '@/lib/budgetClient';
 import { createClient } from '@/lib/supabase/client';
 import { useAudioStore, type AudioSettings } from '@/lib/stores/audioStore';
 import { useGalleryStore } from '@/lib/stores/galleryStore';

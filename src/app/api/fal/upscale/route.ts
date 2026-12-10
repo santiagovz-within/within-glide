@@ -1,3 +1,4 @@
+import { assertDailyBudget, budgetErrorResponse } from '@/lib/dailyBudgetServer';
 import { FlowClientError } from '@/lib/flowClients';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
@@ -18,6 +19,7 @@ export async function POST(request: NextRequest) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    await assertDailyBudget(user.id);
 
     const { model, imageUrl, scaleFactor = 2, modelVariant, sourceType, sourceId, nodeId } = await request.json();
 
@@ -45,7 +47,7 @@ export async function POST(request: NextRequest) {
     const result = await subscribeToFalWithBilling<Record<string, unknown>>(modelConfig.endpoint, {
       input: falInput,
       headers: falHeaders,
-    });
+    }, user.id);
 
     const d = result.data;
     const outputUrl =
@@ -106,6 +108,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ mediaUrls: [signedUrl], status: 'completed' });
   } catch (err) {
+    { const response = budgetErrorResponse(err); if (response) return response; }
     if (err instanceof FlowClientError) return NextResponse.json({ error: err.message }, { status: err.status });
     console.error('Upscale error:', err);
     return NextResponse.json({ error: 'Upscale failed', details: describeFalError(err) }, { status: 500 });

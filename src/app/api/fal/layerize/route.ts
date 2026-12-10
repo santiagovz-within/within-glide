@@ -1,3 +1,5 @@
+import { submitBudgetedFal } from '@/lib/budgetedFal';
+import { assertDailyBudget, budgetErrorResponse } from '@/lib/dailyBudgetServer';
 import { FlowClientError } from '@/lib/flowClients';
 import { NextRequest, NextResponse } from 'next/server';
 import { fal } from '@fal-ai/client';
@@ -13,13 +15,14 @@ export async function POST(request: NextRequest) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    await assertDailyBudget(user.id);
 
     const { imageUrl, sourceId, nodeId } = await request.json();
     if (typeof imageUrl !== 'string' || !/^https?:\/\//.test(imageUrl)) {
       return NextResponse.json({ error: 'A valid source image URL is required.' }, { status: 400 });
     }
     const headers = await getFalStorageHeaders({ userId: user.id, sourceType: 'canvas', sourceId });
-    const { request_id } = await fal.queue.submit(LAYERIZE_ENDPOINT, {
+    const { request_id } = await submitBudgetedFal(user.id, LAYERIZE_ENDPOINT, {
       input: {
         image_url: imageUrl,
         prompt: 'Return name and description in English.',
@@ -45,6 +48,7 @@ export async function POST(request: NextRequest) {
     if (error) throw new Error(`Could not save Layerize request: ${error.message}`);
     return NextResponse.json({ requestId: request_id, status: 'pending' });
   } catch (error) {
+    { const response = budgetErrorResponse(error); if (response) return response; }
     if (error instanceof FlowClientError) return NextResponse.json({ error: error.message }, { status: error.status });
     return NextResponse.json({ error: describeFalError(error) }, { status: 500 });
   }

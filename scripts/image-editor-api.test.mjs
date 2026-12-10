@@ -1,3 +1,4 @@
+import { withBudgetStubs } from './helpers/budget-stubs.mjs';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -8,6 +9,7 @@ import ts from 'typescript';
 const require = createRequire(import.meta.url);
 const sharp = require('sharp');
 function load(file, dependencies = {}, cache = new Map()) {
+  dependencies = withBudgetStubs(dependencies);
   file = path.normalize(file);
   if (cache.has(file)) return cache.get(file).exports;
   const { outputText } = ts.transpileModule(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), {
@@ -85,6 +87,7 @@ function routes(harness, overrides = {}) {
       getOrCreateEditorAnalysis: async (_scope, create) => create(),
       readEditorAnalysis: async () => undefined,
     },
+    '@/lib/falResult': { subscribeToFalWithBilling: async (endpoint, options) => dependencies['@fal-ai/client'].fal.subscribe(endpoint, options) },
     '@/lib/falStorage': { getFalStorageHeaders: async () => ({ 'X-Test': 'private' }) },
     '@/lib/flowMedia': { signFlowMediaUrl: async value => { signedFields.push(value); return signed(value); } },
     '@fal-ai/client': { fal: { config() {}, queue: { submit: async (endpoint, options) => { submitted.push({ endpoint,...options }); return { request_id: 'request-1' }; } } }, ApiError: class extends Error {}, ValidationError: class extends Error {} },

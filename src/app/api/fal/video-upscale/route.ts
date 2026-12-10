@@ -1,3 +1,5 @@
+import { submitBudgetedFal } from '@/lib/budgetedFal';
+import { assertDailyBudget, budgetErrorResponse } from '@/lib/dailyBudgetServer';
 import { FlowClientError } from '@/lib/flowClients';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
@@ -15,6 +17,7 @@ export async function POST(request: NextRequest) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    await assertDailyBudget(user.id);
 
     const { videoUrl, upscaleFactor = 2, targetFps, h264Output, sourceId, nodeId } = await request.json();
 
@@ -31,7 +34,7 @@ export async function POST(request: NextRequest) {
       sourceId,
     });
 
-    const { request_id } = await fal.queue.submit(FAL_ENDPOINT, {
+    const { request_id } = await submitBudgetedFal(user.id, FAL_ENDPOINT, {
       input: {
         video_url: videoUrl,
         upscale_factor: upscaleFactor,
@@ -60,6 +63,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ requestId: request_id, status: 'pending' });
   } catch (err) {
+    { const response = budgetErrorResponse(err); if (response) return response; }
     if (err instanceof FlowClientError) return NextResponse.json({ error: err.message }, { status: err.status });
     console.error('[video-upscale] submit error:', err);
     return NextResponse.json(

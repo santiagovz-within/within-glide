@@ -1,9 +1,9 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { budgetDay } from '@/lib/dailyBudget';
+import { requireBudgetUser, budgetErrorResponse } from '@/lib/dailyBudgetServer';
+import { NextResponse } from 'next/server';
+import { createClient, createAdminClient } from '@/lib/supabase/server';
 
 const CAP_USD = 4;
-const COST_PER_SECOND = 0.00194; // fal-ai/flux-2/klein/realtime rate
-const DEFAULT_COMPUTE_SECONDS = 2.0;
 
 interface UsageRow {
   cost_usd: number;
@@ -11,13 +11,13 @@ interface UsageRow {
   usage_date: string;
 }
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+    const today = budgetDay(); // YYYY-MM-DD
 
     const { data, error } = await supabase
       .from('realtime_usage')
@@ -46,73 +46,17 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
+export async function POST() {
   try {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-
-    const body = await request.json().catch(() => ({}));
-    const computeSeconds: number =
-      typeof body?.computeSeconds === 'number' && body.computeSeconds > 0
-        ? body.computeSeconds
-        : DEFAULT_COMPUTE_SECONDS;
-
-    const incrementCost = computeSeconds * COST_PER_SECOND;
-    const today = new Date().toISOString().slice(0, 10);
-
-    // Fetch current usage to check cap before writing
-    const { data: existing, error: fetchError } = await supabase
-      .from('realtime_usage')
-      .select('cost_usd, request_count')
-      .eq('user_id', user.id)
-      .eq('usage_date', today)
-      .maybeSingle();
-
-    if (fetchError) {
-      console.error('[realtime/usage POST] Fetch error:', fetchError.message);
-      return NextResponse.json({ error: fetchError.message }, { status: 500 });
-    }
-
-    const currentCost = existing ? Number((existing as UsageRow).cost_usd) : 0;
-    const newCost = currentCost + incrementCost;
-
-    if (newCost > CAP_USD) {
-      return NextResponse.json(
-        { error: 'cap_exceeded', costUsd: currentCost },
-        { status: 403 },
-      );
-    }
-
-    // Upsert: insert or increment cost + request_count
-    const { data: upserted, error: upsertError } = await supabase
-      .from('realtime_usage')
-      .upsert(
-        {
-          user_id: user.id,
-          usage_date: today,
-          cost_usd: newCost,
-          request_count: existing ? (existing as UsageRow).request_count + 1 : 1,
-        },
-        { onConflict: 'user_id,usage_date' },
-      )
-      .select('cost_usd, request_count')
-      .single();
-
-    if (upsertError) {
-      console.error('[realtime/usage POST] Upsert error:', upsertError.message);
-      return NextResponse.json({ error: upsertError.message }, { status: 500 });
-    }
-
-    const row = upserted as UsageRow;
-
-    return NextResponse.json({
-      costUsd: Number(row.cost_usd),
-      requestCount: row.request_count,
-    });
-  } catch (err) {
-    const details = err instanceof Error ? err.message : String(err);
-    console.error('[realtime/usage POST] Unexpected error:', details);
-    return NextResponse.json({ error: 'Internal server error', details }, { status: 500 });
+    const { user } = await requireBudgetUser();
+    const { data, error } = await createAdminClient().rpc('glide_charge_realtime', { p_user: user.id });
+    if (error || !data) throw error ?? new Error('No usage result');
+    if (!data.allowed) return NextResponse.json({ ...data,
+      code: data.realtimeCapped ? 'realtime_cap_exceeded' : 'daily_budget_exceeded',
+      error: data.realtimeCapped ? 'Realtime daily limit reached. Resets at midnight CDMX.' : 'Your daily budget is exhausted.',
+    }, { status: 402 });
+    return NextResponse.json(data);
+  } catch (error) {
+    return budgetErrorResponse(error) ?? NextResponse.json({ error: 'Could not reserve realtime budget. Please try again.' }, { status: 503 });
   }
 }

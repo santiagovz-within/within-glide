@@ -1,3 +1,5 @@
+import { submitBudgetedFal } from '@/lib/budgetedFal';
+import { assertDailyBudget, budgetErrorResponse } from '@/lib/dailyBudgetServer';
 import { NextRequest, NextResponse } from 'next/server';
 import { ApiError, fal } from '@fal-ai/client';
 import { createClient } from '@/lib/supabase/server';
@@ -21,6 +23,7 @@ export async function POST(request: NextRequest) {
     const db = await createClient();
     const { data: { user } } = await db.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    await assertDailyBudget(user.id);
     ensureEditorSigningConfigured();
     const body = await request.json();
     const { sourceId, nodeId, versionId, imageUrl, originalImageUrl, baseVersionId, prompt, selectionToken, referenceImageUrl, referenceImageUrls, promptTags } = body;
@@ -55,6 +58,7 @@ export async function POST(request: NextRequest) {
       referenceUrls = editorReferenceUrls(referenceImageUrls, referenceImageUrl);
       compiledPrompt = compileEditorPrompt(prompt.trim(), promptTags, referenceUrls);
     } catch (error) {
+    { const response = budgetErrorResponse(error); if (response) return response; }
       throw new FlowClientError(error instanceof Error ? error.message : 'Check your reference images and tags.');
     }
     const references = [];
@@ -101,13 +105,14 @@ export async function POST(request: NextRequest) {
       const [baseUrl, maskUrl] = await Promise.all([getSignedReadUrl(workingKey), getSignedReadUrl(`${prefix}-working-mask.png`)]);
       const images = [baseUrl, ...await Promise.all(referenceRefs.map(ref => signGcsRef(ref)))];
       submissionAttempted = true;
-      const queued = await fal.queue.submit(MASK_ENDPOINT, { input: {
+      const queued = await submitBudgetedFal(user.id, MASK_ENDPOINT, { input: {
         prompt: `Edit only the selected ${selection.objectLabel} inside the white mask in the first image. ${compiledPrompt}\nPreserve all other objects, composition, lighting, and pixels outside the mask.${referenceRefs.length ? ' Use the remaining images only as visual references for the selected object.' : ''}`,
         image_urls: images, mask_url: maskUrl, output_format: 'png', resolution: MASK_RESOLUTION,
         aspect_ratio: 'auto', num_images: 1, limit_generations: true,
       }, headers });
       requestId = queued.request_id;
     } catch (error) {
+    { const response = budgetErrorResponse(error); if (response) return response; }
       // A lost response can hide an accepted, billable request. Keep that edit
       // reserved rather than unlocking a new paid retry with another UUID.
       const rejected = error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408;
@@ -137,6 +142,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ requestId, versionId, status: 'processing', endpoint: MASK_ENDPOINT,
       recoveryReceipt, needsRecovery: !saved });
   } catch (error) {
+    { const response = budgetErrorResponse(error); if (response) return response; }
     if (error instanceof FlowClientError) return NextResponse.json({ error: error.message, ...(!submissionAttempted ? { submitted: false } : {}) }, { status: error.status });
     return NextResponse.json({ error: describeFalError(error), ...(!submissionAttempted ? { submitted: false } : {}) }, { status: 500 });
   }
@@ -162,6 +168,7 @@ export async function PATCH(request: NextRequest) {
     }
     return NextResponse.json({ versionId: receipt.versionId, requestId: receipt.requestId, status: row.status, endpoint: MASK_ENDPOINT });
   } catch (error) {
+    { const response = budgetErrorResponse(error); if (response) return response; }
     if (error instanceof FlowClientError) return NextResponse.json({ error: error.message }, { status: error.status });
     return NextResponse.json({ error: 'The edit is queued, but its status could not be saved yet. Try checking again.' }, { status: 503 });
   }
@@ -201,6 +208,7 @@ export async function GET(request: NextRequest) {
       imageUrl: job.imageUrl ? await signFlowMediaUrl(job.imageUrl) : undefined,
     }))) });
   } catch (error) {
+    { const response = budgetErrorResponse(error); if (response) return response; }
     if (error instanceof FlowClientError) return NextResponse.json({ error: error.message }, { status: error.status });
     return NextResponse.json({ error: 'Could not load image edits. Please try again.' }, { status: 500 });
   }

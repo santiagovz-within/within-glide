@@ -1,5 +1,7 @@
 'use client';
 
+import { budgetFetch as fetch } from '@/lib/budgetClient';
+
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Sparkles, Plus, Minus, ImagePlus, Image as ImageIcon, Video, X, AlertTriangle, Loader2, Timer, Maximize } from 'lucide-react';
 import { useChatStore } from '@/lib/stores/chatStore';

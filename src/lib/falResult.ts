@@ -1,3 +1,4 @@
+import { submitBudgetedFal, settleFalBudget } from '@/lib/budgetedFal';
 import 'server-only';
 
 import { ApiError, ValidationError, fal } from '@fal-ai/client';
@@ -95,6 +96,7 @@ export async function fetchFalQueueResult<T>(
   const body = await responseBody(response);
   const requestId = response.headers.get(REQUEST_ID_HEADER) || fallbackRequestId;
   if (!response.ok) {
+    if ([400, 422].includes(response.status)) await settleFalBudget(fallbackRequestId, parseBillableUnits(response.headers.get(BILLABLE_UNITS_HEADER)), true);
     const ErrorType = response.status === 422 ? ValidationError : ApiError;
     throw new ErrorType({
       message: errorMessage(body, response.statusText),
@@ -105,6 +107,7 @@ export async function fetchFalQueueResult<T>(
     });
   }
 
+  await settleFalBudget(fallbackRequestId, parseBillableUnits(response.headers.get(BILLABLE_UNITS_HEADER)));
   return {
     data: body as T,
     requestId,
@@ -116,8 +119,9 @@ export async function fetchFalQueueResult<T>(
 export async function subscribeToFalWithBilling<T>(
   endpoint: string,
   options: FalSubscribeOptions,
+  userId: string,
 ): Promise<FalResultWithBilling<T>> {
-  const { request_id: requestId } = await fal.queue.submit(endpoint, options);
+  const { request_id: requestId } = await submitBudgetedFal(userId, endpoint, options);
   const completed = await fal.queue.subscribeToStatus(endpoint, {
     requestId,
     logs: false,

@@ -1,5 +1,7 @@
 'use client';
 
+import { budgetFetch as fetch } from '@/lib/budgetClient';
+
 import { useEffect } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useChatStore } from '@/lib/stores/chatStore';

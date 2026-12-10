@@ -1,5 +1,7 @@
 'use client';
 
+import { budgetFetch as fetch } from '@/lib/budgetClient';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFlowStore } from '@/lib/stores/flowStore';
 import { canonicalizeGcsUrl, resolveGcsRefs, resolveMediaUrl } from '@/lib/utils/mediaUtils';

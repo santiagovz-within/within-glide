@@ -1,5 +1,7 @@
 'use client';
 
+import { budgetFetch as fetch } from '@/lib/budgetClient';
+
 import type {
   GenerationFailure,
   GenerationPromptSnapshot,

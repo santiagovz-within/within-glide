@@ -1,5 +1,7 @@
 'use client';
 
+import { budgetFetch as fetch } from '@/lib/budgetClient';
+
 /* eslint-disable @next/next/no-img-element -- Compare original image pixels without an optimizer crop. */
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';

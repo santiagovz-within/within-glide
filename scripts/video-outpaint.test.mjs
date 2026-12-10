@@ -1,3 +1,4 @@
+import { withBudgetStubs } from './helpers/budget-stubs.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -8,6 +9,7 @@ import ts from 'typescript';
 const require = createRequire(import.meta.url);
 const root = new URL('../', import.meta.url).pathname;
 function load(file, dependencies = {}, cache = new Map()) {
+  dependencies = withBudgetStubs(dependencies);
   const path = resolve(root, file);
   if (cache.has(path)) return cache.get(path).exports;
   const { outputText } = ts.transpileModule(readFileSync(path, 'utf8'), {

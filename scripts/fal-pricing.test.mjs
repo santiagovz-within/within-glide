@@ -1,9 +1,11 @@
+import { withBudgetStubs } from './helpers/budget-stubs.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import ts from 'typescript';
 
 function load(path, dependencies = {}, globals = {}) {
+  dependencies = withBudgetStubs(dependencies, globals);
   const { outputText } = ts.transpileModule(readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   });

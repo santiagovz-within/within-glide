@@ -1,3 +1,4 @@
+import { withBudgetStubs } from './helpers/budget-stubs.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -7,6 +8,7 @@ import ts from 'typescript';
 const require = createRequire(import.meta.url);
 const sharp = require('sharp');
 function load(file, dependencies = {}) {
+  dependencies = withBudgetStubs(dependencies);
   const { outputText } = ts.transpileModule(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
   });
@@ -176,8 +178,8 @@ function panelHarness(){
   const deps={react:{...require('react'),useEffect(){},useCallback:fn=>fn,useState(initial){const index=stateIndex++;if(!(index in state))state[index]=index===3?false:initial;return[state[index],value=>{state[index]=typeof value==='function'?value(state[index]):value;}];},useRef(initial){const index=refIndex++;return refs[index]??={current:initial};}},
     '@/lib/stores/flowStore':{useFlowStore:hook},'./MaskEditor':{MaskEditor:'MaskEditor'},'./ModelSelect':{ModelSelect:'ModelSelect'},'./SendToFigmaButton':{SendToFigmaButton:'SendToFigmaButton'},'./FalCostEstimate':{__esModule:true,default:'Cost'},
     '@/lib/utils/download':{downloadFromUrl(){}},'@/lib/utils/sound':{playSuccessSound(){}}};
-  const module=load('src/components/canvas/nodes/MaskGenPanel.tsx',deps);
-  return{store,first,second,original,render(connectedImage=original){stateIndex=0;refIndex=0;return elements(module.MaskGenPanel({id:'node',data:store.nodes[0].data,connectedImage,sourceSlotRef:{current:null},promptSlotRef:{current:null}}));}};
+  const loadedApi = load('src/components/canvas/nodes/MaskGenPanel.tsx',deps);
+  return{store,first,second,original,render(connectedImage=original){stateIndex=0;refIndex=0;return elements(loadedApi.MaskGenPanel({id:'node',data:store.nodes[0].data,connectedImage,sourceSlotRef:{current:null},promptSlotRef:{current:null}}));}};
 }
 
 test('version picker compares against the original, restores the selected downstream output, and branches from that version',async()=>{

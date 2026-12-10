@@ -1,3 +1,4 @@
+import { assertDailyBudget, budgetErrorResponse } from '@/lib/dailyBudgetServer';
 import { FlowClientError, requireGenerationClient } from '@/lib/flowClients';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
@@ -17,6 +18,7 @@ export async function POST(request: NextRequest) {
     const { data: { user } } = await supabase.auth.getUser();
 
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    await assertDailyBudget(user.id);
     const { sourceType = 'canvas', sourceId, nodeId, prompt, geminiModel = 'gemini-3.7-flash', length = 'auto' } = await request.json();
     if (!prompt?.trim()) {
       return NextResponse.json({ error: 'Prompt is required' }, { status: 400 });
@@ -66,6 +68,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ enhancedPrompt });
   } catch (err) {
+    { const response = budgetErrorResponse(err); if (response) return response; }
     if (err instanceof FlowClientError) return NextResponse.json({ error: err.message }, { status: err.status });
     console.error('Prompt enhance error:', err);
     return NextResponse.json({ error: 'Enhancement failed', details: String(err) }, { status: 500 });

@@ -1,5 +1,8 @@
 'use client';
 
+import { useDailyBudgetStore } from '@/lib/stores/dailyBudgetStore';
+import { budgetFetch as fetch } from '@/lib/budgetClient';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fal } from '@fal-ai/client';
 import { DrawingCanvas, type DrawingCanvasHandle } from './DrawingCanvas';
@@ -8,7 +11,6 @@ import { Brush, Camera, Download, Eraser, Upload, Trash2, Zap } from 'lucide-rea
 // ─── Constants ─────────────────────────────────────────────────────────────────
 
 const CAP_USD = 4;
-const COMPUTE_SECONDS_ESTIMATE = 2; // estimate per request for cost tracking
 
 const IMAGE_SIZES = {
   standard: { width: 512, height: 512 },
@@ -127,7 +129,8 @@ export function RealtimePage() {
   useEffect(() => { qualityRef.current = quality; }, [quality]);
   useEffect(() => { promptRef.current = prompt; }, [prompt]);
 
-  const isCapExceeded = usage.costUsd >= CAP_USD;
+  const dailyBudget = useDailyBudgetStore(state => state.budget);
+  const isCapExceeded = usage.costUsd >= CAP_USD || (dailyBudget !== null && dailyBudget.remainingUsd <= 0);
   const usagePct      = Math.min(100, (usage.costUsd / CAP_USD) * 100);
 
   const [canvasDisplay, setCanvasDisplay] = useState({ w: 512, h: 512 });
@@ -167,6 +170,7 @@ export function RealtimePage() {
   const tokenProvider = useCallback(async (app: string) => {
     const res  = await fetch(`/api/fal/realtime-token?app=${encodeURIComponent(app)}`);
     const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not connect to realtime generation.');
     return data.token as string;
   }, []);
 
@@ -188,19 +192,7 @@ export function RealtimePage() {
             setAndTrackResultUrl(url);
             setIsGenerating(false);
             setConnError(null);
-            // Sync usage from server — single source of truth, no client-side drift
-            fetch('/api/realtime/usage', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ computeSeconds: COMPUTE_SECONDS_ESTIMATE }),
-            })
-              .then(r => r.json())
-              .then(d => {
-                if (typeof d.costUsd === 'number') {
-                  setUsage({ costUsd: d.costUsd, requestCount: d.requestCount ?? 0 });
-                }
-              })
-              .catch(() => {});
+
           }
         },
         onError(error) {
@@ -216,6 +208,25 @@ export function RealtimePage() {
     return () => { conn.close(); connectionRef.current = null; };
   }, [tokenProvider, setAndTrackResultUrl]);
 
+  const sendBudgetedFrame = useCallback(async (imageUrl: string) => {
+    try {
+      const response = await fetch('/api/realtime/usage', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}) });
+      const data = await response.json();
+      if (typeof data.costUsd === 'number') setUsage({ costUsd: data.costUsd, requestCount: data.requestCount ?? 0 });
+      if (!response.ok) throw new Error(data.error || 'Could not check your budget.');
+      connectionRef.current?.send({ prompt: promptRef.current, image_url: imageUrl,
+        num_inference_steps: 3, image_size: FAL_IMAGE_SIZES[qualityRef.current] });
+    } catch (error) {
+      isPendingRef.current = false;
+      setIsGenerating(false);
+      setConnError(error instanceof Error ? error.message : 'Could not start generation.');
+      webcamActiveRef.current = false;
+      setWebcamActive(false);
+      streamRef.current?.getTracks().forEach(track => track.stop());
+    }
+  }, []);
+
   // Unified debounce: called from both stroke end and prompt typing.
   // Sends only after 600ms of no drawing AND no typing.
   const scheduleSend = useCallback((dataUri?: string) => {
@@ -225,7 +236,7 @@ export function RealtimePage() {
     clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
       const uri = lastDataUriRef.current;
-      if (!uri || !connectionRef.current) return;
+      if (!uri || !connectionRef.current || (useDailyBudgetStore.getState().budget?.remainingUsd ?? 1) <= 0) return;
       setIsGenerating(true);
       isPendingRef.current = true;
       clearTimeout(generatingTimeoutRef.current);
@@ -233,14 +244,9 @@ export function RealtimePage() {
         isPendingRef.current = false;
         setIsGenerating(false);
       }, 8000);
-      connectionRef.current.send({
-        prompt:              promptRef.current,
-        image_url:           uri,
-        num_inference_steps: 3,
-        image_size:          FAL_IMAGE_SIZES[qualityRef.current],
-      });
+      void sendBudgetedFrame(uri);
     }, 600);
-  }, [isCapExceeded]);
+  }, [isCapExceeded, sendBudgetedFrame]);
 
   const handleStrokeEnd = useCallback((dataUri: string) => {
     if (dataUri) scheduleSend(dataUri);
@@ -303,24 +309,19 @@ export function RealtimePage() {
     return canvas.toDataURL('image/jpeg', 0.85);
   }, []);
 
-  const webcamLoop = useCallback(() => {
-    if (!webcamActiveRef.current) return;
+  const webcamLoop = useCallback(function loop() {
+    if (!webcamActiveRef.current || (useDailyBudgetStore.getState().budget?.remainingUsd ?? 1) <= 0) return;
     const now = Date.now();
     if (!isPendingRef.current && now - lastSendRef.current >= 167) { // ~6 fps
       const frame = captureFrame();
       if (frame && connectionRef.current) {
         lastSendRef.current = now;
         isPendingRef.current = true;
-        connectionRef.current.send({
-          prompt:              promptRef.current,
-          image_url:           frame,
-          num_inference_steps: 3,
-          image_size:          FAL_IMAGE_SIZES[qualityRef.current],
-        });
+        void sendBudgetedFrame(frame);
       }
     }
-    animFrameRef.current = requestAnimationFrame(webcamLoop);
-  }, [captureFrame]);
+    animFrameRef.current = requestAnimationFrame(loop);
+  }, [captureFrame, sendBudgetedFrame]);
 
   const enableWebcam = useCallback(async () => {
     try {
@@ -379,7 +380,7 @@ export function RealtimePage() {
         </div>
         <div className="flex items-center gap-3 ml-auto shrink-0">
           {isCapExceeded ? (
-            <span className="text-xs font-medium" style={{ color: '#f87171' }}>Daily limit reached · resets at midnight UTC</span>
+            <span className="text-xs font-medium" style={{ color: '#f87171' }}>Daily limit reached · resets at midnight CDMX</span>
           ) : (
             <span className="text-xs" style={{ color: 'var(--color-white-muted)' }}>Usage</span>
           )}
@@ -585,7 +586,7 @@ export function RealtimePage() {
                 type="text"
                 value={prompt}
                 onChange={e => { setPrompt(e.target.value); scheduleSend(); }}
-                placeholder={isCapExceeded ? 'Daily limit reached — resets at midnight UTC' : 'Describe what to generate…'}
+                placeholder={isCapExceeded ? 'Daily limit reached — resets at midnight CDMX' : 'Describe what to generate…'}
                 disabled={isCapExceeded}
                 className="flex-1 text-sm outline-none bg-transparent disabled:opacity-40"
                 style={{ border: 'none', color: 'var(--color-white)', padding: '2px 0' }}

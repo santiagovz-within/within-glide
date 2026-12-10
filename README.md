@@ -119,6 +119,17 @@ Before deploying Audio, apply `supabase/migrations/018_audio_generations.sql` an
 
 ---
 
+## Daily generation budgets
+
+Glide warns each user at $100 USD of daily generation spend and stops new
+generations at their $200 USD daily budget. Users can request an extension with
+a reason; admins approve an extra amount or deny the request through an emailed
+review link. Budgets reset at midnight in Mexico City. Apply migration 020 before
+releasing this feature. See [Daily budgets](docs/daily-budgets.md) for accounting,
+email delivery, rollout, and tests.
+
+---
+
 ## Local Development
 
 ### Prerequisites

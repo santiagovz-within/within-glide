@@ -1,5 +1,7 @@
 'use client';
 
+import { budgetFetch as fetch } from '@/lib/budgetClient';
+
 import { useEffect, useLayoutEffect, useCallback, useState, useRef } from 'react';
 import { useChatStore } from '@/lib/stores/chatStore';
 import { useGalleryStore } from '@/lib/stores/galleryStore';

@@ -1,3 +1,5 @@
+import { submitBudgetedFal } from '@/lib/budgetedFal';
+import { assertDailyBudget, budgetErrorResponse } from '@/lib/dailyBudgetServer';
 import { NextRequest, NextResponse } from 'next/server';
 import { fal } from '@fal-ai/client';
 import { createClient } from '@/lib/supabase/server';
@@ -17,6 +19,7 @@ export async function POST(request: NextRequest) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    await assertDailyBudget(user.id);
     const body = await request.json();
     const { sourceId, nodeId, versionId, imageUrl, originalImageUrl, baseVersionId, prompt } = body;
     let drawing;
@@ -64,7 +67,7 @@ export async function POST(request: NextRequest) {
       const [sourceUrl, maskUrl] = await Promise.all([
         getSignedReadUrl(`${prefix}-working.png`), getSignedReadUrl(`${prefix}-working-mask.png`),
       ]);
-      const queued = await fal.queue.submit(MASK_ENDPOINT, { input: {
+      const queued = await submitBudgetedFal(user.id, MASK_ENDPOINT, { input: {
         prompt: prompt.trim(), image_urls: [sourceUrl], mask_url: maskUrl,
         output_format: 'png', resolution: MASK_RESOLUTION, aspect_ratio: 'auto', num_images: 1, limit_generations: true,
       }, headers });
@@ -86,6 +89,7 @@ export async function POST(request: NextRequest) {
     }
     return NextResponse.json({ requestId, versionId, status: 'pending', endpoint: MASK_ENDPOINT });
   } catch (error) {
+    { const response = budgetErrorResponse(error); if (response) return response; }
     if (error instanceof FlowClientError) return NextResponse.json({ error: error.message }, { status: error.status });
     return NextResponse.json({ error: describeFalError(error) }, { status: 500 });
   }

@@ -1,3 +1,4 @@
+import { assertDailyBudget, budgetErrorResponse } from '@/lib/dailyBudgetServer';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 
@@ -6,14 +7,14 @@ export async function GET(request: NextRequest) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    await assertDailyBudget(user.id);
 
     const app = new URL(request.url).searchParams.get('app') || 'fal-ai/fast-lcm-diffusion/image-to-image';
 
-    // Parse alias: 'fal-ai/fast-lcm-diffusion/image-to-image' → 'fast-lcm-diffusion'
-    const alias = app.split('/')[1];
-    if (!alias) {
-      return NextResponse.json({ error: 'Invalid app identifier' }, { status: 400 });
+    if (app !== 'fal-ai/flux-2/klein/realtime') {
+      return NextResponse.json({ error: 'Unsupported realtime model' }, { status: 400 });
     }
+    const alias = 'flux-2';
 
     const falKey = process.env.FAL_KEY;
     if (!falKey) {
@@ -46,6 +47,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({ token });
   } catch (err) {
+    { const response = budgetErrorResponse(err); if (response) return response; }
     const details = err instanceof Error ? err.message : String(err);
     console.error('[fal/realtime-token] Unexpected error:', details);
     return NextResponse.json({ error: 'Internal server error', details }, { status: 500 });

@@ -1,5 +1,6 @@
 'use client';
 
+import { BudgetIndicator } from '@/components/budget/DailyBudgetProvider';
 import NextImage from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -34,6 +35,7 @@ const NAV_ITEMS = [
 const ADMIN_ITEMS = [
   { label: 'Clients', icon: Building2, href: '/dashboard/admin/clients' },
   { label: 'Users', icon: Users, href: '/dashboard/admin/users' },
+  { label: 'Budget requests', icon: BarChart2, href: '/dashboard/admin/budget-requests' },
   { label: 'All Usage', icon: BarChart2, href: '/dashboard/admin/usage' },
 ];
 
@@ -262,6 +264,8 @@ export function Sidebar() {
             </span>
           )}
         </Link>
+
+        <div className="px-2 py-2"><BudgetIndicator compact={collapsed} /></div>
 
         {/* Collapse toggle */}
         <button

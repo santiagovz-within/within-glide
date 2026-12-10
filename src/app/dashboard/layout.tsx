@@ -1,3 +1,4 @@
+import { DailyBudgetProvider } from '@/components/budget/DailyBudgetProvider';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { Sidebar } from '@/components/layout/Sidebar';
@@ -30,6 +31,7 @@ export default async function DashboardLayout({
   return (
     <ThemeProvider>
       <div className="flex h-screen overflow-hidden" style={{ background: 'var(--color-bg-darkest)' }}>
+        <DailyBudgetProvider />
         <BackgroundGenerationManager />
         <AudioGenerationManager />
         <Sidebar />

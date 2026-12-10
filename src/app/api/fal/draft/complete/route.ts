@@ -1,3 +1,5 @@
+import { submitBudgetedFal } from '@/lib/budgetedFal';
+import { assertDailyBudget, budgetErrorResponse, DailyBudgetError } from '@/lib/dailyBudgetServer';
 import { FlowClientError } from '@/lib/flowClients';
 import { NextRequest, NextResponse } from 'next/server';
 import { ApiError, fal } from '@fal-ai/client';
@@ -15,6 +17,7 @@ export async function POST(request: NextRequest) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    await assertDailyBudget(user.id);
     const body = await request.json() as GenerationAttemptInput & { draftGenerationId?: string };
     if (typeof body.draftGenerationId !== 'string' || !body.draftGenerationId
       || !['canvas', 'chat'].includes(body.sourceType) || typeof body.sourceId !== 'string' || !body.sourceId
@@ -90,7 +93,7 @@ export async function POST(request: NextRequest) {
       });
       if (insertError) throw new Error('Could not save the completion request.');
       submissionStarted = true;
-      const { request_id } = await fal.queue.submit(SEEDANCE_DRAFT_COMPLETE_ENDPOINT, {
+      const { request_id } = await submitBudgetedFal(user.id, SEEDANCE_DRAFT_COMPLETE_ENDPOINT, {
         input: { draft_id: metadata.draftId, resolution: '1080p' }, headers,
       });
       queued = true;
@@ -104,7 +107,7 @@ export async function POST(request: NextRequest) {
       }
       return NextResponse.json({ generationId, requestId: request_id, endpoint: SEEDANCE_DRAFT_COMPLETE_ENDPOINT, status: 'pending' });
     } catch (error) {
-      const rejected = !queued && error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408;
+      const rejected = !queued && (error instanceof DailyBudgetError || (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408));
       if (!submissionStarted || rejected) {
         await supabase.from('generations').update({ status: 'failed', error_message: describeFalError(error) })
           .eq('id', generationId).eq('user_id', user.id);
@@ -117,6 +120,7 @@ export async function POST(request: NextRequest) {
       throw error;
     }
   } catch (error) {
+    { const response = budgetErrorResponse(error); if (response) return response; }
     if (error instanceof FlowClientError) return NextResponse.json({ error: error.message }, { status: error.status });
     console.error('Draft completion error:', describeFalError(error));
     return NextResponse.json({ error: describeFalError(error) }, { status: 500 });

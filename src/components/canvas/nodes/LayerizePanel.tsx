@@ -1,5 +1,7 @@
 'use client';
 
+import { budgetFetch as fetch } from '@/lib/budgetClient';
+
 import { GenerationPreview } from './GenerationPreview';
 
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type PointerEvent, type RefObject } from 'react';
