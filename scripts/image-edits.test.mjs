@@ -76,13 +76,38 @@ test('legacy batches and indexed ports use effective edits without moving pendin
   assert.deepEqual(media.getNodeMediaUrls(node({ ...data, generatedImages: ['gcs:user/new-generation.png'] }), 'image', 'image_0'), ['gcs:user/new-generation.png']);
 });
 
-function trackerHarness(flowId) {
-  let state = { currentFlow: { id: flowId }, nodes: [node({ generatedImages: ['gcs:user/a.png'], generationHistory: [['gcs:user/a.png']] })] };
+function trackerHarness(flowId, nodeType = 'imageGenNode') {
+  let state = { currentFlow: { id: flowId }, nodes: [{ ...node({ generatedImages: ['gcs:user/a.png'], generationHistory: [['gcs:user/a.png']],
+    ...(nodeType !== 'imageGenNode' ? { imageUrl: 'gcs:user/a.png', mediaType: 'image' } : {}) }), type: nodeType }] };
   const store = { getState: () => ({ ...state, updateNodeData: (id, updates) => { state = { ...state, nodes: state.nodes.map(n => n.id === id ? { ...n, data: { ...n.data, ...updates } } : n) }; } }) };
   const tracker = load('src/lib/imageEditTracker.ts', { '@/lib/stores/flowStore': { useFlowStore: store } });
   return { tracker, get: () => state.nodes[0].data, navigate: id => { state = { ...state, currentFlow: { id } }; } };
 }
 const response = body => ({ ok: true, status: 200, json: async () => body });
+
+test('uploaded image edits recover with favorites and downstream outputs while preserving the uploaded original', async () => {
+  const before = globalThis.fetch;
+  globalThis.fetch = async () => response({ jobs: [{ ...version('1'), nodeId: 'node', status: 'completed' }, { ...version('2'), nodeId: 'node', status: 'completed' }] });
+  try {
+    for (const type of ['imageInputNode', 'mediaInputNode']) {
+      const flow = `uploaded-${type}`, h = trackerHarness(flow, type);
+      await h.tracker.recoverImageEdits(flow);
+      assert.equal(h.get().imageUrl, 'gcs:user/a.png');
+      assert.deepEqual(media.getNodeMediaUrls({ ...node(h.get()), type }, 'image', 'image'), ['gcs:user/2.png']);
+      h.tracker.setNodeImageEditFavorite(flow, 'node', 'gcs:user/a.png', '1');
+      assert.deepEqual(media.getNodeMediaUrls({ ...node(h.get()), type }, 'image', 'image'), ['gcs:user/1.png']);
+      h.tracker.setNodeImageEditFavorite(flow, 'node', 'gcs:user/a.png', 'original');
+      assert.deepEqual(media.getNodeMediaUrls({ ...node(h.get()), type }, 'image', 'image'), ['gcs:user/a.png']);
+      h.get().imageUrl = 'gcs:user/new-upload.png';
+      await h.tracker.recoverImageEdits(flow);
+      assert.deepEqual(media.getNodeMediaUrls({ ...node(h.get()), type }, 'image', 'image'), ['gcs:user/new-upload.png']);
+      if (type === 'mediaInputNode') {
+        h.get().mediaType = 'video';
+        assert.deepEqual(media.getNodeMediaUrls({ ...node(h.get()), type }, 'image', 'image'), []);
+      }
+    }
+  } finally { globalThis.fetch = before; }
+});
 
 test('queued edits recover independently of the editor and preserve favorite plus generation batches', async () => {
   const h = trackerHarness('recovery-flow');

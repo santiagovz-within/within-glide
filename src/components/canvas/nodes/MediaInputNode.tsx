@@ -13,7 +13,8 @@ import { createClient } from '@/lib/supabase/client';
 import { processImageFile } from '@/lib/utils/imageProcessing';
 import { uploadImageToStorage } from '@/lib/utils/uploadImage';
 import { resolveGcsRefs } from '@/lib/utils/mediaUtils';
-import { CanvasImage, CanvasVideo } from '@/components/canvas/CanvasMedia';
+import { CanvasVideo } from '@/components/canvas/CanvasMedia';
+import { EditableInputImage } from '../image-editor/EditableInputImage';
 import { useFlowStore } from '@/lib/stores/flowStore';
 import { cn } from '@/lib/utils/cn';
 import glassStyles from './ImageGenerationGlass.module.css';
@@ -543,19 +544,8 @@ export function MediaInputNode({ data, selected, id }: NodeProps & { data: Media
 
       {/* Image preview */}
       {!isProcessing && !activeError && hasImage && (
-        <div className={cn(glassStyles.mediaFrame, glassStyles.mediaCheckered)}>
-          <CanvasImage
-            src={data.imageUrl!}
-            alt="Input"
-            className="w-full block"
-            style={{ height: 'auto' }}
-            draggable={false}
-            onLoad={handleImageLoad}
-          />
-          <button className={cn(glassStyles.mediaAction, 'nodrag')} onClick={clearMedia} aria-label="Remove media">
-            <X size={12} />
-          </button>
-        </div>
+        <EditableInputImage key={data.imageUrl} nodeId={id} originalUrl={data.imageUrl!} histories={data.imageEdits}
+          onLoad={handleImageLoad} onRemove={clearMedia} removeLabel="Remove media" />
       )}
 
       {/* Video preview */}

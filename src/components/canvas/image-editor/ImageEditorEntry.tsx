@@ -2,7 +2,7 @@
 
 import { Component, lazy, Suspense, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { LoaderCircle, X } from 'lucide-react';
+import { ArrowLeft, X } from 'lucide-react';
 import styles from './ImageEditorPreview.module.css';
 
 interface EditorEntryProps {
@@ -14,8 +14,8 @@ interface EditorEntryProps {
 
 const loadEditor = () => import('./ImageEditor').then(module => ({ default: module.ImageEditor }));
 
-function EditorLoadScreen({ failed = false, onRetry, onClose }: {
-  failed?: boolean; onRetry?: () => void; onClose: () => void;
+function EditorLoadScreen({ failed = false, onRetry, onClose, imageUrl }: {
+  failed?: boolean; onRetry?: () => void; onClose: () => void; imageUrl?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -26,7 +26,7 @@ function EditorLoadScreen({ failed = false, onRetry, onClose }: {
     return () => { document.body.style.overflow = overflow; previous?.focus(); };
   }, []);
   return createPortal(<div ref={ref} role="dialog" aria-modal="true" aria-label="Image editor" tabIndex={-1}
-    className={`${styles.entryBackdrop} nodrag nopan nowheel`}
+    className={`${failed ? styles.entryBackdrop : styles.editor} nodrag nopan nowheel`}
     onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()}
     onWheel={event => event.stopPropagation()} onKeyDown={event => {
       event.stopPropagation();
@@ -38,11 +38,17 @@ function EditorLoadScreen({ failed = false, onRetry, onClose }: {
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
       }
     }}>
-    <div className={styles.entryPanel}>
+    {!failed ? <>
+      <div className={styles.ambient} style={{ backgroundImage: imageUrl && !imageUrl.startsWith('gcs:') ? `url("${imageUrl}")` : undefined }} />
+      <div className={styles.shade} />
+      <header className={styles.header}><div className={styles.headerLeft}>
+        <button className={styles.iconButton} aria-label="Back to canvas" onClick={onClose}><ArrowLeft size={21} /></button>
+        <div><strong>Image editor</strong><span>Editing with Nano Banana 3</span></div>
+      </div></header>
+    </> : <div className={styles.entryPanel}>
       <button className={styles.entryClose} type="button" aria-label="Back to canvas" onClick={onClose}><X size={20}/></button>
-      {failed ? <><h2>Could not open the image editor</h2><p>Your image is unchanged. Try opening the editor again.</p><button className={styles.entryRetry} type="button" onClick={onRetry}>Try again</button></>
-        : <div role="status"><LoaderCircle size={24} className={styles.spin}/><p>Opening image editor…</p></div>}
-    </div>
+      <h2>Could not open the image editor</h2><p>Your image is unchanged. Try opening the editor again.</p><button className={styles.entryRetry} type="button" onClick={onRetry}>Try again</button>
+    </div>}
   </div>, document.body);
 }
 
@@ -62,6 +68,6 @@ export class ImageEditorEntry extends Component<EditorEntryProps, { failed: bool
   render() {
     if (this.state.failed) return <EditorLoadScreen failed onRetry={this.retry} onClose={this.props.onClose}/>;
     const Editor = this.Editor;
-    return <Suspense fallback={<EditorLoadScreen onClose={this.props.onClose}/>}><Editor {...this.props}/></Suspense>;
+    return <Suspense fallback={<EditorLoadScreen onClose={this.props.onClose} imageUrl={this.props.originalImageUrl}/>}><Editor {...this.props}/></Suspense>;
   }
 }

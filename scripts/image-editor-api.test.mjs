@@ -42,7 +42,7 @@ const selection = () => helper.signEditorSelection({ userId, sourceId, nodeId, i
   objectId: object.id, objectLabel: object.label, expiresAt: Date.now() + 3600000 });
 const solid = (width, height, background) => sharp({ create: { width, height, channels: 4, background } }).png().toBuffer();
 
-function dbHarness({ authenticated = true, owned = true, saved = [original], generations = [], failRequestSave = false } = {}) {
+function dbHarness({ authenticated = true, owned = true, saved = [original], generations = [], failRequestSave = false, nodeType = 'imageGenNode', nodeData } = {}) {
   const rows = generations.map(row => ({ user_id: userId, source_type: 'canvas', source_id: sourceId, node_id: nodeId, ...row }));
   const inserts = [], updates = [], selects = [];
   const db = { auth: { getUser: async () => ({ data: { user: authenticated ? { id: userId } : null } }) }, from(table) {
@@ -57,7 +57,7 @@ function dbHarness({ authenticated = true, owned = true, saved = [original], gen
       async maybeSingle() {
         if (table === 'flows') {
           assert.ok(['client_id','flow_data'].includes(selection), `Unexpected flows column ${selection}`);
-          return { data: owned ? { client_id: 'client', flow_data: { nodes: [{ id: nodeId, type: 'imageGenNode', data: { generatedImages: saved } }] } } : null };
+          return { data: owned ? { client_id: 'client', flow_data: { nodes: [{ id: nodeId, type: nodeType, data: nodeData ?? { generatedImages: saved } }] } } : null };
         }
         return { data: rows.find(matches) ?? null };
       },
@@ -327,6 +327,64 @@ test('object edits reserve a record and use mask_url with an opaque matched sour
     const repaired=await setup.route.PATCH({json:async()=>({recoveryReceipt:result.recoveryReceipt})});
     assert.equal(repaired.status,200);
   } finally {globalThis.fetch=oldFetch;}
+});
+
+test('uploaded image nodes authorize only their own images and still reject videos, foreign images and other node URLs', async () => {
+  for (const nodeType of ['imageInputNode', 'mediaInputNode']) {
+    const h = dbHarness({ nodeType, nodeData: { imageUrl: original, mediaType: 'image' } });
+    assert.equal((await helper.requireEditorImages(h.db, userId, sourceId, nodeId, [original]))[0].ref, original);
+    await assert.rejects(helper.requireEditorImages(h.db, userId, sourceId, nodeId, [`gcs:${userId}/other.png`]), /selected flow node/);
+    const foreign = 'gcs:someone-else/image.png';
+    const denied = dbHarness({ nodeType, nodeData: { imageUrl: foreign, mediaType: 'image' } });
+    await assert.rejects(helper.requireEditorImages(denied.db, userId, sourceId, nodeId, [foreign]), /your account/);
+  }
+  const video = dbHarness({ nodeType: 'mediaInputNode', nodeData: { mediaType: 'video', imageUrl: original } });
+  await assert.rejects(helper.requireEditorImages(video.db, userId, sourceId, nodeId, [original]), /uploaded image/);
+});
+
+const paintedDrawing = { width: 32, height: 24, strokes: [{ tool: 'brush', size: .25, points: [{ x: .5, y: .5 }] }] };
+test('painted edits on uploaded images use the same cropped, expanded and feathered mask path without SAM', async () => {
+  const harness = dbHarness({ nodeType: 'mediaInputNode', nodeData: { imageUrl: original, mediaType: 'image' } });
+  const setup = routes(harness);
+  const source = await solid(32, 24, 'blue');
+  const expected = await processing.prepareObjectMaskImages(source, await processing.renderBinaryMask(paintedDrawing));
+  const before = globalThis.fetch; const downloads = [];
+  globalThis.fetch = async url => { downloads.push(String(url)); return new Response(source); };
+  const payload = { sourceId, nodeId, versionId, imageUrl: original, originalImageUrl: original, prompt: 'Paint this area red', drawing: paintedDrawing };
+  try {
+    const result = await setup.route.POST({ json: async () => payload });
+    assert.equal(result.status, 200, await result.clone().text());
+    assert.equal(setup.submitted.length, 1); assert.equal(setup.submitted[0].endpoint, 'google/nano-banana-3/edit');
+    assert.equal(setup.submitted[0].usage.operation, 'mask-edit');
+    assert.equal(setup.submitted[0].usage.sourceId, sourceId); assert.equal(setup.submitted[0].usage.nodeId, nodeId);
+    assert.match(setup.submitted[0].input.prompt, /painted area/);
+    assert.equal(harness.inserts[0].parameters.imageEditVersion.originalImageUrl, original);
+    assert.equal(harness.inserts[0].parameters.imageEditVersion.objectId, undefined);
+    assert.equal(downloads.length, 1, 'Painted masks never download a SAM mask');
+    assert.deepEqual(setup.uploads.find(item => item.key.endsWith('-working-mask.png')).bytes, expected.workingMask);
+    assert.deepEqual(setup.uploads.find(item => item.key.endsWith('-mask.png') && !item.key.endsWith('-working-mask.png')).bytes, expected.mask);
+    assert.equal((await setup.route.POST({ json: async () => payload })).status, 200);
+    assert.equal(setup.submitted.length, 1, 'Retry must not queue a second generation');
+  } finally { globalThis.fetch = before; }
+});
+
+test('empty, erased, mismatched and ambiguous painted masks cannot queue a generation', async () => {
+  const source = await solid(32, 24, 'blue'), before = globalThis.fetch;
+  globalThis.fetch = async () => new Response(source);
+  try {
+    for (const change of [
+      { drawing: { ...paintedDrawing, strokes: [] } },
+      { drawing: { ...paintedDrawing, width: 31 } },
+      { drawing: { ...paintedDrawing, strokes: [...paintedDrawing.strokes, { ...paintedDrawing.strokes[0], tool: 'eraser', size: 1 }] } },
+      { selectionToken: selection() },
+    ]) {
+      const h = dbHarness(), setup = routes(h);
+      const result = await setup.route.POST({ json: async () => ({ sourceId, nodeId, versionId, imageUrl: original,
+        originalImageUrl: original, prompt: 'Make it red', drawing: paintedDrawing, ...change }) });
+      assert.equal(result.status, 400, await result.clone().text());
+      assert.equal(setup.submitted.length, 0); assert.equal(h.inserts.length, 0);
+    }
+  } finally { globalThis.fetch = before; }
 });
 
 test('reference tags use uploaded-image order after the masked base and reject missing references', () => {

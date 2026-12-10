@@ -99,6 +99,7 @@ function preview(extra = {}) {
     'lucide-react': new Proxy({}, { get: (_, key) => String(key) }),
     './EditorImage': { EditorImage: 'EditorImage' }, './browserZoom': { blockImageEditorBrowserZoom: () => () => {} },
     './useEditorImageTilt': { useEditorImageTilt() {} },
+    './useEditorImageReady': { useEditorImageReady: () => extra.imageState ?? { visible: true, ready: true, size: { width: 900, height: 600 } } },
     '../nodes/FalCostEstimate': { __esModule: true, default: 'Cost' }, '../nodes/PromptEditor': { PromptEditor: 'PromptEditor' },
     '@/lib/utils/imageProcessing': { processImageFile: async file => file },
     './ImageEditorPreview.module.css': { __esModule: true, default: new Proxy({}, { get: (_, key) => String(key) }) },
@@ -117,6 +118,8 @@ test('edited versions open with a cache-only lookup; scanning is explicit and ca
   } });
   try {
     await h.flush();
+    assert.equal(calls.length, 0, 'Opening Mask must not analyze the image');
+    button(h, 'Select objects').props.onClick(); await h.flush();
     assert.deepEqual(calls, [{ id: 'v1', refresh: false, cacheOnly: true }]);
     button(h, 'Scan again to edit more');
     assert.equal(elements(h.tree).some(n => n.props?.className === 'scanLine'), false);
@@ -141,7 +144,8 @@ test('cache lookup failures retry without buying a scan, and late results cannot
     return version.id === 'v1' ? late.promise : analysis;
   } });
   try {
-    await h.flush(); button(h, 'Try again').props.onClick(); await h.flush();
+    await h.flush(); button(h, 'Select objects').props.onClick(); await h.flush();
+    button(h, 'Try again').props.onClick(); await h.flush();
     assert.ok(calls.every(call => call.cacheOnly));
     fail = false; button(h, 'Try again').props.onClick(); await h.flush();
     button(h, 'Previous version').props.onClick(); await h.flush(); button(h, 'Select Cap');
@@ -157,7 +161,8 @@ test('browsing objects does no refinement; Generate uses the final object once a
     calls.push({ id: version.id, ...options }); return options.cacheOnly ? null : analysis;
   }, onCreateVersion: edit => { edits.push(edit); return completion.promise; } });
   try {
-    await h.flush(); button(h, 'Select Cap').props.onClick(); await h.flush();
+    await h.flush(); button(h, 'Select objects').props.onClick(); await h.flush();
+    button(h, 'Select Cap').props.onClick(); await h.flush();
     assert.ok(elements(h.tree).some(n => n.type === 'PromptEditor'));
     assert.equal(edits.length, 0); assert.equal(calls.length, 1);
     button(h, 'Back to objects').props.onClick(); await h.flush();
@@ -184,7 +189,8 @@ test('a generation failure leaves the prompt and selection ready to retry withou
   const h = preview({ onAnalyze: async () => { scans++; return analysis; },
     onCreateVersion: async () => { attempts++; throw new Error('Provider unavailable'); } });
   try {
-    await h.flush(); button(h, 'Select Cap').props.onClick(); await h.flush();
+    await h.flush(); button(h, 'Select objects').props.onClick(); await h.flush();
+    button(h, 'Select Cap').props.onClick(); await h.flush();
     elements(h.tree).find(n => n.type === 'PromptEditor').props.onChange({ prompt: 'Make it red', tags: [] }); await h.flush();
     button(h, 'Generate edit').props.onClick(); await h.flush();
     assert.equal(elements(h.tree).find(n => n.type === 'PromptEditor').props.value, 'Make it red');
@@ -253,4 +259,69 @@ test('invalid prompts, missing references and failed uploads never purchase a ma
     await assert.rejects(failed.tree.props.onCreateVersion({ ...request, referenceFiles: [{ name: 'ref.png' }] }), /Upload failed/);
     assert.equal(failed.events.length, 0);
   } finally { failed.close(); }
+});
+
+test('Mask opens first without analysis; painted drafts support undo/redo and stay isolated by version', async () => {
+  const edits = []; let scans = 0;
+  const h = preview({ onAnalyze: async () => { scans++; return analysis; }, onCreateVersion: async edit => { edits.push(edit); throw new Error('Retry'); } });
+  const brushState = () => elements(h.tree).find(n => n.type?.name === 'BrushMaskControls').props.brush;
+  const strokes = [{ tool: 'brush', size: .1, points: [{ x: .5, y: .5 }] }];
+  try {
+    await h.flush();
+    assert.equal(button(h, 'Paint mask').props['aria-pressed'], true);
+    assert.equal(scans, 0);
+    elements(h.tree).find(n => n.type === 'PromptEditor').props.onChange({ prompt: 'Make the area red', tags: [] }); await h.flush();
+    assert.equal(button(h, 'Generate edit').props.disabled, true);
+    brushState().change(strokes, true); await h.flush();
+    assert.equal(button(h, 'Generate edit').props.disabled, false);
+    brushState().undo(); await h.flush(); assert.equal(brushState().hasPaint, false);
+    brushState().redo(); await h.flush(); assert.deepEqual(brushState().drawing.strokes, strokes);
+    button(h, 'Generate edit').props.onClick(); await h.flush();
+    assert.equal(edits.length, 1); assert.equal(edits[0].object, undefined); assert.deepEqual(edits[0].drawing.strokes, strokes);
+    assert.deepEqual(brushState().drawing.strokes, strokes, 'Failed generation preserves the mask for retry');
+    h.props.versions = [original, edited]; h.update(); await h.flush();
+    button(h, 'Next version').props.onClick(); await h.flush(); assert.equal(brushState().hasPaint, false);
+    button(h, 'Previous version').props.onClick(); await h.flush(); assert.deepEqual(brushState().drawing.strokes, strokes);
+    assert.equal(scans, 0);
+    button(h, 'Select objects').props.onClick(); await h.flush(); assert.equal(scans, 1);
+  } finally { h.close(); }
+});
+
+test('Select waits for the displayed image to finish loading and fading before scanning', async () => {
+  let scans = 0;
+  const imageState = { visible: false, ready: false };
+  const h = preview({ imageState, onAnalyze: async () => { scans++; return analysis; } });
+  try {
+    await h.flush(); button(h, 'Select objects').props.onClick(); await h.flush();
+    assert.equal(scans, 0);
+    imageState.visible = true; h.update(); await h.flush(); assert.equal(scans, 0);
+    imageState.ready = true; h.update(); await h.flush(); assert.equal(scans, 1);
+  } finally { h.close(); }
+});
+
+test('painted Generate submits the drawing directly and never calls segmentation', async () => {
+  const h = host();
+  const drawing = { width: 900, height: 600, strokes: [{ tool: 'brush', size: .1, points: [{ x: .5, y: .5 }] }] };
+  try {
+    await h.flush();
+    await h.tree.props.onCreateVersion({ baseVersionId: 'original', prompt: 'Make it red', drawing, color: '#f00' });
+    assert.equal(h.events.length, 1); assert.deepEqual(h.events[0].edit.drawing, drawing);
+    assert.equal(h.events[0].edit.selectionToken, undefined);
+  } finally { h.close(); }
+});
+
+test('image decoding completes before reveal, and a late previous image cannot replace the selected version', async () => {
+  const h = hooks(), images = [], previous = globalThis.window.Image;
+  const decoding = deferred(); let version = 'original', url = original.imageUrl;
+  globalThis.window.Image = class { naturalWidth = 900; naturalHeight = 600; constructor() { images.push(this); } decode() { return decoding.promise; } };
+  const { useEditorImageReady } = load('src/components/canvas/image-editor/useEditorImageReady.ts', { react: h.react });
+  h.mount(() => useEditorImageReady(version, url));
+  try {
+    await h.flush(); assert.equal(h.tree.visible, false);
+    const loading = images[0].onload(); await h.flush(); assert.equal(h.tree.visible, false);
+    decoding.resolve(); await loading; await h.flush(); assert.equal(h.tree.visible, true); assert.equal(h.tree.ready, false);
+    await new Promise(resolve => setTimeout(resolve, 335)); await h.flush(); assert.equal(h.tree.ready, true);
+    version = 'v1'; url = edited.imageUrl; h.update(); await h.flush(); assert.equal(h.tree.visible, false);
+    images[1].onerror(); await h.flush(); assert.match(h.tree.error, /Could not load/); assert.equal(h.tree.ready, false);
+  } finally { h.close(); globalThis.window.Image = previous; }
 });

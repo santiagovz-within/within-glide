@@ -5,6 +5,15 @@ export const ORIGINAL_IMAGE_VERSION_ID = 'original';
 export const IMAGE_EDIT_ENDPOINT = 'google/nano-banana-3/edit';
 export const EDITED_IMAGE_COLOR = '#ffc9d9';
 
+export interface ImageEditableNodeData {
+  imageEdits?: ImageEditHistory[];
+}
+
+export function isImageEditorNode(node: { type?: string; data?: Record<string, unknown> }) {
+  return node.type === 'imageGenNode' || node.type === 'imageInputNode'
+    || (node.type === 'mediaInputNode' && node.data?.mediaType !== 'video');
+}
+
 export interface ImageEditVersion {
   id: string;
   originalImageUrl: string;

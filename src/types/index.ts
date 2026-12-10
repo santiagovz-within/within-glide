@@ -159,6 +159,7 @@ export interface PromptNodeData extends Record<string, unknown> {
 
 export interface ImageInputNodeData extends Record<string, unknown> {
   imageUrl?: string;
+  imageEdits?: import('@/lib/imageEdits').ImageEditHistory[];
   naturalWidth?: number;
   naturalHeight?: number;
   label?: string;
@@ -434,6 +435,7 @@ export interface UpscaleMediaNodeData extends Record<string, unknown> {
 export interface MediaInputNodeData extends Record<string, unknown> {
   mediaType?: 'image' | 'video';
   imageUrl?: string;
+  imageEdits?: import('@/lib/imageEdits').ImageEditHistory[];
   videoUrl?: string;
   naturalWidth?: number;
   naturalHeight?: number;

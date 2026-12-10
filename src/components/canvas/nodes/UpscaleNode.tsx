@@ -15,7 +15,7 @@ import { getNodeMediaUrls } from '../mediaOutputs';
 import { NodeWrapper } from './NodeWrapper';
 import { TypedHandle, PORT_COLORS } from './TypedHandle';
 import { SendToFigmaButton } from './SendToFigmaButton';
-import type { UpscaleNodeData, ImageInputNodeData, SelectNodeData } from '@/types';
+import type { UpscaleNodeData, SelectNodeData } from '@/types';
 import { UPSCALE_MODELS, FAL_MODELS, getUpscaleVariantConfig, resolveUpscaleVariant } from '@/lib/api/models';
 import { ModelSelect } from './ModelSelect';
 import { NodeSelect } from './NodeSelect';
@@ -137,8 +137,8 @@ export function UpscaleNode({ data, selected, id }: NodeProps & { data: UpscaleN
   const incomingEdge = storeEdges.find(e => e.target === id && e.targetHandle === 'image');
   const sourceNode = incomingEdge ? storeNodes.find(n => n.id === incomingEdge.source) : undefined;
   let inputImageUrl: string | undefined;
-  if (sourceNode?.type === 'imageInputNode') {
-    inputImageUrl = (sourceNode.data as ImageInputNodeData).imageUrl;
+  if (sourceNode?.type === 'imageInputNode' || sourceNode?.type === 'mediaInputNode') {
+    inputImageUrl = getNodeMediaUrls(sourceNode, 'image', incomingEdge?.sourceHandle)[0];
   } else if (sourceNode?.type === 'imageGenNode') {
     inputImageUrl = getNodeMediaUrls(sourceNode, 'image', incomingEdge?.sourceHandle)[0];
   } else if (sourceNode?.type === 'upscaleNode') {

@@ -4,13 +4,16 @@ import { budgetFetch as fetch } from '@/lib/budgetClient';
 
 import { useMemo } from 'react';
 import { create } from 'zustand';
-import type { ImageGenNodeData, PromptTag } from '@/types';
+import type { PromptTag } from '@/types';
+import type { MaskDrawing } from '@/lib/maskGeneration';
 import { useFlowStore } from '@/lib/stores/flowStore';
 import {
   IMAGE_EDIT_ENDPOINT,
   mergeImageEditVersions,
   sameImageEditSource,
   setImageEditFavorite,
+  isImageEditorNode,
+  type ImageEditableNodeData,
   type ImageEditJob,
   type ImageEditVersion,
 } from '@/lib/imageEdits';
@@ -92,9 +95,9 @@ function applyCompletedVersions(flowId: string, jobs: ImageEditJob[]) {
     // Read afresh: separate jobs can finish and the canvas can change meanwhile.
     const current = useFlowStore.getState();
     if (current.currentFlow?.id !== flowId) return;
-    const node = current.nodes.find(item => item.id === nodeId && item.type === 'imageGenNode');
+    const node = current.nodes.find(item => item.id === nodeId && isImageEditorNode(item));
     if (!node) continue;
-    const data = node.data as ImageGenNodeData;
+    const data = node.data as ImageEditableNodeData;
     const merged = mergeImageEditVersions(data.imageEdits, versions);
     if (merged !== data.imageEdits && merged.length) current.updateNodeData(nodeId, { imageEdits: merged });
   }
@@ -207,7 +210,8 @@ export interface SubmitImageEditInput {
   baseVersionId?: string;
   prompt: string;
   promptTags?: PromptTag[];
-  selectionToken: string;
+  selectionToken?: string;
+  drawing?: MaskDrawing;
   referenceImageUrls?: string[];
   referenceImageUrl?: string;
 }
@@ -272,9 +276,9 @@ export async function submitImageEdit(input: SubmitImageEditInput): Promise<Imag
 export function setNodeImageEditFavorite(flowId: string, nodeId: string, originalImageUrl: string, versionId?: string) {
   const store = useFlowStore.getState();
   if (store.currentFlow?.id !== flowId) return;
-  const node = store.nodes.find(item => item.id === nodeId && item.type === 'imageGenNode');
+  const node = store.nodes.find(item => item.id === nodeId && isImageEditorNode(item));
   if (!node) return;
-  const histories = (node.data as ImageGenNodeData).imageEdits;
+  const histories = (node.data as ImageEditableNodeData).imageEdits;
   const next = setImageEditFavorite(histories, originalImageUrl, versionId);
   if (next !== histories) store.updateNodeData(nodeId, { imageEdits: next });
 }

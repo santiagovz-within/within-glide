@@ -9,7 +9,8 @@ import { uploadImageRefToStorage } from '@/lib/utils/uploadImage';
 import { getImageEditHistory, ORIGINAL_IMAGE_VERSION_ID } from '@/lib/imageEdits';
 import { recoverImageEdits, setNodeImageEditFavorite, submitImageEdit, useImageEditJobs } from '@/lib/imageEditTracker';
 import { compileEditorPrompt, MAX_IMAGE_EDITOR_REFERENCES } from '@/lib/imageEditorReferences';
-import type { ImageGenNodeData } from '@/types';
+import type { ImageEditableNodeData } from '@/lib/imageEdits';
+import { validateMaskDrawing } from '@/lib/maskGeneration';
 import { ImageEditorPreview } from './ImageEditorPreview';
 import type { EditorAnalysis, EditorAnalysisOptions, EditorEditPhase, EditorEditRequest, EditorObject, EditorSelection, ImageEditorVersion } from './types';
 
@@ -29,7 +30,7 @@ export function ImageEditor({ nodeId, originalImageUrl, model, onClose }: {
   nodeId: string; originalImageUrl: string; model: string; onClose: () => void;
 }) {
   const flowId = useFlowStore(state => state.currentFlow?.id);
-  const histories = useFlowStore(state => (state.nodes.find(node => node.id === nodeId)?.data as ImageGenNodeData | undefined)?.imageEdits);
+  const histories = useFlowStore(state => (state.nodes.find(node => node.id === nodeId)?.data as ImageEditableNodeData | undefined)?.imageEdits);
   const history = getImageEditHistory(histories, originalImageUrl);
   const savedVersions = history?.versions ?? EMPTY_VERSIONS;
   const jobs = useImageEditJobs(flowId, nodeId, originalImageUrl);
@@ -65,7 +66,7 @@ export function ImageEditor({ nodeId, originalImageUrl, model, onClose }: {
 
   const sourceForVersion = useCallback((versionId: string) => {
     if (versionId === ORIGINAL_IMAGE_VERSION_ID) return originalImageUrl;
-    const data = useFlowStore.getState().nodes.find(node => node.id === nodeId)?.data as ImageGenNodeData | undefined;
+    const data = useFlowStore.getState().nodes.find(node => node.id === nodeId)?.data as ImageEditableNodeData | undefined;
     const version = getImageEditHistory(data?.imageEdits, originalImageUrl)?.versions.find(item => item.id === versionId);
     if (!version) throw new Error('This image version is no longer available. Reopen the editor.');
     return version.imageUrl;
@@ -107,7 +108,8 @@ export function ImageEditor({ nodeId, originalImageUrl, model, onClose }: {
 
   const createVersion = useCallback(async (edit: EditorEditRequest) => {
     const sourceId = requireFlow();
-    if (!edit.object || edit.object.id !== edit.objectId) throw new Error('Select an object before generating an edit.');
+    if (edit.drawing) validateMaskDrawing(edit.drawing);
+    else if (!edit.object || edit.object.id !== edit.objectId) throw new Error('Paint an area or select an object before generating an edit.');
     if (edit.prompt.trim().length < 3 || edit.prompt.length > 49_000) throw new Error('Enter an edit prompt between 3 and 49,000 characters.');
     const imageUrl = sourceForVersion(edit.baseVersionId);
     const referenceFiles = edit.referenceFiles ?? (edit.referenceFile ? [edit.referenceFile] : []);
@@ -123,13 +125,16 @@ export function ImageEditor({ nodeId, originalImageUrl, model, onClose }: {
         referenceImageUrls.push(await uploadImageRefToStorage(referenceFile));
       }
       requireFlow();
-      if (mounted.current) { setEditPhase('refining'); setStatus('Refining selection…'); }
-      const selection = await selectObject(edit.baseVersionId, edit.object, new AbortController().signal);
+      let selection: EditorSelection | undefined;
+      if (!edit.drawing) {
+        if (mounted.current) { setEditPhase('refining'); setStatus('Refining selection…'); }
+        selection = await selectObject(edit.baseVersionId, edit.object!, new AbortController().signal);
+      }
       requireFlow();
       if (mounted.current) { setEditPhase('generating'); setStatus('Generating your edit…'); }
       const result = await submitImageEdit({
         sourceId, nodeId, originalImageUrl, imageUrl, baseVersionId: edit.baseVersionId,
-        prompt: edit.prompt, promptTags: edit.promptTags, selectionToken: selection.selectionToken, referenceImageUrls,
+        prompt: edit.prompt, promptTags: edit.promptTags, selectionToken: selection?.selectionToken, drawing: edit.drawing, referenceImageUrls,
       });
       return result.id;
     // Keep successful masks cached even if the subsequent generation fails.

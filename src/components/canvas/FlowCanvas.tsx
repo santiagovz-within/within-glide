@@ -21,6 +21,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useFlowStore } from '@/lib/stores/flowStore';
 import { createCanvasHistory, getCanvasHistoryAction } from '@/lib/canvasHistory';
 import { startImageEditRecovery } from '@/lib/imageEditTracker';
+import { isImageEditorNode } from '@/lib/imageEdits';
 import { useMediaLodStore } from '@/lib/stores/mediaLodStore';
 import { useThemeStore } from '@/lib/stores/themeStore';
 import { PromptNode } from './nodes/PromptNode';
@@ -865,7 +866,7 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
     for (const edge of edges) {
       if (getImageOutputIndex(edge.sourceHandle) === null && edge.sourceHandle !== 'image') continue;
       const source = nodes.find((node) => node.id === edge.source);
-      if (source?.type !== 'imageGenNode') continue;
+      if (!source || !isImageEditorNode(source)) continue;
       propagateImageToTarget(source.id, edge, getNodeMediaUrls(source, 'image', edge.sourceHandle)[0] ?? null);
     }
   }, [nodes, edges, propagateImageToTarget]);
@@ -879,7 +880,7 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
         (edge) => edge.source === sourceNodeId && getSourceMediaType(sourceNode, edge.sourceHandle) === 'image'
       );
       for (const edge of connectedEdges) {
-        propagateImageToTarget(sourceNodeId, edge, sourceNode?.type === 'imageGenNode'
+        propagateImageToTarget(sourceNodeId, edge, sourceNode && isImageEditorNode(sourceNode)
           ? getNodeMediaUrls(sourceNode, 'image', edge.sourceHandle)[0] ?? null
           : imageUrl);
       }

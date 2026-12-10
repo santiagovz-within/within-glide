@@ -13,6 +13,7 @@ import type {
   VideoToGifNodeData,
 } from '@/types';
 import { compressToThumbnailDataUrl } from './imageProcessing';
+import { resolveEditedImageUrl } from '@/lib/imageEdits';
 
 const THUMBNAIL_NODE_PRIORITY = [
   'outputNode',
@@ -51,10 +52,12 @@ function imageUrlForNode(node: Node<NodeData>): string | undefined {
     }
     case 'mediaInputNode': {
       const data = node.data as MediaInputNodeData;
-      return data.mediaType === 'image' ? data.imageUrl : undefined;
+      return data.mediaType === 'image' && data.imageUrl ? resolveEditedImageUrl(data.imageEdits, data.imageUrl) : undefined;
     }
-    case 'imageInputNode':
-      return (node.data as ImageInputNodeData).imageUrl;
+    case 'imageInputNode': {
+      const data = node.data as ImageInputNodeData;
+      return data.imageUrl ? resolveEditedImageUrl(data.imageEdits, data.imageUrl) : undefined;
+    }
     default:
       return undefined;
   }

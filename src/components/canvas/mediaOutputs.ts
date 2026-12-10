@@ -101,8 +101,10 @@ export function getNodeMediaUrls(
   if (mediaType === 'audio') return node.type === 'musicGenNode' ? (node.data as MusicGenNodeData).generatedAudios ?? [] : [];
   if (mediaType === 'image') {
     switch (node.type) {
-      case 'imageInputNode':
-        return [(node.data as ImageInputNodeData).imageUrl].filter(Boolean) as string[];
+      case 'imageInputNode': {
+        const data = node.data as ImageInputNodeData;
+        return data.imageUrl ? [resolveEditedImageUrl(data.imageEdits, data.imageUrl)] : [];
+      }
       case 'imageGenNode': {
         const data = node.data as ImageGenNodeData;
         const index = getImageOutputIndex(sourceHandle);
@@ -125,8 +127,10 @@ export function getNodeMediaUrls(
         return [(node.data as VideoToGifNodeData).gifUrl].filter(Boolean) as string[];
       case 'removeBgNode':
         return [(node.data as RemoveBgNodeData).outputImageUrl].filter(Boolean) as string[];
-      case 'mediaInputNode':
-        return [(node.data as MediaInputNodeData).imageUrl].filter(Boolean) as string[];
+      case 'mediaInputNode': {
+        const data = node.data as MediaInputNodeData;
+        return data.mediaType !== 'video' && data.imageUrl ? [resolveEditedImageUrl(data.imageEdits, data.imageUrl)] : [];
+      }
       case 'upscaleMediaNode': {
         const data = node.data as UpscaleMediaNodeData;
         const bulkUrls = (data.bulkResults ?? [])

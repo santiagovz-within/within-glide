@@ -13,7 +13,7 @@ import { processImageFile } from '@/lib/utils/imageProcessing';
 import type { ProcessStage } from '@/lib/utils/imageProcessing';
 import { uploadImageToStorage } from '@/lib/utils/uploadImage';
 import { resolveGcsRefs } from '@/lib/utils/mediaUtils';
-import { CanvasImage } from '@/components/canvas/CanvasMedia';
+import { EditableInputImage } from '../image-editor/EditableInputImage';
 import { useFlowStore } from '@/lib/stores/flowStore';
 import { cn } from '@/lib/utils/cn';
 import glassStyles from './ImageGenerationGlass.module.css';
@@ -324,18 +324,8 @@ export function ImageInputNode({ data, selected, id }: NodeProps & { data: Image
 
       {/* ── Image display ──────────────────────────────────────────────── */}
       {!isProcessing && !activeError && data.imageUrl && (
-        <div className={cn(glassStyles.mediaFrame, glassStyles.mediaCheckered)}>
-          <CanvasImage
-            src={data.imageUrl}
-            alt="Input"
-            className="w-full block nodrag"
-            style={{ height: 'auto' }}
-            onLoad={handleImageLoad}
-          />
-          <button className={cn(glassStyles.mediaAction, 'nodrag')} onClick={clearImage} aria-label="Remove image">
-            <X size={12} />
-          </button>
-        </div>
+        <EditableInputImage key={data.imageUrl} nodeId={id} originalUrl={data.imageUrl} histories={data.imageEdits}
+          onLoad={handleImageLoad} onRemove={clearImage} removeLabel="Remove image" />
       )}
 
       {/* ── Empty / upload zone ────────────────────────────────────────── */}

@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { ReactFlowProvider } from '@xyflow/react';
-import { ArrowLeft, ArrowUp, Check, ChevronRight, Columns2, Heart, History, LoaderCircle, MoreHorizontal, MousePointer2, Plus, Redo2, RefreshCw, Sparkles, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, ArrowUp, Brush, Check, ChevronRight, Columns2, Heart, History, LoaderCircle, MoreHorizontal, MousePointer2, Plus, Redo2, RefreshCw, Sparkles, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { PromptTag } from '@/types';
 import { imageTagLabel, labelInputsForTags, missingPromptTags, reconcileMediaPromptTags, syncTagsWithText } from '@/lib/promptTags';
 import { MAX_IMAGE_EDITOR_REFERENCES } from '@/lib/imageEditorReferences';
@@ -14,12 +14,16 @@ import { processImageFile } from '@/lib/utils/imageProcessing';
 import { EditorImage } from './EditorImage';
 import { blockImageEditorBrowserZoom } from './browserZoom';
 import { useEditorImageTilt } from './useEditorImageTilt';
+import { useEditorImageReady } from './useEditorImageReady';
+import { BrushMaskCanvas, BrushMaskControls, useBrushMask } from './BrushMask';
 import FalCostEstimate from '../nodes/FalCostEstimate';
 import { PromptEditor } from '../nodes/PromptEditor';
 import { effectiveEditorVersion, type EditorAnalysis, type EditorAnalysisOptions, type ImageEditorPreviewProps } from './types';
 import styles from './ImageEditorPreview.module.css';
 
 const COLORS = ['#e5d9bc', '#896b5f', '#727e64', '#3c526f', '#b66f55', '#323130', '#f4f1e9'];
+const PAINTED_AREA = { id: 'painted-area', label: 'Painted area', description: '', color: '#ffc9d9', outline: '',
+  point: { x: 50, y: 50 }, crop: { x: 0, y: 0, width: 100, height: 100 } };
 interface EditorReference { id: string; file: File; url: string }
 
 /** The same presentation supports the approved preview and real tracked edits. */
@@ -28,8 +32,8 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
 }: ImageEditorPreviewProps) {
   const effective = effectiveEditorVersion(versions, favoriteId);
   const [viewId, setViewId] = useState(effective.id);
-  const [mode, setMode] = useState<'select' | 'compare' | 'history'>('select');
-  const [analyzing, setAnalyzing] = useState(previewMode || effective.id === ORIGINAL_IMAGE_VERSION_ID);
+  const [mode, setMode] = useState<'mask' | 'select' | 'compare' | 'history'>('mask');
+  const [analyzing, setAnalyzing] = useState(false);
   const [checkingAnalysis, setCheckingAnalysis] = useState(false);
   const [selectedId, setSelectedId] = useState<string>();
   const [hoverId, setHoverId] = useState<string>();
@@ -51,7 +55,6 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   const requestedAnalysis = useRef<({ versionId: string } & EditorAnalysisOptions) | undefined>(undefined);
   const failedAnalysis = useRef<({ versionId: string } & EditorAnalysisOptions) | undefined>(undefined);
   const [showRefinement, setShowRefinement] = useState(false);
-  const [naturalSize, setNaturalSize] = useState({ width: asset.width ?? 1000, height: asset.height ?? 1000 });
   const [frameSize, setFrameSize] = useState<{ width: number; height: number }>();
   const imageScroll = useRef<HTMLDivElement>(null);
   const imageFrame = useRef<HTMLDivElement>(null);
@@ -67,10 +70,13 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   const preparing = useRef(false);
   const referenceUrls = useRef(new Set<string>());
   const version = versions.find(item => item.id === viewId) ?? effective;
+  const imageState = useEditorImageReady(version.id, version.imageUrl);
+  const naturalSize = imageState.size ?? { width: asset.width ?? 1000, height: asset.height ?? 1000 };
+  const brush = useBrushMask(version.id, naturalSize.width, naturalSize.height);
   const index = versions.indexOf(version);
   const currentAnalysis = analysis?.versionId === version.id ? analysis.result : undefined;
   const displayAsset = previewMode ? asset : { ...asset, ...naturalSize, ...currentAnalysis, objects: currentAnalysis?.objects ?? [] };
-  const selected = displayAsset.objects.find(item => item.id === selectedId);
+  const selected = mode === 'mask' ? PAINTED_AREA : displayAsset.objects.find(item => item.id === selectedId);
   const highlighted = displayAsset.objects.find(item => item.id === hoverId || (!hoverId && item.id === selectedId));
   const editing = busy || pending;
   const refining = editing && editPhase === 'refining';
@@ -107,13 +113,6 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   }, [selectedId, mode, editing]);
 
   useEffect(() => {
-    const image = new window.Image();
-    image.onload = () => { if (image.naturalWidth && image.naturalHeight) setNaturalSize({ width: image.naturalWidth, height: image.naturalHeight }); };
-    image.src = asset.originalUrl;
-    return () => { image.onload = null; };
-  }, [asset.originalUrl]);
-
-  useEffect(() => {
     const element = imageScroll.current;
     if (!element) return;
     const measure = () => {
@@ -144,6 +143,8 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
       requestedAnalysis.current = undefined; failedAnalysis.current = undefined;
       return;
     }
+    // Entering Select may happen before the image has decoded and faded in.
+    if (!imageState.ready) return;
     const controller = new AbortController();
     let timer: number | undefined;
     void (async () => {
@@ -174,7 +175,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
     return () => { clearTimeout(timer); controller.abort(); };
     // Analysis is tied to image identity, rather than signed URL refreshes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version.id, mode, previewMode, onAnalyze, analysisRetry]);
+  }, [version.id, mode, previewMode, onAnalyze, analysisRetry, imageState.ready]);
 
   useEffect(() => {
     if (!refining) return;
@@ -185,7 +186,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
 
   function choose(id: string) { if (editing || preparing.current) return; setSelectedId(id); setPrompt(''); setPromptTags([]); setPicker(false); setError(''); }
   function requestAnalysis(refresh: boolean, cacheOnly = false) {
-    if (editing || (mode === 'select' && (analyzing || checkingAnalysis))) return;
+    if (editing || !imageState.ready || (mode === 'select' && (analyzing || checkingAnalysis))) return;
     requestedAnalysis.current = { versionId: version.id, refresh, cacheOnly };
     setMode('select'); setMenu(false); setAnalysisRetry(value => value + 1);
   }
@@ -225,13 +226,14 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
     setReferences(previous => previous.filter(item => item.id !== reference.id));
   }
   async function generate() {
-    if (!selected || editing || preparing.current || missingTags.length || prompt.trim().length < 3) return;
+    if (!selected || !imageState.ready || (mode === 'mask' && !brush.hasPaint) || editing || preparing.current || missingTags.length || prompt.trim().length < 3) return;
     preparing.current = true;
     setBusy(true); setShowRefinement(false); setError('');
     try {
       const reconciled = reconcileMediaPromptTags(prompt, livePromptTags, taggable);
       const id = await onCreateVersion({ baseVersionId: version.id, prompt: prompt.trim(), promptTags: reconciled?.tags ?? livePromptTags,
-        objectId: selected.id, object: selected, color, referenceFiles: references.map(reference => reference.file) });
+        ...(mode === 'mask' ? { drawing: brush.drawing } : { objectId: selected.id, object: selected }),
+        color, referenceFiles: references.map(reference => reference.file) });
       if (mounted.current) {
         setViewId(id); setPrompt(''); setPromptTags([]); setMenu(false); setReferences([]);
         referenceUrls.current.forEach(url => URL.revokeObjectURL(url)); referenceUrls.current.clear();
@@ -250,6 +252,10 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
     onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}
     onKeyDown={event => {
       event.stopPropagation();
+      if (mode === 'mask' && !editing && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z'
+        && !(event.target as HTMLElement).closest('input, textarea, [contenteditable="true"]')) {
+        event.preventDefault(); if (event.shiftKey) brush.redo(); else brush.undo();
+      }
       if (event.key === 'Escape') { if (picker) setPicker(false); else if (menu) setMenu(false); else if (!previewMode || !editing) onClose(); }
       if (event.key === 'Tab') {
         const elements = [...dialog.current!.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex="0"]')].filter(el => el.getClientRects().length);
@@ -276,12 +282,13 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
           <button onClick={() => { onFavorite(favorite ? undefined : version.id); setMenu(false); }}><Heart size={16} />{favorite ? 'Remove favorite' : 'Favorite this version'}</button>
           <button onClick={() => { setMode('history'); setMenu(false); }}><History size={16} />View all versions</button>
           <button disabled={!canCompare || editing} onClick={() => { compare(); setMenu(false); }}><Columns2 size={16} />Compare with original</button>
-          <button disabled={editing || (mode === 'select' && (analyzing || checkingAnalysis))} onClick={() => requestAnalysis(true)}><RefreshCw size={16} />Refresh objects</button>
+          <button disabled={editing || !imageState.ready || (mode === 'select' && (analyzing || checkingAnalysis))} onClick={() => requestAnalysis(true)}><RefreshCw size={16} />Refresh objects</button>
         </div>}
       </div>
     </header>
 
     <nav className={styles.rail} aria-label="Editing tools">
+      <button aria-label="Paint mask" title="Paint mask" aria-pressed={mode === 'mask'} disabled={editing} onClick={() => setMode('mask')}><Brush size={22} /><span>Mask</span></button>
       <button aria-label="Select objects" title="Select objects" aria-pressed={mode === 'select'} disabled={editing} onClick={() => setMode('select')}><MousePointer2 size={22} /><span>Select</span></button>
       <button aria-label="Compare with original" title="Compare with original" aria-pressed={mode === 'compare'} disabled={!canCompare || editing} onClick={compare}><Columns2 size={22} /><span>Compare</span></button>
       <button aria-label="Version history" title="Version history" aria-pressed={mode === 'history'} disabled={editing} onClick={() => setMode('history')}><History size={22} /><span>Versions</span></button>
@@ -290,11 +297,12 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
     <aside className={styles.sidebar}>
       {recoveryError && <div className={styles.errorPanel} role="alert"><p>{recoveryError}</p>{onRetryRecovery && <button onClick={onRetryRecovery}>Check status</button>}</div>}
       {editing && !previewMode && <p className={styles.finePrint} role="status">{statusMessage || 'Generating your edit…'} You can return to the canvas while it finishes.</p>}
-      {mode === 'select' && <>
+      {imageState.error && <p className={styles.errorPanel} role="alert">{imageState.error}</p>}
+      {(mode === 'select' || mode === 'mask') && <>
         {!selected ? <>
           <div className={styles.panelHeading}><h2>Select</h2>{!analyzing && !checkingAnalysis && (previewMode || currentAnalysis) && <span>{displayAsset.objects.length} items</span>}</div>
           {(previewMode || currentAnalysis) && <p className={styles.panelHelp}>Choose an item here or directly on the image.</p>}
-          {analyzing ? <div className={styles.scanning} role="status"><LoaderCircle className={styles.spin} size={23} /><strong>Loading object selections…</strong><span>{previewMode ? 'Preparing sample selections' : 'Preparing this image version'}</span>{[0,1,2,3].map(i => <div className={styles.skeleton} key={i} />)}</div>
+          {!imageState.ready ? null : analyzing ? <div className={styles.scanning} role="status"><LoaderCircle className={styles.spin} size={23} /><strong>Loading object selections…</strong><span>{previewMode ? 'Preparing sample selections' : 'Preparing this image version'}</span>{[0,1,2,3].map(i => <div className={styles.skeleton} key={i} />)}</div>
             : checkingAnalysis ? <p className={styles.finePrint} role="status">Loading saved selections…</p>
             : analysisError ? <div className={styles.errorPanel} role="alert"><p>{analysisError}</p><button onClick={() => requestAnalysis(failedAnalysis.current?.versionId === version.id && failedAnalysis.current.refresh === true, failedAnalysis.current?.versionId === version.id && failedAnalysis.current.cacheOnly === true)}>Try again</button></div>
             : !previewMode && !currentAnalysis ? <div className={styles.scanPrompt}><RefreshCw size={25} /><p>Your edit is saved. Scan this version only when you want to make another change.</p><button disabled={editing} onClick={() => requestAnalysis(false)}>Scan again to edit more</button></div>
@@ -305,14 +313,16 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
               <div className={styles.objectCopy}><strong>{object.label}</strong><span>{object.description}</span><i style={{ background: version.colors[object.id] ?? object.color }} /></div><ChevronRight size={15} />
             </button>)}</div>}
         </> : <>
-          <div className={styles.detailHeading}><button className={styles.iconButton} aria-label="Back to objects" disabled={editing} onClick={() => { setSelectedId(undefined); setHoverId(undefined); }}><ArrowLeft size={20} /></button><h2>{selected.label}</h2></div>
-          <p className={styles.panelHelp}>{previewMode ? 'Only this selection will change.' : refining ? 'Refining selection… Finding the edges before applying your edit.' : 'Describe your change. We’ll refine this area when you generate; everything outside the edit area is preserved.'}</p>
+          <div className={styles.detailHeading}>{mode !== 'mask' && <button className={styles.iconButton} aria-label="Back to objects" disabled={editing} onClick={() => { setSelectedId(undefined); setHoverId(undefined); }}><ArrowLeft size={20} /></button>}<h2>{mode === 'mask' ? 'Mask' : selected.label}</h2></div>
+          <p className={styles.panelHelp}>{mode === 'mask' ? 'Brush over the area you want to change, then describe your edit. Everything outside the edit area stays intact.' : previewMode ? 'Only this selection will change.' : refining ? 'Refining selection… Finding the edges before applying your edit.' : 'Describe your change. We’ll refine this area when you generate; everything outside the edit area is preserved.'}</p>
+          {mode === 'mask' ? <BrushMaskControls brush={brush} disabled={editing || !imageState.ready} /> : <>
           <div className={styles.selectedCard}><EditorImage asset={displayAsset} version={version} crop={selected.crop} /><span>{selected.description}</span></div>
           <label className={styles.sectionLabel}>Recolor</label>
           <div className={styles.swatches}>{COLORS.map(value => <button key={value} disabled={editing} aria-label={`Choose ${value}`} aria-pressed={value === color} style={{ background: value }} onClick={() => { setColor(value); setPrompt(`Change the ${selected.label.toLowerCase()} to ${value}. Keep its texture and lighting.`); }}>{value === color && <Check size={15} />}</button>)}
             <button className={styles.rainbow} aria-label="Custom color" disabled={editing} aria-expanded={picker} onClick={() => setPicker(!picker)} />
           </div>
           {picker && <div className={styles.colorPicker}><label>Custom color<input aria-label="Custom edit color" type="color" value={color} onChange={event => { setColor(event.target.value); setPrompt(`Change the ${selected.label.toLowerCase()} to ${event.target.value}. Keep its texture and lighting.`); }} /></label><span>{color.toUpperCase()}</span><button className={styles.iconButton} aria-label="Close color picker" onClick={() => setPicker(false)}><Check size={18} /></button></div>}
+          </>}
           <label htmlFor="item-edit-prompt" className={styles.sectionLabel}>Type your edits</label>
           <div className={styles.composer}>
             {!!references.length && <div className={styles.references} aria-label="Reference images">{references.map((reference, referenceIndex) => <div key={reference.id} className={styles.reference}>
@@ -325,13 +335,13 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
               placeholder={`Describe the changes to ${selected.label.toLowerCase()}. Type @ to reference an image…`}
               emptyHint="Add a reference image with + to tag it here." portalContainer={portalContainer}
               onChange={({ prompt, tags }) => { setPrompt(prompt); setPromptTags(tags); }} /></ReactFlowProvider>
-            <div className={styles.composerActions}><button className={styles.iconButton} aria-label="Add reference images" title={`Add reference images (${references.length}/${MAX_IMAGE_EDITOR_REFERENCES})`} disabled={editing || preparingReferences || references.length >= MAX_IMAGE_EDITOR_REFERENCES} onClick={() => file.current?.click()}><Plus size={21} /></button><span>Nano Banana 3</span><button className={styles.send} aria-label={previewMode ? "Preview edit" : "Generate edit"} title={previewMode ? "Preview edit" : "Generate edit"} disabled={prompt.trim().length < 3 || editing || preparingReferences || !!missingTags.length} onClick={() => void generate()}>{editing || preparingReferences ? <LoaderCircle className={styles.spin} size={19} /> : <ArrowUp size={21} />}</button></div>
+            <div className={styles.composerActions}><button className={styles.iconButton} aria-label="Add reference images" title={`Add reference images (${references.length}/${MAX_IMAGE_EDITOR_REFERENCES})`} disabled={editing || preparingReferences || references.length >= MAX_IMAGE_EDITOR_REFERENCES} onClick={() => file.current?.click()}><Plus size={21} /></button><span>Nano Banana 3</span><button className={styles.send} aria-label={previewMode ? "Preview edit" : "Generate edit"} title={previewMode ? "Preview edit" : "Generate edit"} disabled={!imageState.ready || (mode === 'mask' && !brush.hasPaint) || prompt.trim().length < 3 || editing || preparingReferences || !!missingTags.length} onClick={() => void generate()}>{editing || preparingReferences ? <LoaderCircle className={styles.spin} size={19} /> : <ArrowUp size={21} />}</button></div>
           </div>
           <input ref={file} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden disabled={editing || preparingReferences} onChange={event => { const images = Array.from(event.target.files ?? []); event.target.value = ''; void addReferences(images); }} />
           {preparingReferences && <p className={styles.referenceProgress} role="status"><LoaderCircle size={13} className={styles.spin} />{referenceProgress || 'Preparing reference images…'}</p>}
           {!!missingTags.length && <p className={styles.referenceError} role="alert">{missingTags.map(tag => `@${tag.label}`).join(', ')} {missingTags.length === 1 ? 'is' : 'are'} missing. Remove the tag or choose a reference with @.</p>}
           <p className={styles.finePrint}>{previewMode ? 'Preview edits show sample color changes. Your image and reference stay on this device.' : 'Your original image is preserved. A new version is saved for each edit.'}</p>
-          {!previewMode && <p className={styles.finePrint}>Estimated edit cost <FalCostEstimate input={{ endpoint: 'google/nano-banana-3/edit', prompt, resolution: '2K', aspectRatio: 'auto', outputCount: 1, referenceImageCount: references.length + 1 }} description="Estimated Nano Banana 3 cost for a 2K edit. Object selection is billed separately. Actual cost may vary." unavailableText="unavailable" /></p>}
+          {!previewMode && <p className={styles.finePrint}>Estimated edit cost <FalCostEstimate input={{ endpoint: 'google/nano-banana-3/edit', prompt, resolution: '2K', aspectRatio: 'auto', outputCount: 1, referenceImageCount: references.length + 1 }} description={`Estimated Nano Banana 3 cost for a 2K edit.${mode === 'select' ? ' Object selection is billed separately.' : ''} Actual cost may vary.`} unavailableText="unavailable" /></p>}
           {error && <p className={styles.errorPanel} role="alert">{error}</p>}
         </>}
       </>}
@@ -353,8 +363,9 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
       <div className={styles.imageViewport}>
       <div ref={imageScroll} className={styles.imageScroll}>
         <div className={styles.imageSizer} style={frameSize ? { width: frameSize.width * zoom, height: frameSize.height * zoom } : undefined}>
-        <div ref={imageFrame} className={`${styles.imageFrame} ${mode === 'select' ? styles.perspective : ''}`} style={{ '--zoom': zoom, ...(frameSize ? { width: frameSize.width, height: frameSize.height, aspectRatio: 'auto' } : {}) } as CSSProperties}>
+        <div ref={imageFrame} className={`${styles.imageFrame} ${imageState.visible ? styles.imageVisible : ''} ${mode === 'select' ? styles.perspective : ''}`} style={{ '--zoom': zoom, ...(frameSize ? { width: frameSize.width, height: frameSize.height, aspectRatio: 'auto' } : {}) } as CSSProperties}>
           <EditorImage asset={displayAsset} version={version} />
+          {mode === 'mask' && imageState.ready && <BrushMaskCanvas key={version.id} brush={brush} disabled={editing} />}
           {mode === 'select' && !analyzing && !editing && <>
             <svg className={styles.selectionOutline} viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
               {highlighted && (highlighted.outline ? <path d={highlighted.outline} /> : <rect className={styles.objectBounds} x={highlighted.crop.x * 10} y={highlighted.crop.y * 10} width={highlighted.crop.width * 10} height={highlighted.crop.height * 10}/>)}</svg>
@@ -374,7 +385,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
             </svg>
             <div className={styles.refiningStatus} role="status"><span aria-hidden="true" />Refining selection…</div>
           </>}
-          {((editing && !refining) || (mode === 'select' && analyzing)) && <div className={styles.busyImage}><div className={styles.scanLine} /><span><LoaderCircle size={16} className={styles.spin} />{editing ? previewMode ? 'Creating preview…' : statusMessage || 'Generating edit…' : 'Loading object selections…'}</span></div>}
+          {imageState.ready && ((editing && !refining) || (mode === 'select' && analyzing)) && <div className={styles.busyImage}><div className={styles.scanLine} /><span><LoaderCircle size={16} className={styles.spin} />{editing ? previewMode ? 'Creating preview…' : statusMessage || 'Generating edit…' : 'Loading object selections…'}</span></div>}
         </div>
         </div>
       </div>

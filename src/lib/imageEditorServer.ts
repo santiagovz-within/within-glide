@@ -6,6 +6,7 @@ import sharp from 'sharp';
 import { FlowClientError, isClientId, requireGenerationClient } from '@/lib/flowClients';
 import { signGcsRef } from '@/lib/gcs';
 import { canonicalizeGcsUrl } from '@/lib/utils/mediaUtils';
+import { isImageEditorNode } from '@/lib/imageEdits';
 import { fetchMaskImage, validateMaskSourceUrl } from '@/lib/maskGenerationServer';
 
 export const OBJECT_SEGMENT_ENDPOINT = 'fal-ai/sam-3/image';
@@ -54,14 +55,14 @@ export function validateEditorIds(sourceId: unknown, nodeId?: unknown): asserts 
 /** Allow only source images already belonging to this user's node/flow. */
 export async function requireEditorImages(db: SupabaseClient, userId: string, sourceId: string, nodeId: string, values: unknown[]) {
   validateEditorIds(sourceId, nodeId);
-  if (typeof nodeId !== 'string' || !nodeId) throw new FlowClientError('Choose an image generation node.');
+  if (typeof nodeId !== 'string' || !nodeId) throw new FlowClientError('Choose an image node.');
   await requireGenerationClient(db, userId, { sourceType: 'canvas', sourceId });
   const { data: flow, error: flowError } = await db.from('flows').select('flow_data').eq('id', sourceId).eq('user_id', userId).maybeSingle();
   if (flowError) throw new FlowClientError('Could not verify this image. Please try again.', 503);
   if (!flow) throw new FlowClientError('Flow not found.', 404);
   const nodes = flow.flow_data?.nodes;
   const node = Array.isArray(nodes) ? nodes.find(item => item?.id === nodeId) : undefined;
-  if (node && node.type !== 'imageGenNode') throw new FlowClientError('Open a generated image to edit it.');
+  if (node && !isImageEditorNode(node)) throw new FlowClientError('Open a generated or uploaded image to edit it.');
   const allowed = new Set<string>();
   function remember(value: unknown) {
     if (typeof value === 'string') allowed.add(canonicalizeGcsUrl(value));
@@ -70,6 +71,7 @@ export async function requireEditorImages(db: SupabaseClient, userId: string, so
   remember(node?.data?.generatedImages);
   remember(node?.data?.generationSlots);
   remember(node?.data?.generationHistory);
+  if (node?.type === 'imageInputNode' || node?.type === 'mediaInputNode') remember(node.data?.imageUrl);
   for (const history of node?.data?.imageEdits ?? []) {
     remember(history?.originalImageUrl);
     for (const version of history?.versions ?? []) remember(version?.imageUrl);

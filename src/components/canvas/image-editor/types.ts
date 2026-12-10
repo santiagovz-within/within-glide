@@ -1,4 +1,5 @@
 import type { PromptTag } from '@/types';
+import type { MaskDrawing } from '@/lib/maskGeneration';
 
 /** Presentation contracts shared by the live editor and the isolated UI review. */
 export interface EditorObject {
@@ -41,8 +42,9 @@ export type EditorEditPhase = 'preparing' | 'refining' | 'generating';
 export interface EditorEditRequest {
   baseVersionId: string;
   prompt: string;
-  objectId: string;
-  object: EditorObject;
+  objectId?: string;
+  object?: EditorObject;
+  drawing?: MaskDrawing;
   color: string;
   /** Prepared by the shared canvas upload pipeline, in provider reference order. */
   referenceFiles?: File[];

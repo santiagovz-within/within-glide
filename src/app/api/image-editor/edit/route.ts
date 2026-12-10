@@ -8,8 +8,8 @@ import { getFalStorageHeaders } from '@/lib/falStorage';
 import { describeFalError } from '@/lib/falErrors';
 import { getSignedReadUrl, signGcsRef, uploadToGCS } from '@/lib/gcs';
 import { signFlowMediaUrl } from '@/lib/flowMedia';
-import { MASK_ENDPOINT, MASK_RESOLUTION } from '@/lib/maskGeneration';
-import { fetchMaskImage, prepareObjectMaskImages } from '@/lib/maskGenerationServer';
+import { MASK_ENDPOINT, MASK_RESOLUTION, validateMaskDrawing, type MaskDrawing } from '@/lib/maskGeneration';
+import { fetchMaskImage, prepareObjectMaskImages, renderBinaryMask } from '@/lib/maskGenerationServer';
 import { ensureEditorSigningConfigured, loadEditorImage, requireEditorImages, resolveEditorReference, signEditorQueueReceipt, validateEditorIds, verifyEditorQueueReceipt, verifyEditorSelection } from '@/lib/imageEditorServer';
 import { compileEditorPrompt, editorReferenceUrls } from '@/lib/imageEditorReferences';
 import { prepareEditorProviderImage } from '@/lib/imageEditorImageProcessing';
@@ -27,6 +27,12 @@ export async function POST(request: NextRequest) {
     ensureEditorSigningConfigured();
     const body = await request.json();
     const { sourceId, nodeId, versionId, imageUrl, originalImageUrl, baseVersionId, prompt, selectionToken, referenceImageUrl, referenceImageUrls, promptTags } = body;
+    let drawing: MaskDrawing | undefined;
+    if (body.drawing !== undefined) {
+      if (selectionToken !== undefined) throw new FlowClientError('Choose either a painted mask or an object selection.');
+      try { drawing = validateMaskDrawing(body.drawing); }
+      catch (error) { throw new FlowClientError(error instanceof Error ? error.message : 'Invalid painted mask.'); }
+    }
     validateEditorIds(sourceId, nodeId);
     if (!isClientId(versionId) || typeof nodeId !== 'string' || !nodeId
       || typeof prompt !== 'string' || prompt.trim().length < 3 || prompt.length > 49_000
@@ -42,7 +48,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ requestId: existing.fal_request_id, status: existing.status, versionId, endpoint: MASK_ENDPOINT });
     }
     const [source, original] = await requireEditorImages(db, user.id, sourceId, nodeId, [imageUrl, originalImageUrl]);
-    const selection = verifyEditorSelection(selectionToken, { userId: user.id, sourceId, nodeId, imageUrl: source.ref });
+    const selection = drawing ? undefined : verifyEditorSelection(selectionToken, { userId: user.id, sourceId, nodeId, imageUrl: source.ref });
+    const objectLabel = selection?.objectLabel ?? 'painted area';
     if (baseVersionId && baseVersionId !== 'original') {
       const { data: base, error } = await db.from('generations').select('media_url,parameters')
         .eq('id', baseVersionId).eq('user_id', user.id).eq('source_id', sourceId).eq('node_id', nodeId).eq('status', 'completed').maybeSingle();
@@ -65,8 +72,15 @@ export async function POST(request: NextRequest) {
       const reference = await resolveEditorReference(value, user.id);
       if (reference) references.push(reference);
     }
-    const [loaded, mask] = await Promise.all([loadEditorImage(source.url), fetchMaskImage(await signGcsRef(selection.maskRef))]);
-    if (loaded.width !== selection.width || loaded.height !== selection.height) throw new FlowClientError('The image size changed. Select the object again.');
+    const loaded = await loadEditorImage(source.url);
+    const dimensions = drawing ?? selection!;
+    if (loaded.width !== dimensions.width || loaded.height !== dimensions.height) throw new FlowClientError('The image size changed. Repaint the mask or select the object again.');
+    let mask: Buffer;
+    if (drawing) {
+      try { mask = await renderBinaryMask(drawing); }
+      catch (error) { throw new FlowClientError(error instanceof Error ? error.message : 'Paint an area to edit.'); }
+    } else mask = await fetchMaskImage(await signGcsRef(selection!.maskRef));
+    // Both mask sources share the same context crop, safety margin and feathered compositor.
     const prepared = await prepareObjectMaskImages(loaded.original, mask);
     const workingImage = await prepareEditorProviderImage(prepared.workingSource, true);
     const prefix = `${user.id}/image-editor/edit-${versionId}-${crypto.randomUUID()}`;
@@ -87,7 +101,7 @@ export async function POST(request: NextRequest) {
     }
     const version = canonicalizeGcsValue({ id: versionId, originalImageUrl: original.ref, baseImageUrl: source.ref,
       baseVersionId: baseVersionId === 'original' ? undefined : baseVersionId, prompt: prompt.trim(),
-      createdAt: new Date().toISOString(), objectId: selection.objectId, objectLabel: selection.objectLabel });
+      createdAt: new Date().toISOString(), objectId: selection?.objectId, objectLabel });
     const parameters = { operation: 'image-edit', endpoint: MASK_ENDPOINT, resolution: MASK_RESOLUTION,
       imageEditVersion: version, maskComposite: { sourceRef, maskRef, work: prepared.work } };
     const { error: insertError } = await db.from('generations').insert({ id: versionId, user_id: user.id,
@@ -105,10 +119,10 @@ export async function POST(request: NextRequest) {
       const images = [baseUrl, ...await Promise.all(referenceRefs.map(ref => signGcsRef(ref)))];
       submissionAttempted = true;
       const queued = await submitBudgetedFal(user.id, MASK_ENDPOINT, { input: {
-        prompt: `Edit only the selected ${selection.objectLabel} inside the white mask in the first image. ${compiledPrompt}\nPreserve all other objects, composition, lighting, and pixels outside the mask.${referenceRefs.length ? ' Use the remaining images only as visual references for the selected object.' : ''}`,
+        prompt: `Edit only the selected ${objectLabel} inside the white mask in the first image. ${compiledPrompt}\nPreserve all other objects, composition, lighting, and pixels outside the mask.${referenceRefs.length ? ' Use the remaining images only as visual references for the selected object.' : ''}`,
         image_urls: images, mask_url: maskUrl, output_format: 'png', resolution: MASK_RESOLUTION,
         aspect_ratio: 'auto', num_images: 1, limit_generations: true,
-      }, headers, usage: { sourceType: 'canvas', sourceId, nodeId, operation: 'object-edit' } });
+      }, headers, usage: { sourceType: 'canvas', sourceId, nodeId, operation: drawing ? 'mask-edit' : 'object-edit' } });
       requestId = queued.request_id;
     } catch (error) {
       // A lost response can hide an accepted, billable request. Keep that edit

@@ -91,7 +91,16 @@
 .imageEdges::after { bottom:0; mask-image:linear-gradient(to top,#000,transparent); }
 .imageSizer { margin:auto; flex-shrink:0; display:flex; align-items:center; justify-content:center; }
 .imageScroll { width:100%; height:100%; min-height:0; display:flex; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:#ffffff25 transparent; scrollbar-gutter:stable both-edges; padding:64px var(--image-gutter-end) 64px var(--image-gutter-start); }
-.imageFrame { width:min(100%,calc(100vh - 260px)); aspect-ratio:1; flex-shrink:0; position:relative; box-shadow:0 24px 80px #0004; transform:scale(var(--zoom)); transform-origin:center; transition:transform .35s ease; }
+.imageFrame { width:min(100%,calc(100vh - 260px)); aspect-ratio:1; flex-shrink:0; position:relative; box-shadow:0 24px 80px #0004; transform:scale(var(--zoom)); transform-origin:center; opacity:0; transition:transform .35s ease,opacity .3s ease; }
+.imageVisible { opacity:1; }
+.brushCanvas { position:absolute; inset:0; width:100%; height:100%; opacity:.48; cursor:crosshair; touch-action:none; }
+.brushCursor { position:absolute; pointer-events:none; transform:translate(-50%,-50%); border:1px solid white; border-radius:50%; box-shadow:0 0 0 1px #0007; }
+.brushTools { display:flex; flex-direction:column; gap:16px; padding:16px; border:1px solid #ffffff1f; border-radius:16px; background:#ffffff05; }
+.brushActions { display:flex; gap:8px; }
+.brushActions button { display:flex; align-items:center; justify-content:center; gap:7px; padding:9px 11px; border-radius:9px; background:#ffffff0c; font-size:12px; }
+.brushActions button[aria-pressed=true] { background:#ffc9d924; color:#ffc9d9; }
+.brushTools label { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; color:#bcb6ae; font-size:11px; }
+.brushTools input { width:100%; accent-color:#ffc9d9; }
 .perspective { transform:perspective(1800px) rotateY(var(--pointer-yaw,0deg)) scale(var(--zoom)); }
 .selectionOutline { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
 .refiningSelection { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; }

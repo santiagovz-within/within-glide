@@ -497,7 +497,7 @@ export function ModifyNode({ data, selected, id }: NodeProps & { data: ModifyNod
       sourceResolution  = nd.resolution  ?? '1K';
     } else if (sourceNode?.type === 'imageInputNode') {
       const nd = sourceNode.data as ImageInputNodeData;
-      if (nd.imageUrl) availableImages = [nd.imageUrl];
+      availableImages = getNodeMediaUrls(sourceNode, 'image', incomingEdge?.sourceHandle);
       if (nd.naturalWidth && nd.naturalHeight) sourceAspectRatio = nearestAspectRatio(nd.naturalWidth, nd.naturalHeight);
     } else if (sourceNode?.type === 'upscaleNode') {
       const nd = sourceNode.data as UpscaleNodeData;
@@ -510,7 +510,7 @@ export function ModifyNode({ data, selected, id }: NodeProps & { data: ModifyNod
       if (url) availableImages = [url];
     } else if (sourceNode?.type === 'mediaInputNode') {
       const nd = sourceNode.data as MediaInputNodeData;
-      if (nd.imageUrl) availableImages = [nd.imageUrl];
+      availableImages = getNodeMediaUrls(sourceNode, 'image', incomingEdge?.sourceHandle);
       if (nd.naturalWidth && nd.naturalHeight) sourceAspectRatio = nearestAspectRatio(nd.naturalWidth, nd.naturalHeight);
     }
   }

@@ -38,9 +38,9 @@ export function SelectNode({ data, selected, id }: NodeProps & { data: SelectNod
     const nd = sourceNode.data as ImageGenNodeData;
     availableImages = getNodeMediaUrls(sourceNode, 'image', incomingEdge?.sourceHandle);
     sourceAspect = nd.aspectRatio ?? '1:1';
-  } else if (sourceNode?.type === 'imageInputNode') {
+  } else if (sourceNode?.type === 'imageInputNode' || sourceNode?.type === 'mediaInputNode') {
     const nd = sourceNode.data as ImageInputNodeData;
-    if (nd.imageUrl) availableImages = [nd.imageUrl];
+    availableImages = getNodeMediaUrls(sourceNode, 'image', incomingEdge?.sourceHandle);
     if (nd.naturalWidth && nd.naturalHeight) sourceAspect = nearestAspectRatio(nd.naturalWidth, nd.naturalHeight);
   } else if (sourceNode?.type === 'upscaleNode') {
     const url = (sourceNode.data as UpscaleNodeData).outputImageUrl;
