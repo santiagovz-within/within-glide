@@ -94,7 +94,7 @@ export async function POST(request: NextRequest) {
       if (insertError) throw new Error('Could not save the completion request.');
       submissionStarted = true;
       const { request_id } = await submitBudgetedFal(user.id, SEEDANCE_DRAFT_COMPLETE_ENDPOINT, {
-        input: { draft_id: metadata.draftId, resolution: '1080p' }, headers,
+        input: { draft_id: metadata.draftId, resolution: '1080p' }, headers, usage: { sourceType: body.sourceType, sourceId: body.sourceId, nodeId: body.nodeId, operation: 'draft-complete' },
       });
       queued = true;
       const { error: saveError } = await supabase.from('generations').update({ fal_request_id: request_id })

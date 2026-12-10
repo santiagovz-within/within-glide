@@ -32,7 +32,7 @@ export async function POST(request: NextRequest) {
       sourceId,
     });
 
-    const { request_id } = await submitBudgetedFal(user.id, model.endpoint, { input, headers: falHeaders });
+    const { request_id } = await submitBudgetedFal(user.id, model.endpoint, { input, headers: falHeaders, usage: { sourceType: 'canvas', sourceId, nodeId, operation: 'video-outpaint' } });
 
     const { error: insertError } = await supabase.from('generations').insert({
       user_id: user.id,

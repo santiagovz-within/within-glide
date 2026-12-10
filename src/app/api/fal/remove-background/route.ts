@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
       endpoint,
       {
         input: { image_url: imageUrl },
-        headers: falHeaders,
+        headers: falHeaders, usage: { sourceType, sourceId, nodeId, operation: 'remove-background' },
       }, user.id);
 
     const falResult = result.data;

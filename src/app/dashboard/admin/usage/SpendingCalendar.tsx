@@ -138,11 +138,11 @@ export default function SpendingCalendar() {
                   return <tr key={index}>
                     {week.map((day, dayIndex) => <td key={day?.date ?? `empty-${dayIndex}`}>
                       {day && <div data-date={day.date} className={`${styles.calendarDay} ${day.future ? styles.futureDay : spendingLevel(day.costUsd)}`}
-                        title={`${dateLabel(day.date, { dateStyle: 'full' })}: ${day.future ? 'Future date' : `${money(day.costUsd)} recorded${day.today ? ' so far' : ''}${day.unpricedGenerations ? `; ${day.unpricedGenerations} generations without costs` : ''}`}`}>
+                        title={`${dateLabel(day.date, { dateStyle: 'full' })}: ${day.future ? 'Future date' : `${money(day.costUsd)} recorded${day.today ? ' so far' : ''}${day.unpricedGenerations ? `; ${day.unpricedGenerations} requests without costs` : ''}`}`}>
                         <div className="flex items-center justify-between gap-1">
                           <span className="text-xs" style={{ color: 'var(--color-white-muted)' }}>{Number(day.date.slice(-2))}</span>
                           {day.today && <span className={styles.todayLabel}>Today</span>}
-                          {day.unpricedGenerations > 0 && <span className="text-xs" style={{ color: 'var(--color-warning)' }} aria-label={`${day.unpricedGenerations} generations without costs`}>*</span>}
+                          {day.unpricedGenerations > 0 && <span className="text-xs" style={{ color: 'var(--color-warning)' }} aria-label={`${day.unpricedGenerations} requests without costs`}>*</span>}
                         </div>
                         <p className="text-sm font-semibold tabular-nums mt-2" style={{ color: day.future ? 'var(--color-white-muted)' : 'var(--color-white)' }}>{day.future ? '—' : money(day.costUsd)}</p>
                       </div>}
@@ -165,7 +165,7 @@ export default function SpendingCalendar() {
             </div>
             <p className="text-xs mt-2" style={{ color: 'var(--color-white-muted)' }}>
               {calendar.days.some(day => day.today) ? 'Today is partial. Future days are excluded from the average. ' : ''}
-              {calendar.unpricedGenerations > 0 ? `* ${calendar.unpricedGenerations.toLocaleString()} generations without costs excluded. ` : ''}
+              {calendar.unpricedGenerations > 0 ? `* ${calendar.unpricedGenerations.toLocaleString()} requests without costs excluded. ` : ''}
               Retained generation costs + realtime usage; deleted records are excluded.
             </p>
           </>}

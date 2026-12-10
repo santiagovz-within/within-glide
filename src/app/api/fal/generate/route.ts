@@ -93,7 +93,7 @@ export async function POST(request: NextRequest) {
       }
       const { endpoint, input } = referenceRequest;
       await registerGenerationAttempt(supabase, user.id, body);
-      const { request_id } = await submitBudgetedFal(user.id, endpoint, { input, headers: falHeaders });
+      const { request_id } = await submitBudgetedFal(user.id, endpoint, { input, headers: falHeaders, usage: { sourceType, sourceId, nodeId, operation: 'generation' } });
       const { data: gen, error: insertError } = await supabase.from('generations').insert({
         user_id: user.id,
         source_type: sourceType,
@@ -353,7 +353,7 @@ export async function POST(request: NextRequest) {
       await registerGenerationAttempt(supabase, user.id, body);
       const { request_id } = await submitBudgetedFal(user.id, endpoint as string, {
         input: videoInput,
-        headers: falHeaders,
+        headers: falHeaders, usage: { sourceType, sourceId, nodeId, operation: 'generation' },
       });
 
       const { data: gen, error: insertError } = await supabase
@@ -475,7 +475,7 @@ export async function POST(request: NextRequest) {
       await registerGenerationAttempt(supabase, user.id, body);
       const { request_id } = await submitBudgetedFal(user.id, endpoint as string, {
         input: baseInput,
-        headers: falHeaders,
+        headers: falHeaders, usage: { sourceType, sourceId, nodeId, operation: 'generation' },
       });
       const { data: gen, error: insertError } = await supabase
         .from('generations')

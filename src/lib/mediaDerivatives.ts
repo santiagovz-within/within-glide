@@ -1,6 +1,7 @@
 import 'server-only';
 
-import { fal } from '@fal-ai/client';
+import { subscribeToFalWithBilling } from '@/lib/falResult';
+import { isClientId } from '@/lib/flowClients';
 import sharp from 'sharp';
 import { createMediaVariants, hasMediaVariants, withMediaProcessingSlot } from '@/lib/mediaVariants';
 import {
@@ -53,11 +54,14 @@ async function downloadObject(objectPath: string): Promise<Buffer> {
 }
 
 async function extractVideoFrame(objectPath: string): Promise<Buffer> {
-  fal.config({ credentials: process.env.FAL_KEY });
+  const parts = objectPath.split('/');
+  const userId = parts[0] === 'refs' ? parts[1] : parts[0];
+  if (!isClientId(userId)) throw new Error('Cannot attribute video preview usage to an owner.');
   const videoUrl = await getFreshSignedReadUrl(objectPath);
-  const result = await fal.subscribe('fal-ai/ffmpeg-api/extract-frame', {
+  const result = await subscribeToFalWithBilling<{ images?: Array<{ url: string }> }>('fal-ai/ffmpeg-api/extract-frame', {
     input: { video_url: videoUrl, frame_type: 'first' },
-  });
+    usage: { sourceType: 'media', operation: 'video-preview', mediaRef: `gcs:${objectPath}` },
+  }, userId);
   const frameUrl = result.data.images?.[0]?.url;
   if (!frameUrl) throw new Error('Frame extraction returned no image');
 

@@ -9,7 +9,7 @@ import { describeFalError } from '@/lib/falErrors';
 import { getSignedReadUrl, signGcsRef, uploadToGCS } from '@/lib/gcs';
 import { signFlowMediaUrl } from '@/lib/flowMedia';
 import { MASK_ENDPOINT, MASK_RESOLUTION } from '@/lib/maskGeneration';
-import { fetchMaskImage, prepareBinaryMaskImages } from '@/lib/maskGenerationServer';
+import { fetchMaskImage, prepareObjectMaskImages } from '@/lib/maskGenerationServer';
 import { ensureEditorSigningConfigured, loadEditorImage, requireEditorImages, resolveEditorReference, signEditorQueueReceipt, validateEditorIds, verifyEditorQueueReceipt, verifyEditorSelection } from '@/lib/imageEditorServer';
 import { compileEditorPrompt, editorReferenceUrls } from '@/lib/imageEditorReferences';
 import { prepareEditorProviderImage } from '@/lib/imageEditorImageProcessing';
@@ -58,7 +58,6 @@ export async function POST(request: NextRequest) {
       referenceUrls = editorReferenceUrls(referenceImageUrls, referenceImageUrl);
       compiledPrompt = compileEditorPrompt(prompt.trim(), promptTags, referenceUrls);
     } catch (error) {
-    { const response = budgetErrorResponse(error); if (response) return response; }
       throw new FlowClientError(error instanceof Error ? error.message : 'Check your reference images and tags.');
     }
     const references = [];
@@ -68,7 +67,7 @@ export async function POST(request: NextRequest) {
     }
     const [loaded, mask] = await Promise.all([loadEditorImage(source.url), fetchMaskImage(await signGcsRef(selection.maskRef))]);
     if (loaded.width !== selection.width || loaded.height !== selection.height) throw new FlowClientError('The image size changed. Select the object again.');
-    const prepared = await prepareBinaryMaskImages(loaded.original, mask);
+    const prepared = await prepareObjectMaskImages(loaded.original, mask);
     const workingImage = await prepareEditorProviderImage(prepared.workingSource, true);
     const prefix = `${user.id}/image-editor/edit-${versionId}-${crypto.randomUUID()}`;
     const workingKey = `${prefix}-working.${workingImage.extension}`;
@@ -109,13 +108,13 @@ export async function POST(request: NextRequest) {
         prompt: `Edit only the selected ${selection.objectLabel} inside the white mask in the first image. ${compiledPrompt}\nPreserve all other objects, composition, lighting, and pixels outside the mask.${referenceRefs.length ? ' Use the remaining images only as visual references for the selected object.' : ''}`,
         image_urls: images, mask_url: maskUrl, output_format: 'png', resolution: MASK_RESOLUTION,
         aspect_ratio: 'auto', num_images: 1, limit_generations: true,
-      }, headers });
+      }, headers, usage: { sourceType: 'canvas', sourceId, nodeId, operation: 'object-edit' } });
       requestId = queued.request_id;
     } catch (error) {
-    { const response = budgetErrorResponse(error); if (response) return response; }
       // A lost response can hide an accepted, billable request. Keep that edit
       // reserved rather than unlocking a new paid retry with another UUID.
-      const rejected = error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408;
+      const rejected = (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408)
+        || (error instanceof Error && 'submitted' in error && error.submitted === false);
       if (submissionAttempted && !rejected) {
         const message = 'The provider connection was interrupted while submitting this edit. It may already be queued; keep checking this version before starting another edit.';
         await db.from('generations').update({ error_message: message }).eq('id', versionId).eq('user_id', user.id);

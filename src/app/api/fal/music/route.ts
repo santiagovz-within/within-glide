@@ -53,7 +53,7 @@ export async function POST(request: NextRequest) {
     if (insertError) throw new Error(`Could not save music generation: ${insertError.message}`);
     let requestId: string;
     try {
-      ({ request_id: requestId } = await submitBudgetedFal(user.id, model.endpoint, { input, headers }));
+      ({ request_id: requestId } = await submitBudgetedFal(user.id, model.endpoint, { input, headers, usage: { sourceType: body.sourceType, sourceId: body.sourceId, nodeId: body.nodeId, operation: 'music' } }));
     } catch (error) {
       await supabase.from('generations').update({ status: 'failed', error_message: describeFalError(error) }).eq('id', id).eq('user_id', user.id);
       throw error;

@@ -87,6 +87,9 @@ function routes(harness, overrides = {}) {
       getOrCreateEditorAnalysis: async (_scope, create) => create(),
       readEditorAnalysis: async () => undefined,
     },
+    '@/lib/imageEditorMaskCache': { getOrCreateEditorMask: async (_scope, _object, create) => create() },
+    '@/lib/dailyBudgetServer': { assertDailyBudget: async () => {}, budgetErrorResponse: () => null },
+    '@/lib/budgetedFal': { submitBudgetedFal: async (_user, endpoint, options) => dependencies['@fal-ai/client'].fal.queue.submit(endpoint, options) },
     '@/lib/falResult': { subscribeToFalWithBilling: async (endpoint, options) => dependencies['@fal-ai/client'].fal.subscribe(endpoint, options) },
     '@/lib/falStorage': { getFalStorageHeaders: async () => ({ 'X-Test': 'private' }) },
     '@/lib/flowMedia': { signFlowMediaUrl: async value => { signedFields.push(value); return signed(value); } },
@@ -256,6 +259,43 @@ test('segmentation keeps a valid candidate when another returned mask is empty o
     const maskUpload=setup.uploads.find(item=>item.key.endsWith('-mask.png'));
     assert.deepEqual((await sharp(maskUpload.bytes).metadata()).width,32);
   } finally {globalThis.fetch=oldFetch;}
+});
+
+test('cached segmentation signs a reusable mask without downloading images, uploading, or calling SAM', async () => {
+  const harness = dbHarness(); let lookups = 0, signatures = 0;
+  const setup = routes(harness, {
+    '@/lib/imageEditorMaskCache': { getOrCreateEditorMask: async (scope, selected) => {
+      lookups++;
+      assert.deepEqual(scope, { userId, sourceId, nodeId, imageRef: original });
+      assert.equal(selected.id, object.id);
+      return { maskRef, width: 32, height: 24 };
+    } },
+    '@/lib/gcs': { ...gcs, getSignedReadUrl: async key => { signatures++; return signed(key); } },
+  });
+  const route = load('src/app/api/image-editor/segment/route.ts', setup.dependencies);
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error('Cached selections must not download or infer'); };
+  try {
+    for (let i = 0; i < 2; i++) {
+      const response = await route.POST({ json: async () => ({ sourceId, nodeId, imageUrl: original, object }) });
+      assert.equal(response.status, 200, await response.clone().text());
+      const result = await response.json();
+      const verified = helper.verifyEditorSelection(result.selectionToken, { userId, sourceId, nodeId, imageUrl: original });
+      assert.equal(verified.maskRef, maskRef); assert.ok(verified.expiresAt > Date.now() + 11 * 60 * 60_000);
+      assert.equal(result.maskUrl, signed(maskRef));
+    }
+    assert.equal(lookups, 2); assert.equal(signatures, 2); assert.equal(setup.uploads.length, 0);
+  } finally { globalThis.fetch = oldFetch; }
+});
+
+test('unauthorized image access is rejected before any persistent mask lookup', async () => {
+  let lookups = 0;
+  const setup = routes(dbHarness({ owned: false }), {
+    '@/lib/imageEditorMaskCache': { getOrCreateEditorMask: async () => { lookups++; throw new Error('Cache must not be reached'); } },
+  });
+  const response = await load('src/app/api/image-editor/segment/route.ts', setup.dependencies)
+    .POST({ json: async () => ({ sourceId, nodeId, imageUrl: original, object }) });
+  assert.equal(response.status, 404); assert.equal(lookups, 0);
 });
 
 test('object edits reserve a record and use mask_url with an opaque matched source; retries never queue twice', async () => {

@@ -88,6 +88,12 @@ function pillStyle(active: boolean, disabled = false, danger = false): React.CSS
 // ─── Component ─────────────────────────────────────────────────────────────────
 
 export function RealtimePage() {
+  const [brands, setBrands] = useState<Array<{ id: string; name: string }>>([]);
+  const [brandId, setBrandId] = useState('');
+  const brandRef = useRef('');
+  useEffect(() => {
+    fetch('/api/clients').then(response => response.json()).then(data => setBrands(data.clients ?? [])).catch(() => {});
+  }, []);
   const [activeTool,  setActiveTool]  = useState<'brush' | 'eraser'>('brush');
   const [brushColor,  setBrushColor]  = useState('#000000');
   const [brushSize,   setBrushSize]   = useState(10);
@@ -211,7 +217,7 @@ export function RealtimePage() {
   const sendBudgetedFrame = useCallback(async (imageUrl: string) => {
     try {
       const response = await fetch('/api/realtime/usage', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}) });
+        body: JSON.stringify({ eventId: crypto.randomUUID(), clientId: brandRef.current || null }) });
       const data = await response.json();
       if (typeof data.costUsd === 'number') setUsage({ costUsd: data.costUsd, requestCount: data.requestCount ?? 0 });
       if (!response.ok) throw new Error(data.error || 'Could not check your budget.');
@@ -371,6 +377,14 @@ export function RealtimePage() {
         className="flex items-center gap-4 px-5 shrink-0"
         style={{ height: 52, borderBottom: 'var(--border-default)', background: 'var(--color-bg-elevated)' }}
       >
+        <label className="flex items-center gap-2 text-xs" style={{ color: 'var(--color-white-muted)' }}>
+          Brand
+          <select aria-label="Realtime usage brand" value={brandId} onChange={event => { setBrandId(event.target.value); brandRef.current = event.target.value; }}
+            style={{ background: 'var(--color-bg-darkest)', color: 'var(--color-white)', border: 'var(--border-default)', borderRadius: 6, padding: '4px 8px', maxWidth: 180 }}>
+            <option value="">Unassigned</option>
+            {brands.map(brand => <option key={brand.id} value={brand.id}>{brand.name}</option>)}
+          </select>
+        </label>
         <div className="flex items-center gap-2">
           <Zap size={12} style={{ color: 'var(--color-accent)' }} />
           <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--color-accent)' }}>Beta</span>

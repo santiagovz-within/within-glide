@@ -1,4 +1,4 @@
-import { submitBudgetedFal, settleFalBudget } from '@/lib/budgetedFal';
+import { submitBudgetedFal, settleFalBudget, type BudgetedFalOptions } from '@/lib/budgetedFal';
 import 'server-only';
 
 import { ApiError, ValidationError, fal } from '@fal-ai/client';
@@ -14,6 +14,7 @@ fal.config({ credentials: process.env.FAL_KEY });
 export interface FalResultWithBilling<T> {
   data: T;
   requestId: string;
+  gatewayRequestId?: string;
   billableUnits: number | null;
 }
 
@@ -33,10 +34,6 @@ interface FalBillingPersistenceResult {
   error: unknown | null;
 }
 
-interface FalSubscribeOptions {
-  input: Record<string, unknown>;
-  headers?: Record<string, string>;
-}
 
 function parseBillableUnits(value: string | null): number | null {
   if (value === null || value.trim() === '') return null;
@@ -60,6 +57,7 @@ async function responseBody(response: Response): Promise<unknown> {
 export async function fetchFalQueueResult<T>(
   responseUrl: string,
   fallbackRequestId: string,
+  terminalFailure = false,
 ): Promise<FalResultWithBilling<T>> {
   const falKey = process.env.FAL_KEY;
   if (!falKey) throw new Error('FAL_KEY is not configured');
@@ -93,32 +91,38 @@ export async function fetchFalQueueResult<T>(
 
   if (!response) throw networkError instanceof Error ? networkError : new Error('Fal result request failed');
 
-  const body = await responseBody(response);
   const requestId = response.headers.get(REQUEST_ID_HEADER) || fallbackRequestId;
+  // A malformed model response can still be billed. Record the headers before
+  // decoding output so output-processing failures do not lose provider usage.
+  const billableUnits = parseBillableUnits(response.headers.get(BILLABLE_UNITS_HEADER));
+  if (response.ok) await settleFalBudget(fallbackRequestId, billableUnits, false, requestId);
+  else if (terminalFailure || [400, 422].includes(response.status)) await settleFalBudget(fallbackRequestId, billableUnits, true, requestId);
+  const body = await responseBody(response);
   if (!response.ok) {
-    if ([400, 422].includes(response.status)) await settleFalBudget(fallbackRequestId, parseBillableUnits(response.headers.get(BILLABLE_UNITS_HEADER)), true);
     const ErrorType = response.status === 422 ? ValidationError : ApiError;
     throw new ErrorType({
       message: errorMessage(body, response.statusText),
       status: response.status,
       body,
-      requestId,
+      requestId: fallbackRequestId,
       timeoutType: response.headers.get(REQUEST_TIMEOUT_TYPE_HEADER) || undefined,
     });
   }
 
-  await settleFalBudget(fallbackRequestId, parseBillableUnits(response.headers.get(BILLABLE_UNITS_HEADER)));
   return {
     data: body as T,
-    requestId,
-    billableUnits: parseBillableUnits(response.headers.get(BILLABLE_UNITS_HEADER)),
+    // Queue retries can change the gateway ID. Output rows must retain the
+    // canonical queue ID so their charge still deduplicates against the ledger.
+    requestId: fallbackRequestId,
+    gatewayRequestId: requestId,
+    billableUnits,
   };
 }
 
 /** Queue-backed replacement for fal.subscribe that retains result headers. */
 export async function subscribeToFalWithBilling<T>(
   endpoint: string,
-  options: FalSubscribeOptions,
+  options: BudgetedFalOptions,
   userId: string,
 ): Promise<FalResultWithBilling<T>> {
   const { request_id: requestId } = await submitBudgetedFal(userId, endpoint, options);

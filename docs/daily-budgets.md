@@ -18,8 +18,10 @@ does not carry over. Repeated/concurrent decisions cannot add credit twice.
 ## Required rollout
 
 1. Apply `supabase/migrations/020_daily_budgets.sql` to the production Supabase
-   database **before** releasing the app. It depends on the existing profiles,
-   generations (including migration 014), and realtime_usage tables.
+   database **before** releasing the app, then apply
+   `supabase/migrations/021_fal_usage_attribution.sql`. The first migration depends
+   on the existing profiles, generations (including migration 014), and
+   realtime_usage tables; the second adds user/brand request accounting.
 2. Keep the existing `GMAIL_USER`, `GMAIL_APP_PASSWORD`,
    `SUPABASE_SERVICE_ROLE_KEY`, and `NEXT_PUBLIC_APP_URL` configured. No additional
    email provider or user password is needed. The app URL must be the canonical
@@ -55,8 +57,10 @@ are also blocked once the generation budget is exhausted, but their separate
 Gemini API token charges are not part of the existing FAL generation-spend total.
 Realtime retains its existing $4 sub-limit and per-frame compute estimate; it
 now admits/records frames atomically on the same CDMX calendar day before sending.
-Automatic media thumbnail extraction is background storage work, not a user
-request, and is outside this generation budget.
+FAL video-frame extraction is also metered against the media owner and original
+brand. Existing posters are reused without another FAL request. Personal uploads
+and chats without a brand remain explicitly unassigned. Realtime frames can be
+attributed to a brand using the selector in the realtime toolbar.
 
 Completed ledger entries are counted once per provider request, even when a
 request yields several gallery rows. Legacy generations are counted from
@@ -65,8 +69,19 @@ A job is attributed to the day it was submitted, even if it finishes tomorrow.
 
 ## Recovery and notifications
 
-Dashboard status checks reconcile up to eight outstanding provider jobs, so
-closing the generation tab does not avoid charges. Confirmed provider rejection
+Every FAL queue request is recorded before submission, with its user, brand,
+flow/session, node and operation. Signed FAL completion callbacks at
+`/api/fal/usage-webhook` repair missing request IDs and record billing independently
+of browser polling. The callback checks both a per-reservation token and FAL’s
+Ed25519 signature. It uses `NEXT_PUBLIC_APP_URL` (or an explicit
+`FAL_USAGE_WEBHOOK_ORIGIN`); localhost uses polling. Signing uses
+`FAL_USAGE_SIGNING_SECRET` when set, otherwise the existing service-role secret.
+
+Dashboard status checks also reconcile up to eight outstanding provider jobs.
+Measured units are retained when prices are unavailable, so pricing can be
+repaired after temporary outputs expire. Spending reports include SAM selection
+and preview requests, deduplicate generation outputs, and show unpriced requests
+per user and brand. Realtime cost is explicitly an estimate, not provider billing. Confirmed provider rejection
 releases the hold; ambiguous timeouts retain it to prevent duplicate paid work.
 Stale or unpriced holds remain visible separately from recorded spend.
 

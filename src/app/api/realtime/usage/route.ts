@@ -1,6 +1,7 @@
 import { budgetDay } from '@/lib/dailyBudget';
 import { requireBudgetUser, budgetErrorResponse } from '@/lib/dailyBudgetServer';
-import { NextResponse } from 'next/server';
+import { isClientId, validateClient, FlowClientError } from '@/lib/flowClients';
+import { NextRequest, NextResponse } from 'next/server';
 import { createClient, createAdminClient } from '@/lib/supabase/server';
 
 const CAP_USD = 4;
@@ -46,10 +47,16 @@ export async function GET() {
   }
 }
 
-export async function POST() {
+export async function POST(request: NextRequest) {
   try {
     const { user } = await requireBudgetUser();
-    const { data, error } = await createAdminClient().rpc('glide_charge_realtime', { p_user: user.id });
+    const body = await request.json().catch(() => ({}));
+    if (body.eventId !== undefined && !isClientId(body.eventId)) return NextResponse.json({ error: 'Invalid usage identifier.' }, { status: 400 });
+    const db = createAdminClient();
+    const clientId = body.clientId ? await validateClient(db, body.clientId) : null;
+    const { data, error } = await db.rpc('glide_charge_realtime_tracked', {
+      p_user: user.id, p_event: body.eventId ?? crypto.randomUUID(), p_client: clientId,
+    });
     if (error || !data) throw error ?? new Error('No usage result');
     if (!data.allowed) return NextResponse.json({ ...data,
       code: data.realtimeCapped ? 'realtime_cap_exceeded' : 'daily_budget_exceeded',
@@ -57,6 +64,7 @@ export async function POST() {
     }, { status: 402 });
     return NextResponse.json(data);
   } catch (error) {
+    if (error instanceof FlowClientError) return NextResponse.json({ error: error.message }, { status: error.status });
     return budgetErrorResponse(error) ?? NextResponse.json({ error: 'Could not reserve realtime budget. Please try again.' }, { status: 503 });
   }
 }

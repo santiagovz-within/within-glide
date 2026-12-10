@@ -33,7 +33,7 @@ function hitsMask(rect: Rectangle, pixels: Buffer, width: number, changed: Recta
   const left = Math.max(changed.left, Math.floor(rect.left)), right = Math.min(changed.right, Math.ceil(rect.right));
   const top = Math.max(changed.top, Math.floor(rect.top)), bottom = Math.min(changed.bottom, Math.ceil(rect.bottom));
   for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {
-    if (pixels[y * width + x] > 127) return true;
+    if (pixels[y * width + x] > 0) return true;
   }
   return false;
 }
@@ -71,7 +71,7 @@ export async function analyzeEditedRegion(ai: Pick<GoogleGenAI, 'models'>, input
   } catch { return; }
   let left = width, top = height, right = 0, bottom = 0;
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-    if (pixels[y * width + x] > 127) {
+    if (pixels[y * width + x] > 0) {
       left = Math.min(left, x); top = Math.min(top, y); right = Math.max(right, x + 1); bottom = Math.max(bottom, y + 1);
     }
   }

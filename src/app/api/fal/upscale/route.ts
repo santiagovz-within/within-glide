@@ -46,7 +46,7 @@ export async function POST(request: NextRequest) {
 
     const result = await subscribeToFalWithBilling<Record<string, unknown>>(modelConfig.endpoint, {
       input: falInput,
-      headers: falHeaders,
+      headers: falHeaders, usage: { sourceType: sourceType ?? 'canvas', sourceId, nodeId, operation: 'image-upscale' },
     }, user.id);
 
     const d = result.data;

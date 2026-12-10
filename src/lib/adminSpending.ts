@@ -31,7 +31,7 @@ export interface UserSpendingData {
   clients: ClientSpending[];
   unassignedCostUsd: number;
   unassignedGenerations: number;
-  users: { userId: string; username: string; costUsd: number }[];
+  users: { userId: string; username: string; costUsd: number; unpricedRequests?: number }[];
 }
 
 export class InvalidSpendingSelection extends Error {}

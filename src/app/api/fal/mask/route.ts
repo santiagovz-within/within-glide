@@ -70,7 +70,7 @@ export async function POST(request: NextRequest) {
       const queued = await submitBudgetedFal(user.id, MASK_ENDPOINT, { input: {
         prompt: prompt.trim(), image_urls: [sourceUrl], mask_url: maskUrl,
         output_format: 'png', resolution: MASK_RESOLUTION, aspect_ratio: 'auto', num_images: 1, limit_generations: true,
-      }, headers });
+      }, headers, usage: { sourceType: 'canvas', sourceId, nodeId, operation: 'mask-edit' } });
       requestId = queued.request_id;
     } catch (error) {
       await supabase.from('generations').update({ status: 'failed', error_message: describeFalError(error) })

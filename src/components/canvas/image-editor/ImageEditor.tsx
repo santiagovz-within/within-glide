@@ -95,6 +95,7 @@ export function ImageEditor({ nodeId, originalImageUrl, model, onClose }: {
     const imageUrl = sourceForVersion(version.id);
     const key = `${canonicalizeGcsUrl(imageUrl)}:${object.id}`;
     const cached = selectionCache.current.get(key);
+    // Refresh short-lived credentials periodically; the server reuses the durable mask.
     if (cached && Date.now() - cached.createdAt < 5 * 60_000) return cached.result;
     const result = await postEditor<EditorSelection>('segment', { sourceId, nodeId, imageUrl: await resolveMediaUrl(imageUrl), object }, signal);
     if (!signal.aborted) selectionCache.current.set(key, { result, createdAt: Date.now() });

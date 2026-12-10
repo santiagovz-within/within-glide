@@ -89,7 +89,7 @@ test('ranking combines sources, excludes unknown and failed costs, and respects 
       generation('5', 'future', 100, '2026-01-01T01:00:00.000Z'),
       { ...generation('6', 'bob', null), billing: { costUsd: 1 } },
     ],
-    realtime_usage: [
+    realtime_usage_legacy: [
       { user_id: 'bob', cost_usd: '4', usage_date: '2026-01-01' },
       { user_id: 'realtime-only', cost_usd: 0.25, usage_date: '2026-01-01' },
       { user_id: 'alice', cost_usd: 50, usage_date: '2025-12-31' },
@@ -98,7 +98,7 @@ test('ranking combines sources, excludes unknown and failed costs, and respects 
   };
   const day = await getUserSpending(database(tables), 'day');
   assert.deepEqual(day.users, [
-    { userId: 'bob', username: 'Bob', costUsd: 5 },
+    { userId: 'bob', username: 'Bob', costUsd: 5, unpricedRequests: 1 },
     { userId: 'alice', username: 'Alice', costUsd: 2 },
     { userId: 'realtime-only', username: 'realtime', costUsd: 0.25 },
   ]);
@@ -128,7 +128,7 @@ test('empty data is zero, while database failures never return misleading partia
   const result = await getUserSpending(database({}), 'all');
   assert.deepEqual(result.users, []);
   assert.equal(result.totalCostUsd, 0);
-  for (const failureTable of ['generations', 'realtime_usage', 'profiles']) {
+  for (const failureTable of ['generations', 'realtime_usage_legacy', 'profiles', 'daily_budget_ledger', 'realtime_usage_events']) {
     await assert.rejects(getUserSpending(database({ generations: [generation('1', 'alice', 3)] }, { failureTable }), 'day'));
   }
 });
@@ -196,7 +196,7 @@ test('historical rankings include the chosen period only for both cost sources',
       generation('5', 'alice', 16, '2026-01-01T00:00:00.000Z'),
       generation('6', 'alice', 32, '2024-12-31T23:59:59.999Z'),
     ],
-    realtime_usage: [
+    realtime_usage_legacy: [
       { user_id: 'alice', cost_usd: 1, usage_date: '2025-01-01' },
       { user_id: 'alice', cost_usd: 2, usage_date: '2025-12-01' },
       { user_id: 'alice', cost_usd: 4, usage_date: '2025-12-31' },
@@ -217,7 +217,7 @@ test('daily buckets reconcile with user totals and mark missing costs on their o
       { ...generation('3', 'bob', null, '2025-12-02T23:59:59.999Z'), billing: { costUsd: 2 } },
       generation('4', 'alice', null, '2025-12-03T00:00:00.000Z'),
     ],
-    realtime_usage: [
+    realtime_usage_legacy: [
       { user_id: 'bob', cost_usd: '2.5', usage_date: '2025-12-01' },
       { user_id: 'alice', cost_usd: 3, usage_date: '2025-12-02' },
     ],
@@ -239,7 +239,7 @@ test('weeks start Monday and cross month/year boundaries for both sources', asyn
   assert.deepEqual(helpers.spendingWindow('week', now, '2026-01-04'), helpers.spendingWindow('week', now, '2026-01-01'));
   const result = await getUserSpending(database({
     generations: [generation('1', 'a', 50, '2025-12-21T23:59:59.999Z'), generation('2', 'a', 18, '2025-12-22T00:00:00.000Z'), generation('3', 'b', 100, '2025-12-28T23:59:59.999Z'), generation('4', 'b', 75, '2025-12-29T00:00:00.000Z')],
-    realtime_usage: [{ user_id: 'a', cost_usd: 2, usage_date: '2025-12-28' }, { user_id: 'a', cost_usd: 3, usage_date: '2025-12-29' }],
+    realtime_usage_legacy: [{ user_id: 'a', cost_usd: 2, usage_date: '2025-12-28' }, { user_id: 'a', cost_usd: 3, usage_date: '2025-12-29' }],
   }), 'week', '2025-12-24');
   assert.equal(result.totalCostUsd, 120);
   assert.deepEqual(result.dailySpend.map(day => day.date), ['2025-12-22', '2025-12-28']);
@@ -297,7 +297,7 @@ test('client totals reconcile with users, include retained deleted-flow costs an
       { ...generation('7', 'alice', 100), client_id: 'a', source_id: 'flow-1', status: 'failed' },
       { ...generation('8', 'alice', null), client_id: null },
     ],
-    realtime_usage: [{ user_id: 'alice', usage_date: '2026-01-01', cost_usd: 4 }],
+    realtime_usage_legacy: [{ user_id: 'alice', usage_date: '2026-01-01', cost_usd: 4 }],
     clients: [{ id: 'a', name: 'Renamed client' }, { id: 'b', name: 'Other client' }],
     profiles: [],
   };
@@ -310,4 +310,29 @@ test('client totals reconcile with users, include retained deleted-flow costs an
   assert.equal(result.unassignedGenerations, 2);
   assert.equal(result.totalCostUsd, result.clients.reduce((sum, client) => sum + client.costUsd, result.unassignedCostUsd));
   await assert.rejects(getUserSpending(database(tables, { failureTable: 'clients' }), 'all'));
+});
+
+test('SAM and preview charges survive without outputs, snapshot brands, and deduplicate multi-output jobs', async()=>{
+ const record=(id,cost,status='completed')=>({id,user_id:'alice',client_id:'brand-a',source_id:'flow',cost_usd:cost,status,created_at:'2026-01-01T00:00:00.000Z',provider_request_id:id});
+ const tables={daily_budget_ledger:[record('sam',.01),record('preview',.02),record('image',.2),record('unknown',null,'unpriced'),record('failed',null,'failed')],
+  generations:[{...generation('output1','alice',.2),fal_request_id:'image',client_id:'brand-changed'}, {...generation('output2','alice',.2),fal_request_id:'image',client_id:'brand-changed'}],
+  clients:[{id:'brand-a',name:'Brand A'}]};
+ const result=await getUserSpending(database(tables,{rowLimit:2}),'day');
+ assert.ok(Math.abs(result.totalCostUsd-.23)<1e-9);assert.equal(result.clients.length,1);assert.equal(result.clients[0].clientId,'brand-a');
+ assert.equal(result.clients[0].generations,4);assert.equal(result.clients[0].unpricedGenerations,1);assert.equal(result.users[0].unpricedRequests,1);
+ assert.equal(result.unpricedGenerations,1);
+});
+test('ledger submission date owns delayed results; realtime events add brand spend without duplicating legacy totals',async()=>{
+ const result=await getUserSpending(database({
+  daily_budget_ledger:[{id:'yesterday',user_id:'alice',cost_usd:2,status:'completed',created_at:'2025-12-31T20:00:00Z',provider_request_id:'delayed'}],
+  generations:[{...generation('saved-today','alice',2),fal_request_id:'delayed'}],
+  realtime_usage_events:[{id:'frame',user_id:'alice',client_id:'brand',created_at:'2026-01-01T00:00:00Z',cost_usd:.00388}],
+  realtime_usage_legacy:[{user_id:'alice',usage_date:'2026-01-01',cost_usd:.01}],
+  clients:[{id:'brand',name:'Realtime brand'}],
+ }),'day');
+ assert.equal(result.totalCostUsd,.01388);assert.equal(result.clients[0].costUsd,.00388);assert.equal(result.unassignedCostUsd,.01);
+});
+test('unpriced-only users stay visible rather than disappearing as zero spend',async()=>{
+ const result=await getUserSpending(database({daily_budget_ledger:[{id:'sam',user_id:'waiting',client_id:'brand',status:'unpriced',cost_usd:null,created_at:'2026-01-01T00:00:00Z'}]}),'day');
+ assert.equal(result.users[0].userId,'waiting');assert.equal(result.users[0].costUsd,0);assert.equal(result.users[0].unpricedRequests,1);
 });

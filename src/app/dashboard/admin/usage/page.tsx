@@ -317,7 +317,7 @@ function UserSpending() {
                 <table className="w-full text-sm text-left">
                   <thead style={{ color: 'var(--color-white-muted)' }}><tr>
                     <th className="py-2 font-medium">Client</th><th className="p-2 text-right font-medium">Flows</th>
-                    <th className="p-2 text-right font-medium">Generations</th><th className="p-2 text-right font-medium">Unpriced</th>
+                    <th className="p-2 text-right font-medium">Requests</th><th className="p-2 text-right font-medium">Unpriced</th>
                     <th className="py-2 text-right font-medium">Recorded USD</th>
                   </tr></thead>
                   <tbody>{data.clients.map(client => <tr key={client.clientId} style={{ borderTop: 'var(--border-default)' }}>
@@ -326,9 +326,9 @@ function UserSpending() {
                     <td className="py-3 text-right tabular-nums">{formatSpending(client.costUsd)}</td>
                   </tr>)}</tbody>
                 </table>
-                {data.clients.length === 0 && <p className="text-xs py-3">No client generations for this period.</p>}
+                {data.clients.length === 0 && <p className="text-xs py-3">No client requests for this period.</p>}
                 <div className="flex justify-between gap-4 text-xs pt-4" style={{ borderTop: 'var(--border-default)', color: 'var(--color-white-muted)' }}>
-                  <span>Unassigned / outside flows · {data.unassignedGenerations} generations + realtime</span>
+                  <span>Unassigned / outside flows · {data.unassignedGenerations} requests + legacy realtime</span>
                   <span className="tabular-nums">{formatSpending(data.unassignedCostUsd)}</span>
                 </div>
               </div>
@@ -338,14 +338,14 @@ function UserSpending() {
               <div className="max-h-80 overflow-auto">
                 {data.users.map((user, index) => (
                   <BarRow key={user.userId} label={`${index + 1}. ${user.username}`} value={user.costUsd}
-                    max={data.users[0].costUsd} valueLabel={formatSpending(user.costUsd)} gradient />
+                    max={Math.max(data.users[0].costUsd, 0.01)} valueLabel={`${formatSpending(user.costUsd)}${user.unpricedRequests ? ` · ${user.unpricedRequests} unpriced` : ''}`} gradient />
                 ))}
               </div>
             )}
             <p className="text-xs mt-4" style={{ color: 'var(--color-white-muted)' }}>
-              Recorded generation costs + realtime usage.
-              {data.unpricedGenerations > 0 && ` ${data.unpricedGenerations.toLocaleString()} completed generation${data.unpricedGenerations === 1 ? '' : 's'} without recorded costs excluded.`}
-              {' '}History includes retained records only; deleted generations are excluded.
+              Recorded provider costs, including selections and previews, plus estimated realtime usage.
+              {data.unpricedGenerations > 0 && ` ${data.unpricedGenerations.toLocaleString()} request${data.unpricedGenerations === 1 ? '' : 's'} without recorded costs excluded.`}
+              {' '}History includes retained records. Tracked requests remain after an output is deleted.
             </p>
           </>
         )}

@@ -31,7 +31,7 @@ export async function POST(request: NextRequest) {
         enhance_prompt_mode: 'standard',
         enable_safety_checker: true,
       },
-      headers,
+      headers, usage: { sourceType: 'canvas', sourceId, nodeId, operation: 'layerize' },
     });
     const { error } = await supabase.from('generations').insert({
       user_id: user.id,

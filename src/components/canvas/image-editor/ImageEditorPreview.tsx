@@ -50,6 +50,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   const failedAnalysis = useRef<{ versionId: string; refresh: boolean } | undefined>(undefined);
   const [selection, setSelection] = useState<{ versionId: string; objectId: string; result: EditorSelection }>();
   const [selecting, setSelecting] = useState(false);
+  const [showRefinement, setShowRefinement] = useState(false);
   const [selectionError, setSelectionError] = useState('');
   const [selectionRetry, setSelectionRetry] = useState(0);
   const [naturalSize, setNaturalSize] = useState({ width: asset.width ?? 1000, height: asset.height ?? 1000 });
@@ -179,18 +180,24 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   useEffect(() => {
     if (previewMode || !selected || !onSelectObject) return;
     const controller = new AbortController();
+    let indicator: number | undefined;
     void (async () => {
       await Promise.resolve();
       if (controller.signal.aborted) return;
-      setSelecting(true); setSelection(undefined); setSelectionError('');
+      setSelecting(true); setShowRefinement(false); setSelection(undefined); setSelectionError('');
+      // A warm selection should appear immediately, without flashing a loading animation.
+      indicator = window.setTimeout(() => { if (!controller.signal.aborted) setShowRefinement(true); }, 250);
       try {
         const result = await onSelectObject(version, selected, controller.signal);
         if (!controller.signal.aborted) setSelection({ versionId: version.id, objectId: selected.id, result });
       } catch (error) {
         if (!controller.signal.aborted) setSelectionError(error instanceof Error ? error.message : 'Could not select this object.');
-      } finally { if (!controller.signal.aborted) setSelecting(false); }
+      } finally {
+        clearTimeout(indicator);
+        if (!controller.signal.aborted) { setSelecting(false); setShowRefinement(false); }
+      }
     })();
-    return () => controller.abort();
+    return () => { clearTimeout(indicator); controller.abort(); };
     // Refreshing a signed image URL must not purchase another segmentation.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected?.id, version.id, onSelectObject, previewMode, selectionRetry]);
@@ -319,7 +326,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
             </button>)}</div>}
         </> : <>
           <div className={styles.detailHeading}><button className={styles.iconButton} aria-label="Back to objects" disabled={editing} onClick={() => { setSelectedId(undefined); setHoverId(undefined); }}><ArrowLeft size={20} /></button><h2>{selected.label}</h2></div>
-          <p className={styles.panelHelp}>{previewMode ? 'Only this selection will change.' : selecting ? 'Selecting this object…' : currentSelection ? 'The highlighted area will change. Everything outside it is preserved.' : 'Review the selection before generating.'}</p>
+          <p className={styles.panelHelp}>{previewMode ? 'Only this selection will change.' : selecting ? 'Refining selection… You can write your edits while we find its edges.' : currentSelection ? 'The highlighted area will change. Everything outside it is preserved.' : 'Review the selection before generating.'}</p>
           {selectionError && <div className={styles.errorPanel} role="alert"><p>{selectionError}</p><button disabled={editing} onClick={() => setSelectionRetry(value => value + 1)}>Retry selection</button></div>}
           <div className={styles.selectedCard}><EditorImage asset={displayAsset} version={version} crop={selected.crop} /><span>{selected.description}</span></div>
           <label className={styles.sectionLabel}>Recolor</label>
@@ -372,7 +379,10 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
           {mode === 'select' && !analyzing && !editing && <>
             <svg className={styles.selectionOutline} viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
               {currentSelection && <><defs><mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="1000" height="1000" style={{ maskType: 'luminance' }}><image href={currentSelection.maskUrl} width="1000" height="1000" preserveAspectRatio="none"/></mask></defs><rect width="1000" height="1000" fill="#ffc9d9" opacity=".38" mask={`url(#${maskId})`}/></>}
-              {!currentSelection && highlighted && (highlighted.outline ? <path d={highlighted.outline} /> : <rect className={styles.objectBounds} x={highlighted.crop.x * 10} y={highlighted.crop.y * 10} width={highlighted.crop.width * 10} height={highlighted.crop.height * 10}/>)}</svg>
+              {!currentSelection && highlighted && !(selecting && showRefinement && selected) && (highlighted.outline ? <path d={highlighted.outline} /> : <rect className={styles.objectBounds} x={highlighted.crop.x * 10} y={highlighted.crop.y * 10} width={highlighted.crop.width * 10} height={highlighted.crop.height * 10}/>)}</svg>
+            {selecting && showRefinement && selected && <svg className={styles.refiningSelection} viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
+              <g className={styles.refiningGlow}>{selected.outline ? <path d={selected.outline} /> : <rect x={selected.crop.x * 10} y={selected.crop.y * 10} width={selected.crop.width * 10} height={selected.crop.height * 10} rx="12" />}</g>
+            </svg>}
             {displayAsset.objects.map(object => <button key={object.id} className={`${styles.hotspot} ${object.id === selectedId ? styles.selectedHotspot : ''}`}
               style={{ left: `${object.point.x}%`, top: `${object.point.y}%` }} aria-label={`Select ${object.label}`} title={object.label}
               onMouseEnter={() => setHoverId(object.id)} onMouseLeave={() => setHoverId(undefined)} onClick={() => choose(object.id)}><span /><em>{object.label}</em></button>)}
@@ -383,7 +393,8 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
             <div className={styles.divider} style={{ left: `${comparison}%` }}><span>↔</span></div>
             <input className={styles.compareRange} type="range" min="0" max="100" value={comparison} aria-label="Original versus selected version" onChange={event => setComparison(Number(event.target.value))} />
           </>}
-          {(editing || (mode === 'select' && (analyzing || (selecting && !!selected)))) && <div className={styles.busyImage}><div className={styles.scanLine} /><span><LoaderCircle size={16} className={styles.spin} />{editing ? previewMode ? 'Creating preview…' : statusMessage || 'Generating edit…' : selecting && selected ? 'Selecting object…' : 'Loading object selections…'}</span></div>}
+          {!editing && mode === 'select' && selecting && showRefinement && selected && <div className={styles.refiningStatus} role="status"><span aria-hidden="true" />Refining selection…</div>}
+          {(editing || (mode === 'select' && analyzing)) && <div className={styles.busyImage}><div className={styles.scanLine} /><span><LoaderCircle size={16} className={styles.spin} />{editing ? previewMode ? 'Creating preview…' : statusMessage || 'Generating edit…' : 'Loading object selections…'}</span></div>}
         </div>
         </div>
       </div>

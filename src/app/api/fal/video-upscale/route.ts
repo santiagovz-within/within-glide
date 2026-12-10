@@ -41,7 +41,7 @@ export async function POST(request: NextRequest) {
         ...(targetFps != null ? { target_fps: targetFps } : {}),
         ...(h264Output === true ? { H264_output: true } : {}),
       },
-      headers: falHeaders,
+      headers: falHeaders, usage: { sourceType: 'canvas', sourceId, nodeId, operation: 'video-upscale' },
     });
 
     const { error: insertError } = await supabase.from('generations').insert({

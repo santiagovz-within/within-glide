@@ -88,13 +88,71 @@ export async function prepareBinaryMaskImages(source: Buffer, binaryMask: Buffer
   return { original, mask, workingSource, workingMask, work };
 }
 
+/** Keep the saved SAM mask exact. Only object edits get this small safety margin.
+ * A bounded chamfer distance transform avoids a blur's infinite tail and keeps
+ * every pixel outside the expanded selection completely unchanged. */
+export async function prepareObjectMaskImages(source: Buffer, binaryMask: Buffer) {
+  const { data, info: { width, height } } = await sharp(binaryMask, sharpOptions)
+    .removeAlpha().greyscale().threshold(128).raw().toBuffer({ resolveWithObject: true });
+  if (!data.some(value => value === 255)) throw new Error('The selection is empty. Select the object again.');
+  // At 1K: expand 4px, feather the outer 2px. Scale down for small images,
+  // with an 8px expansion cap so large images never get a broad soft halo.
+  const expansion = Math.max(2, Math.min(8, Math.round(Math.min(width, height) / 256)));
+  const feather = Math.max(2, Math.round(expansion / 2));
+  const inner = expansion - feather / 2;
+  const outer = expansion + feather / 2;
+  const limit = Math.ceil(outer * 3) + 1;
+  const distance = new Uint8Array(width * height);
+  for (let i = 0; i < distance.length; i++) distance[i] = data[i] ? 0 : limit;
+  // Orthogonal steps cost 3, diagonals 4; round corners rather than growing boxes.
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const i = y * width + x;
+    let d = distance[i];
+    if (x) d = Math.min(d, distance[i - 1] + 3);
+    if (y) {
+      d = Math.min(d, distance[i - width] + 3);
+      if (x) d = Math.min(d, distance[i - width - 1] + 4);
+      if (x + 1 < width) d = Math.min(d, distance[i - width + 1] + 4);
+    }
+    distance[i] = d;
+  }
+  const blend = Buffer.alloc(data.length);
+  for (let y = height - 1; y >= 0; y--) for (let x = width - 1; x >= 0; x--) {
+    const i = y * width + x;
+    let d = distance[i];
+    if (x + 1 < width) d = Math.min(d, distance[i + 1] + 3);
+    if (y + 1 < height) {
+      d = Math.min(d, distance[i + width] + 3);
+      if (x) d = Math.min(d, distance[i + width - 1] + 4);
+      if (x + 1 < width) d = Math.min(d, distance[i + width + 1] + 4);
+    }
+    distance[i] = d;
+    const weight = Math.max(0, Math.min(1, (outer - d / 3) / (outer - inner)));
+    blend[i] = Math.round(255 * weight * weight * (3 - 2 * weight));
+    // The model can regenerate the entire blend support; no original-colored
+    // strip is mixed back in merely because the provider saw a smaller mask.
+    data[i] = d / 3 <= outer ? 255 : 0;
+  }
+  const raw = { width, height, channels: 1 as const };
+  const generationMask = await sharp(data, { raw }).png().toBuffer();
+  const prepared = await prepareBinaryMaskImages(source, generationMask);
+  // When downsampling, nearest-neighbor rounding can miss a fraction of the
+  // blend support. One working pixel of padding covers that sampling error;
+  // the full-resolution blend still strictly limits which pixels can change.
+  const workingMask = prepared.work.contentWidth < width || prepared.work.contentHeight < height
+    ? await sharp(prepared.workingMask).convolve({ width: 3, height: 3, kernel: Array(9).fill(1) }).threshold(1).png().toBuffer()
+    : prepared.workingMask;
+  return { ...prepared, workingMask, mask: await sharp(blend, { raw }).png().toBuffer() };
+}
+
 export interface MaskCompositeSource {
   sourceRef: string;
   maskRef: string;
   work: ReturnType<typeof maskWorkingSize>;
 }
 
-/** Copy RGBA bytes rather than alpha-blending, preserving every unmasked pixel. */
+/** Binary masks retain the original byte-copy behavior. Object edits additionally
+ * support a narrow grayscale blend, with exact RGBA preservation at weight zero. */
 export async function compositeMaskPixels(source: Buffer, mask: Buffer, generated: Buffer, work: MaskCompositeSource['work']) {
   const original = await sharp(source, sharpOptions).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const { width, height } = original.info;
@@ -104,7 +162,19 @@ export async function compositeMaskPixels(source: Buffer, mask: Buffer, generate
   const maskPixels = await sharp(mask, sharpOptions).removeAlpha().greyscale().raw().toBuffer({ resolveWithObject: true });
   if (maskPixels.info.width !== width || maskPixels.info.height !== height) throw new Error('Stored mask dimensions do not match the source.');
   for (let i = 0; i < width * height; i++) {
-    if (maskPixels.data[i] > 127) edited.copy(original.data, i * 4, i * 4, i * 4 + 4);
+    const weight = maskPixels.data[i] / 255;
+    if (weight === 0) continue;
+    const offset = i * 4;
+    if (weight === 1) { edited.copy(original.data, offset, offset, offset + 4); continue; }
+    // Interpolate premultiplied colors so transparent pixels do not add dark halos.
+    const baseAlpha = original.data[offset + 3] / 255 * (1 - weight);
+    const editAlpha = edited[offset + 3] / 255 * weight;
+    const alpha = baseAlpha + editAlpha;
+    for (let channel = 0; channel < 3; channel++) {
+      original.data[offset + channel] = alpha === 0 ? 0 : Math.round(
+        (original.data[offset + channel] * baseAlpha + edited[offset + channel] * editAlpha) / alpha);
+    }
+    original.data[offset + 3] = Math.round(alpha * 255);
   }
   return { buffer: await sharp(original.data, { raw: { width, height, channels: 4 } }).png().toBuffer(), width, height };
 }

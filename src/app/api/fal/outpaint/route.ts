@@ -69,7 +69,7 @@ export async function POST(request: NextRequest) {
           ...(expandBottom > 0 ? { expand_bottom: expandBottom } : {}),
           ...(expandLeft   > 0 ? { expand_left:   expandLeft   } : {}),
         },
-        headers: falHeaders,
+        headers: falHeaders, usage: { sourceType: sourceType ?? 'canvas', sourceId, nodeId, operation: 'image-outpaint' },
       },
       user.id,
     );
