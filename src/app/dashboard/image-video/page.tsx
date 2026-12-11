@@ -17,6 +17,7 @@ import { MODELS } from '@/lib/api/models';
 import { buildChatGenerationRequest } from '@/lib/chatGeneration';
 import { useChatGenerationPolling } from '@/lib/useChatGenerationPolling';
 import { ChatDraftActions } from '@/components/chat/ChatDraftActions';
+import type { SeedanceCompletionResolution } from '@/lib/seedanceDraft';
 import type { ChatSession, ChatMessage, Generation } from '@/types';
 
 export default function ImageVideoPage() {
@@ -260,19 +261,19 @@ export default function ImageVideoPage() {
     }
   }
 
-  async function handleCompleteDraft(draft: Generation) {
+  async function handleCompleteDraft(draft: Generation, resolution: SeedanceCompletionResolution) {
     if (!draft.source_id || completingDraft.current) return;
     completingDraft.current = true;
     setCompletingDraftId(draft.id);
     try {
       const response = await fetch('/api/fal/draft/complete', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ draftGenerationId: draft.id, sourceType: 'chat', sourceId: draft.source_id }),
+        body: JSON.stringify({ draftGenerationId: draft.id, resolution, sourceType: 'chat', sourceId: draft.source_id }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? 'Could not complete this draft.');
       const { data: gen, error } = await supabase.from('generations').select('*').eq('id', result.generationId).single();
-      if (error || !gen) throw new Error('The 1080p request was submitted. Reopen the session to view its progress.');
+      if (error || !gen) throw new Error('The completion request was submitted. Reopen the session to view its progress.');
       addGeneration(gen as Generation);
       addToGallery(gen as Generation);
       addGeneration({ ...draft, parameters: { ...draft.parameters, draftCompletionGenerationId: result.generationId } });

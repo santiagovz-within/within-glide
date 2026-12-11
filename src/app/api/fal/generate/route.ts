@@ -61,6 +61,9 @@ export async function POST(request: NextRequest) {
     const { model: requestedModel, prompt, aspectRatio = '1:1', resolution = '1K', numImages = 1, referenceImageUrls = [], sourceType, sourceId, nodeId } = body;
 
     const model = currentImageModel(requestedModel);
+    if (model === 'seedance-2-mini') {
+      return NextResponse.json({ error: 'Seedance Mini is no longer available. Select Seedance 2.0 or 2.5 for US-hosted generation.' }, { status: 400 });
+    }
     const modelConfig = FAL_MODELS[model as keyof typeof FAL_MODELS];
     if (!modelConfig) return NextResponse.json({ error: 'Unknown model' }, { status: 400 });
     if (model === 'nano-banana-3') {

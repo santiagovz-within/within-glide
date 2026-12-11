@@ -16,6 +16,7 @@ function load(path, dependencies = {}) {
   const loadedModule = { exports: {} };
   new Function('require', 'module', 'exports', outputText)(
     name => name in dependencies ? dependencies[name]
+    : name === '@/lib/imageOutputFormats' ? load('src/lib/imageOutputFormats.ts')
     : name === '@/lib/imageEdits' ? load('src/lib/imageEdits.ts')
     : name === '@/lib/utils/mediaUtils' ? load('src/lib/utils/mediaUtils.ts')
     : name === '@/lib/generationPromptHistory' ? load('src/lib/generationPromptHistory.ts')
@@ -28,8 +29,8 @@ const config = load('src/lib/api/referenceVideo.ts');
 const { buildReferenceVideoInput: build, REFERENCE_VIDEO_MODELS: models } = config;
 const expected = [
   ['kling-4', 'kling/v4/reference-to-video', 'image_urls', 'video_urls', null],
-  ['seedance-2-5', 'bytedance/seedance-2.5/reference-to-video', 'image_urls', 'video_urls', 'generate_audio'],
-  ['seedance-2', 'bytedance/seedance-2.0/reference-to-video', 'image_urls', 'video_urls', 'generate_audio'],
+  ['seedance-2-5', 'bytedance/seedance-2.5/us/reference-to-video', 'image_urls', 'video_urls', 'generate_audio'],
+  ['seedance-2', 'bytedance/seedance-2.0/us/reference-to-video', 'image_urls', 'video_urls', 'generate_audio'],
   ['google-omni-flash', 'google/gemini-omni-flash/v1.1/reference-to-video', 'image_urls', 'reference_video_urls', null],
   ['minimax-h3-max', 'minimax/h3-max/reference-to-video', 'reference_image_urls', 'reference_video_urls', null],
   ['wan-3-prime', 'alibaba/wan-3.0-prime/reference-to-video', 'reference_image_urls', 'reference_video_urls', 'audio'],
@@ -301,8 +302,8 @@ test('All reference models are registered for pricing and estimate resolutions w
 test('Seedance bills combined input/output seconds with the reference video discount', () => {
   const clip = { width: 1280, height: 720, duration: 8 };
   assert.equal(formatFalCostEstimate(estimate('seedance-2-5', { duration: 10 })), '~$4.62');
-  assert.equal(formatFalCostEstimate(estimate('seedance-2-5', { duration: 10, referenceVideos: [clip] })), '~$4.99');
-  assert.equal(formatFalCostEstimate(estimate('seedance-2-5', { duration: 30, referenceVideos: [{ ...clip, duration: 10 }] })), '~$11.09');
+  assert.equal(formatFalCostEstimate(estimate('seedance-2-5', { duration: 10, referenceVideos: [clip] })), '~$4.98');
+  assert.equal(formatFalCostEstimate(estimate('seedance-2-5', { duration: 30, referenceVideos: [{ ...clip, duration: 10 }] })), '~$11.06');
   assert.equal(estimate('seedance-2', { referenceVideos: [clip, clip] }), estimate('seedance-2', { referenceVideos: [{ ...clip, duration: 16 }] }));
   // Portrait must keep the same pixel area as landscape, including the default Auto estimate.
   assert.equal(estimate('seedance-2', { aspectRatio: '9:16' }), estimate('seedance-2'));
@@ -315,7 +316,7 @@ test('Seedance 2.5 estimates 4K using published rates for all three endpoints', 
   assert.ok(pricingModels.VIDEO_MODELS.find(model => model.id === 'seedance-2-5').supportedResolutions.includes('4k'));
   assert.ok(config.getReferenceVideoModel('seedance-2-5').resolutions.includes('4k'));
   for (const mode of ['text', 'image', 'reference']) {
-    const endpoint = `bytedance/seedance-2.5/${mode}-to-video`;
+    const endpoint = `bytedance/seedance-2.5/us/${mode}-to-video`;
     const price = config.getReferenceVideoEstimatePrice(endpoint);
     const rule = pricingModels.getFalPricingRule(endpoint);
     for (const resolution of ['720p', '1080p', '4k']) {

@@ -24,6 +24,8 @@ function load(path, dependencies = {}) {
 const draftTools = load('src/lib/seedanceDraft.ts');
 const { SEEDANCE_DRAFT_COMPLETE_ENDPOINT: endpoint, videoGenerationMetadata, saveVideoResultParameters } = draftTools;
 const referenceConfig = load('src/lib/api/referenceVideo.ts');
+const modelConfig = load('src/lib/api/models.ts', { './referenceVideo': referenceConfig,
+  '@/lib/promptTags': {}, '@/lib/layerize': { LAYERIZE_ENDPOINT: 'unused' } });
 const next = { NextResponse: { json: (value, init) => Response.json(value, init) } };
 const { ApiError } = require('@fal-ai/client');
 const started = new Date(Date.now() - 60_000).toISOString();
@@ -32,7 +34,7 @@ function draftRow(overrides = {}) {
   return { id: 'draft-gen', user_id: 'user', source_id: 'flow', node_id: 'node', source_type: 'canvas',
     model: 'seedance-2-5', status: 'completed', created_at: started, prompt: 'Original scene', media_type: 'video',
     reference_image_urls: ['image.png'], media_url: 'draft.mp4', fal_request_id: 'draft-request',
-    parameters: saveVideoResultParameters({ endpoint: 'bytedance/seedance-2.5/reference-to-video',
+    parameters: saveVideoResultParameters({ endpoint: 'bytedance/seedance-2.5/us/reference-to-video',
       draft: true, resolution: '480p', duration: '10', aspectRatio: '16:9', referenceVideoUrls: ['motion.mp4'], input },
     { draft_id: 'provider-draft', seed: 17 }, started), ...overrides };
 }
@@ -88,8 +90,7 @@ for (const [mode, videoResolution] of ['text', 'image', 'reference'].flatMap(mod
       '@fal-ai/client': { fal: { config() {}, queue: { submit: async (endpoint, request) => {
         submitted.push({ endpoint, ...request }); return { request_id: 'draft-request' };
       } } } },
-      '@/lib/api/models': { FAL_MODELS: { 'seedance-2-5': { type: 'video',
-        endpoint: 'bytedance/seedance-2.5/text-to-video', imageToVideoEndpoint: 'bytedance/seedance-2.5/image-to-video' } } },
+      '@/lib/api/models': modelConfig,
       '@/lib/api/referenceVideo': referenceConfig, '@/lib/generationAttempt': { registerGenerationAttempt: async () => {} },
       '@/lib/falStorage': { getFalStorageHeaders: async () => ({}) }, '@/lib/falErrors': { describeFalError: String },
       '@/lib/falPricing': {}, '@/lib/gptImage26': { currentImageModel: model => model },
@@ -102,7 +103,7 @@ for (const [mode, videoResolution] of ['text', 'image', 'reference'].flatMap(mod
         referenceImageUrls: ['image.png'], referenceVideoUrls: ['motion.mp4'] } : {}),
     };
     assert.equal((await post(handler, body)).status, 200);
-    assert.equal(submitted[0].endpoint, `bytedance/seedance-2.5/${mode === 'reference' ? 'reference' : mode}-to-video`);
+    assert.equal(submitted[0].endpoint, `bytedance/seedance-2.5/us/${mode === 'reference' ? 'reference' : mode}-to-video`);
     assert.equal(submitted[0].input.draft, true);
     assert.equal(submitted[0].input.resolution, '480p');
     assert.equal(db.rows[0].parameters.resolution, '480p');
@@ -129,12 +130,12 @@ for (const [mode, videoResolution] of ['text', 'image', 'reference'].flatMap(mod
   });
 }
 
-test('native drafts are limited to Seedance 2.5 and retain a fixed seven-day lifetime', () => {
+test('native drafts are limited to Seedance 2.5 and retain a fixed fourteen-day lifetime', () => {
   assert.throws(() => draftTools.validateSeedanceDraft('seedance-2', true), /only available/);
   assert.throws(() => referenceConfig.buildReferenceVideoInput({ model: 'seedance-2', draft: true }), /only available/);
   const row = draftRow();
   const metadata = videoGenerationMetadata(row);
-  assert.equal(Date.parse(metadata.draftExpiresAt) - Date.parse(started), 7 * 86400_000);
+  assert.equal(Date.parse(metadata.draftExpiresAt) - Date.parse(started), 14 * 86400_000);
   assert.equal(draftTools.canCompleteSeedanceDraft(metadata, Date.parse(metadata.draftExpiresAt) - 1), true);
   assert.equal(draftTools.canCompleteSeedanceDraft(metadata, Date.parse(metadata.draftExpiresAt)), false);
   const normal = saveVideoResultParameters({ draft: false }, { draft_id: 'unrelated' }, started);
@@ -151,7 +152,7 @@ test('completion uses the owned saved draft only and creates a separately billed
   assert.equal(response.status, 200);
   const result = await response.json();
   assert.equal(result.endpoint, endpoint);
-  assert.deepEqual(submitted, [{ endpoint, input: { draft_id: 'provider-draft', resolution: '1080p' }, headers: { 'storage-test': 'preserved' } }]);
+  assert.deepEqual(submitted, [{ endpoint, input: { draft_id: 'provider-draft', resolution: '4k' }, headers: { 'storage-test': 'preserved' } }]);
   const final = db.rows.find(row => row.id === result.generationId);
   assert.equal(final.parameters.generationRunId, 'new-run');
   assert.equal(final.parameters.sourceDraftGenerationId, 'draft-gen');
@@ -186,7 +187,7 @@ test('missing, foreign, expired, non-draft and unsigned requests never reach the
     [draftRow({ user_id: 'other-user' }), {}, 404],
     [draftRow({ parameters: { draft: false } }), {}, 400],
     [draftRow({ status: 'processing' }), {}, 400],
-    [draftRow({ parameters: { ...draftRow().parameters, draftExpiresAt: '2000-01-01T00:00:00Z' } }), {}, 410],
+    [draftRow({ created_at: '2000-01-01T00:00:00Z' }), {}, 410],
   ]) {
     assert.equal((await post(completionRoute(database([row], options), submit))).status, expected);
   }
@@ -273,12 +274,12 @@ test('draft and completion pricing use separate rates and include saved referenc
     return pricing.estimateFalCost(referenceConfig.getReferenceVideoEstimatePrice(endpoint), models.getFalPricingRule(endpoint),
       { endpoint, resolution, duration: 10, aspectRatio: '16:9', referenceVideos });
   }
-  const preview = estimate('bytedance/seedance-2.5/text-to-video', '480p');
+  const preview = estimate('bytedance/seedance-2.5/us/text-to-video', '480p');
   const final = estimate(endpoint, '1080p');
   assert.ok(preview > 2 && preview < 2.3);
   assert.ok(final > 11 && final < 12);
   assert.ok(preview < final / 5);
-  assert.ok(Math.abs(estimate(endpoint, '1080p', [{ width: 1280, height: 720, duration: 10 }]) - final * 2 * 0.6) < 1e-10);
+  assert.ok(Math.abs(estimate(endpoint, '1080p', [{ width: 1280, height: 720, duration: 10 }]) - final * 2 * (0.0140 / 0.0234)) < 1e-10);
   assert.equal(estimate(endpoint, '1080p', [null]), null);
   assert.ok(models.getFalPricingEndpointIds().includes(endpoint));
 });
@@ -293,19 +294,22 @@ function textContent(tree) {
   if (Array.isArray(tree)) return tree.map(textContent).join('');
   return tree?.props ? textContent(tree.props.children) : '';
 }
-function controls() {
+function controls(overrides = {}) {
   const requests = [], estimates = [];
   const useFlowStore = selector => selector({ currentFlow: { id: 'flow', title: 'Flow' } });
   useFlowStore.getState = () => ({ consumeGcsOnlyEligibility() {} });
   return { requests, estimates, ...load('src/components/canvas/nodes/SeedanceDraftControls.tsx', {
     react: { useEffect() {}, useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}] },
     '@/lib/stores/flowStore': { useFlowStore },
+    '@/lib/restoreVideoHistoryMetadata': { restoreVideoHistoryMetadata: async () => {} },
+    './NodeSelect': { NodeSelect: 'NodeSelect' },
     '@/lib/generationTracker': { startTrackedVideoGeneration: request => requests.push(request) },
     '@/lib/useMediaMetadata': { useMediaMetadata: urls => new Map(urls.map(url => [url, { width: 1280, height: 720, duration: 6 }])) },
     '@/lib/useFalCostEstimate': { useFalCostEstimateValue: input => { estimates.push(input); return 7; } },
     '@/lib/falPricing': load('src/lib/falPricing.ts'), '@/lib/utils/cn': { cn: (...args) => args.filter(Boolean).join(' ') },
     './ExpensiveGenerationDialog': { ExpensiveGenerationDialog: () => null },
     './ImageGenerationGlass.module.css': {},
+    ...overrides,
   }) };
 }
 for (const nodeType of ['videoGenNode', 'referenceVideoNode']) {
@@ -331,7 +335,7 @@ for (const nodeType of ['videoGenNode', 'referenceVideoNode']) {
 }
 test('expired drafts disable HD; a linked final navigates history without another paid call', () => {
   const c = controls(), selected = [];
-  const metadata = { ...videoGenerationMetadata(draftRow()), draftExpiresAt: '2000-01-01T00:00:00Z' };
+  const metadata = { ...videoGenerationMetadata(draftRow()), createdAt: '2000-01-01T00:00:00Z' };
   const props = { nodeId: 'node', nodeType: 'videoGenNode', historyIndex: 0, isGenerating: false,
     onSelectVersion: index => selected.push(index), data: { videoHistory: ['draft.mp4'], videoHistoryMetadata: [metadata] } };
   const expired = c.SeedanceDraftActions(props);
@@ -345,7 +349,7 @@ test('expired drafts disable HD; a linked final navigates history without anothe
   view.props.onClick();
   assert.deepEqual(selected, [1]);
   assert.equal(c.requests.length, 0);
-  assert.equal(c.SeedanceDraftActions({ ...props, data: { videoHistory: ['legacy.mp4'] } }), null);
+  assert.match(textContent(c.SeedanceDraftActions({ ...props, data: { videoHistory: ['legacy.mp4'] } })), /Loading video details/);
 });
 
 test('chat drafts complete into the owned session with the saved prompt and a separate result', async () => {
@@ -366,7 +370,7 @@ test('chat drafts complete into the owned session with the saved prompt and a se
   assert.equal(final.node_id, null);
   assert.equal(final.prompt, 'Original scene');
   assert.equal(final.parameters.sourceDraftGenerationId, draft.id);
-  assert.equal(final.parameters.resolution, '1080p');
+  assert.equal(final.parameters.resolution, '4k');
   assert.equal(draft.media_url, 'draft.mp4');
   assert.equal((await post(handler, body)).status, 409);
   assert.equal(submissions.length, 1);
@@ -381,5 +385,120 @@ for (const scenario of ['wrong-session', 'wrong-owner', 'canvas-draft', 'missing
     const handler = completionRoute(db, () => assert.fail('Invalid chat completion must never queue'));
     const response = await post(handler, { sourceType: 'chat', sourceId: scenario === 'wrong-session' ? 'other' : 'session', draftGenerationId: draft.id });
     assert.ok([403, 404].includes(response.status));
+  });
+}
+
+for (const resolution of [undefined, '1080p', '4k']) {
+  test(`draft completion validates and persists ${resolution ?? 'default 1080p'} independently of later drafts`, async () => {
+    const first = draftRow();
+    const second = draftRow({ id: 'later-draft', parameters: { ...first.parameters, draftId: 'later-provider-draft' } });
+    const db = database([first, second]);
+    const submissions = [];
+    const handler = completionRoute(db, async (endpoint, request) => {
+      submissions.push({ endpoint, ...request }); return { request_id: 'final-request' };
+    });
+    const result = await (await post(handler, { ...completionBody, resolution })).json();
+    const final = db.rows.find(row => row.id === result.generationId);
+    assert.deepEqual(submissions[0].input, { draft_id: 'provider-draft', resolution: resolution ?? '1080p' });
+    assert.equal(submissions[0].endpoint, 'bytedance/seedance-2.5/us/draft/complete');
+    assert.equal(final.parameters.resolution, resolution ?? '1080p');
+    assert.equal(second.parameters.draftCompletionGenerationId, undefined);
+    assert.equal((await post(handler, { ...completionBody, draftGenerationId: second.id })).status, 200);
+    assert.equal(submissions[1].input.draft_id, 'later-provider-draft');
+  });
+}
+
+test('invalid completion resolutions are rejected before reservation or paid submission', async () => {
+  const db = database([draftRow()]);
+  const handler = completionRoute(db, () => assert.fail('Must not submit'), () => assert.fail('Must not reserve a node'));
+  for (const resolution of ['720p', '8k', '4K', 2160, {}, []]) {
+    assert.equal((await post(handler, { ...completionBody, resolution })).status, 400);
+  }
+  assert.equal(db.rows.length, 1);
+  assert.equal(db.rows[0].parameters.draftCompletionGenerationId, undefined);
+});
+
+test('pre-migration drafts complete on their original backend; new drafts use US hosting', async () => {
+  for (const mode of ['text', 'image', 'reference']) {
+    const row = draftRow();
+    row.parameters.endpoint = `bytedance/seedance-2.5/${mode}-to-video`;
+    const submitted = [];
+    const response = await post(completionRoute(database([row]), async (endpoint, payload) => {
+      submitted.push({ endpoint, ...payload }); return { request_id: 'legacy-final' };
+    }), { ...completionBody, resolution: '4k', endpoint: 'forged-endpoint' });
+    assert.equal(response.status, 200);
+    assert.equal(submitted[0].endpoint, 'bytedance/seedance-2.5/draft/complete');
+    assert.equal(submitted[0].input.resolution, '4k');
+  }
+});
+
+test('cached seven-day metadata is eligible through day fourteen, never extended by reloads', () => {
+  const created = Date.parse(started);
+  const metadata = { ...videoGenerationMetadata(draftRow()), draftExpiresAt: new Date(created + 7 * 86400_000).toISOString() };
+  assert.equal(draftTools.canCompleteSeedanceDraft(metadata, created + 10 * 86400_000), true);
+  assert.equal(draftTools.canCompleteSeedanceDraft(metadata, created + 14 * 86400_000), false);
+  const hydrated = videoGenerationMetadata({ ...draftRow(), parameters: { ...draftRow().parameters, draftExpiresAt: metadata.draftExpiresAt } });
+  assert.equal(Date.parse(hydrated.draftExpiresAt), created + 14 * 86400_000);
+});
+
+test('4K completion estimates use the published rate with and without original video references', () => {
+  const { estimateFalCost } = load('src/lib/falPricing.ts');
+  for (const completionEndpoint of [endpoint, draftTools.LEGACY_SEEDANCE_DRAFT_COMPLETE_ENDPOINT]) {
+    const price = referenceConfig.getReferenceVideoEstimatePrice(completionEndpoint);
+    const rule = modelConfig.getFalPricingRule(completionEndpoint);
+    const input = { endpoint: completionEndpoint, resolution: '4k', duration: 10, aspectRatio: '16:9' };
+    const tokensPerSecond = 3840 * 2160 * 24 / 1024 / 1000;
+    assert.ok(Math.abs(estimateFalCost(price, rule, input) - tokensPerSecond * 10 * 0.0094) < 1e-10);
+    assert.ok(Math.abs(estimateFalCost(price, rule, { ...input, referenceVideos: [{ duration: 6 }] })
+      - tokensPerSecond * 16 * 0.0058) < 1e-10);
+    assert.ok(modelConfig.getFalPricingEndpointIds().includes(completionEndpoint));
+  }
+});
+
+function hookState() {
+  const values = []; let cursor = 0;
+  return {
+    useEffect() {},
+    useState(initial) {
+      const i = cursor++;
+      if (!(i in values)) values[i] = typeof initial === 'function' ? initial() : initial;
+      return [values[i], next => { values[i] = typeof next === 'function' ? next(values[i]) : next; }];
+    },
+    render(component, props) { cursor = 0; return component(props); },
+  };
+}
+for (const nodeType of ['videoGenNode', 'referenceVideoNode']) {
+  test(`${nodeType}: choosing 4K completes the selected earlier draft and shows its actual final resolution`, () => {
+    const react = hookState();
+    const c = controls({ react });
+    const first = videoGenerationMetadata(draftRow());
+    const second = { ...first, generationId: 'second-draft', draftId: 'second-provider-id' };
+    const selected = [];
+    const props = { nodeId: 'node', nodeType, historyIndex: 0, isGenerating: false,
+      onSelectVersion: index => selected.push(index), data: {
+        model: 'seedance-2-5', generationRunId: 'latest-run', videoHistory: ['first.mp4', 'second.mp4'],
+        videoHistoryMetadata: [first, second],
+      } };
+    const render = () => react.render(c.SeedanceDraftActions, props);
+    elements(render()).find(el => el.type === 'NodeSelect').props.onChange('4K');
+    const tree = render();
+    const button = elements(tree).find(el => el.type === 'button');
+    assert.match(textContent(button), /Generate 4K/);
+    button.props.onClick();
+    assert.equal(c.requests[0].payload.draftGenerationId, first.generationId);
+    assert.equal(c.requests[0].payload.resolution, '4k');
+    assert.equal(c.requests[0].data.generationRunId, 'latest-run');
+    assert.equal(c.estimates.at(-1).resolution, '4k');
+    props.data.videoHistory.push('final.mp4');
+    props.data.videoHistoryMetadata.push({ generationId: 'final', sourceDraftGenerationId: first.generationId, resolution: '4k' });
+    const view = elements(render()).find(el => el.type === 'button');
+    assert.match(textContent(view), /View 4K version/);
+    view.props.onClick();
+    assert.deepEqual(selected, [2]);
+    props.historyIndex = 2;
+    assert.match(textContent(render()), /4K Final/);
+    props.historyIndex = 1;
+    assert.match(textContent(render()), /Generate 4K/);
+    assert.equal(c.requests.length, 1);
   });
 }

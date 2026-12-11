@@ -4,7 +4,7 @@ import type { ChatMode, ChatSettings } from '@/types';
 import { normalizeImageFormat } from '@/lib/imageOutputFormats';
 
 export function normalizeChatSettings(mode: ChatMode, settings: ChatSettings): ChatSettings {
-  const candidate = MODELS[settings.model];
+  const candidate = settings.model === 'seedance-2-mini' ? undefined : MODELS[settings.model];
   const model = candidate?.type === mode ? candidate : mode === 'image' ? getDefaultImageModel() : getDefaultVideoModel();
   if (mode === 'video') {
     // Keep the full-quality resolution when toggling drafts; the effective value is 480p.

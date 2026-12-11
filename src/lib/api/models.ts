@@ -1,4 +1,5 @@
 import type { ModelConfig, PromptReferenceStyle } from '@/types';
+import { LEGACY_SEEDANCE_DRAFT_COMPLETE_ENDPOINT, SEEDANCE_DRAFT_COMPLETE_ENDPOINT } from '@/lib/seedanceDraft';
 import type { FalPricingRule } from '@/lib/falPricing';
 import { DEFAULT_PROMPT_REFERENCE } from '@/lib/promptTags';
 import { REFERENCE_VIDEO_MODELS } from './referenceVideo';
@@ -206,10 +207,10 @@ export const FAL_MODELS = {
     type: 'video' as const,
   },
   'seedance-2': {
-    endpoint: 'bytedance/seedance-2.0/text-to-video',
-    imageToVideoEndpoint: 'bytedance/seedance-2.0/image-to-video',
-    // Fal bills Seedance per 1000 video tokens ($0.014 at 480p-1080p, $0.008 at 4K).
-    pricing: { kind: 'video-tokens', fps: 24, tokensPerUnit: 1000, resolutionRateMultipliers: { '720p': 1, '1080p': 1, '4k': 0.008 / 0.014 } },
+    endpoint: 'bytedance/seedance-2.0/us/text-to-video',
+    imageToVideoEndpoint: 'bytedance/seedance-2.0/us/image-to-video',
+    // Fal bills Seedance per 1000 video tokens ($0.014 at 480p/720p, $0.0154 at 1080p, $0.008 at 4K).
+    pricing: { kind: 'video-tokens', fps: 24, tokensPerUnit: 1000, resolutionRateMultipliers: { '720p': 1, '1080p': 0.0154 / 0.014, '4k': 0.008 / 0.014 } },
     type: 'video' as const,
   },
   'veo-3-1': {
@@ -224,15 +225,16 @@ export const FAL_MODELS = {
     type: 'video' as const,
   },
   'seedance-2-5': {
-    endpoint: 'bytedance/seedance-2.5/text-to-video',
-    imageToVideoEndpoint: 'bytedance/seedance-2.5/image-to-video',
+    endpoint: 'bytedance/seedance-2.5/us/text-to-video',
+    imageToVideoEndpoint: 'bytedance/seedance-2.5/us/image-to-video',
     // Fal bills Seedance per 1000 video tokens ($0.0214 at 480p/720p, $0.0234 at
     // 1080p, $0.0094 at 4K). Scale the pricing API base rate by resolution.
-    // Source: https://fal.ai/models/bytedance/seedance-2.5/text-to-video (2026-11-24).
+    // Source: https://fal.ai/models/bytedance/seedance-2.5/us/text-to-video (2026-12-11).
     pricing: { kind: 'seedance-reference', fps: 24, tokensPerUnit: 1000, resolutionRateMultipliers: { '480p': 1, '720p': 1, '1080p': 0.0234 / 0.0214, '4k': 0.0094 / 0.0214 } },
     type: 'video' as const,
   },
   'seedance-2-mini': {
+    // Retained for saved generation details/pricing only; not selectable or submittable.
     endpoint: 'bytedance/seedance-2.0/mini/text-to-video',
     imageToVideoEndpoint: 'bytedance/seedance-2.0/mini/image-to-video',
     // Fal bills Seedance Mini per 1000 video tokens ($0.007 at 480p/720p).
@@ -300,9 +302,13 @@ export const FAL_MODELS = {
 /** Fal endpoints used by nodes that do not expose a selectable model. */
 export const FAL_NODE_ENDPOINTS = {
   seedanceDraftComplete: {
-    endpoint: 'bytedance/seedance-2.5/draft/complete',
-    // This endpoint's own rate is already for 1080p. Reference input seconds still apply.
-    pricing: { kind: 'seedance-reference', fps: 24, tokensPerUnit: 1000, resolutionRateMultipliers: { '1080p': 1 } },
+    endpoint: SEEDANCE_DRAFT_COMPLETE_ENDPOINT,
+    // Base rate is 1080p. https://fal.ai/models/bytedance/seedance-2.5/us/draft/complete
+    pricing: {
+      kind: 'seedance-reference', fps: 24, tokensPerUnit: 1000,
+      resolutionRateMultipliers: { '1080p': 1, '4k': 0.0094 / 0.0234 },
+      referenceVideoRateMultipliers: { '1080p': 0.0140 / 0.0234, '4k': 0.0058 / 0.0094 },
+    },
   },
   imageOutpaint: {
     endpoint: 'fal-ai/flux-2-pro/outpaint',
@@ -333,6 +339,7 @@ export const FAL_NODE_ENDPOINTS = {
 } as const;
 
 export function getFalPricingRule(endpoint: string): FalPricingRule | undefined {
+  if (endpoint === LEGACY_SEEDANCE_DRAFT_COMPLETE_ENDPOINT) return FAL_NODE_ENDPOINTS.seedanceDraftComplete.pricing;
   const referenceModel = REFERENCE_VIDEO_MODELS.find(model => model.endpoint === endpoint);
   if (referenceModel) return referenceModel.pricing;
 
@@ -387,7 +394,7 @@ export function resolveUpscaleVariant(modelId: string, requested?: string): stri
 export function getFalPricingEndpointIds(): string[] {
   // Layer counts are model-selected, so price actual billable units without
   // presenting a fixed pre-generation estimate for Layerize.
-  const endpoints = new Set<string>(['fal-ai/elevenlabs/music', 'sonilo/v1.1/text-to-music', LAYERIZE_ENDPOINT, LEGACY_LAYERIZE_ENDPOINT, NANO_BANANA_SVG_ENDPOINT, ...REFERENCE_VIDEO_MODELS.map(model => model.endpoint)]);
+  const endpoints = new Set<string>([LEGACY_SEEDANCE_DRAFT_COMPLETE_ENDPOINT, 'fal-ai/elevenlabs/music', 'sonilo/v1.1/text-to-music', LAYERIZE_ENDPOINT, LEGACY_LAYERIZE_ENDPOINT, NANO_BANANA_SVG_ENDPOINT, ...REFERENCE_VIDEO_MODELS.map(model => model.endpoint)]);
   for (const config of Object.values(FAL_MODELS)) {
     endpoints.add(config.endpoint);
     if ('editEndpoint' in config) endpoints.add(config.editEndpoint);
@@ -790,7 +797,6 @@ export const VIDEO_MODELS = [
   MODELS['flux-3'],
   MODELS['kling-3-pro'],
   MODELS['minimax-h3'],
-  MODELS['seedance-2-mini'],
 ];
 export const CHAT_VIDEO_MODELS = VIDEO_MODELS;
 export const UPSCALE_MODELS = Object.values(MODELS).filter(m => m.type === 'upscale');

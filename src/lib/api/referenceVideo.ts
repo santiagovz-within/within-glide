@@ -1,5 +1,5 @@
 import type { FalEndpointPrice, FalPricingRule } from '@/lib/falPricing';
-import { validateSeedanceDraft, SEEDANCE_DRAFT_COMPLETE_ENDPOINT } from '@/lib/seedanceDraft';
+import { validateSeedanceDraft, SEEDANCE_DRAFT_COMPLETE_ENDPOINT, LEGACY_SEEDANCE_DRAFT_COMPLETE_ENDPOINT } from '@/lib/seedanceDraft';
 
 // Source schemas: https://fal.ai/models/{endpoint}/api (including OpenAPI bounds).
 // Pricing: https://fal.ai/models/{endpoint} (live base rates come from the pricing API).
@@ -55,14 +55,14 @@ export const REFERENCE_VIDEO_MODELS: ReferenceVideoModel[] = [
   },
   {
     id: 'seedance-2-5', name: 'Seedance 2.5',
-    endpoint: 'bytedance/seedance-2.5/reference-to-video',
+    endpoint: 'bytedance/seedance-2.5/us/reference-to-video',
     estimatedUnitPrice: 0.0214,
     // Published 4K rates: $0.0094/1K tokens, or $0.0058 with video references.
-    // Source: https://fal.ai/models/bytedance/seedance-2.5/reference-to-video (2026-11-24).
+    // Source: https://fal.ai/models/bytedance/seedance-2.5/us/reference-to-video (2026-12-11).
     pricing: {
       kind: 'seedance-reference', fps: 24, tokensPerUnit: 1000,
       resolutionRateMultipliers: { '480p': 1, '720p': 1, '1080p': 0.0234 / 0.0214, '4k': 0.0094 / 0.0214 },
-      referenceVideoRateMultipliers: { '4k': 0.0058 / 0.0094 },
+      referenceVideoRateMultipliers: { '480p': 0.0128 / 0.0214, '720p': 0.0128 / 0.0214, '1080p': 0.0140 / 0.0234, '4k': 0.0058 / 0.0094 },
     },
     aspectRatios: seedanceAspects, resolutions: ['480p', '720p', '1080p', '4k'],
     minDuration: 4, maxDuration: 30, defaultDuration: 5,
@@ -75,11 +75,12 @@ export const REFERENCE_VIDEO_MODELS: ReferenceVideoModel[] = [
   },
   {
     id: 'seedance-2', name: 'Seedance 2.0',
-    endpoint: 'bytedance/seedance-2.0/reference-to-video',
+    endpoint: 'bytedance/seedance-2.0/us/reference-to-video',
     estimatedUnitPrice: 0.014,
     pricing: {
       kind: 'seedance-reference', fps: 24, tokensPerUnit: 1000,
-      resolutionRateMultipliers: { '480p': 1, '720p': 1, '1080p': 1, '4k': 0.008 / 0.014 },
+      resolutionRateMultipliers: { '480p': 1, '720p': 1, '1080p': 0.0154 / 0.014, '4k': 0.008 / 0.014 },
+      referenceVideoRateMultipliers: { '480p': 0.614, '720p': 0.614, '1080p': 0.614, '4k': 0.614 },
     },
     aspectRatios: seedanceAspects, resolutions: ['480p', '720p', '1080p', '4k'],
     minDuration: 4, maxDuration: 15, defaultDuration: 5,
@@ -176,8 +177,9 @@ export function getReferenceVideoModel(model: string) {
 /** Never use these fallback rates to persist actual completed-job billing. */
 export function getReferenceVideoEstimatePrice(endpoint: string, livePrice?: FalEndpointPrice): FalEndpointPrice | undefined {
   if (livePrice && livePrice.currency === 'USD' && Number.isFinite(livePrice.unitPrice) && livePrice.unitPrice > 0) return livePrice;
-  if ([SEEDANCE_DRAFT_COMPLETE_ENDPOINT, 'bytedance/seedance-2.5/text-to-video', 'bytedance/seedance-2.5/image-to-video'].includes(endpoint)) {
-    return { endpointId: endpoint, unitPrice: endpoint === SEEDANCE_DRAFT_COMPLETE_ENDPOINT ? 0.0234 : 0.0214,
+  const completion = [SEEDANCE_DRAFT_COMPLETE_ENDPOINT, LEGACY_SEEDANCE_DRAFT_COMPLETE_ENDPOINT].includes(endpoint);
+  if (completion || ['bytedance/seedance-2.5/us/text-to-video', 'bytedance/seedance-2.5/us/image-to-video'].includes(endpoint)) {
+    return { endpointId: endpoint, unitPrice: completion ? 0.0234 : 0.0214,
       currency: 'USD', unit: '1000 tokens' };
   }
   const model = REFERENCE_VIDEO_MODELS.find(model => model.endpoint === endpoint);

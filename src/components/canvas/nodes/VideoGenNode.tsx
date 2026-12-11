@@ -106,7 +106,9 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
   const promptTags = syncTagsWithText(data.prompt ?? '', data.promptTags ?? [], taggableInputs);
   const missingTags = missingPromptTags(promptTags, taggableInputs);
   const hasPendingInputs = taggableInputs.some(input => !input.url);
-  const inputWarning = hasUnsupportedEndFrame
+  const inputWarning = data.model === 'seedance-2-mini'
+    ? 'Seedance Mini is no longer available. Select Seedance 2.0 or 2.5 to generate on US hosting.'
+    : hasUnsupportedEndFrame
     ? `${videoSettings.model.name} accepts a start frame only. Disconnect the end frame to generate.`
     : missingTags.length
     ? `Missing reference: ${missingTags.map(tag => `@${tag.label}`).join(', ')}. Reconnect it, wait for its upload, or edit the tag.`

@@ -270,6 +270,7 @@ function draftActions(generation, generations = {}) {
     '@/lib/useFalCostEstimate': { useFalCostEstimateValue: input => { estimates.push(input); return 2; } },
     '@/lib/useMediaMetadata': { useMediaMetadata: () => new Map() },
     '@/components/canvas/nodes/ExpensiveGenerationDialog': { ExpensiveGenerationDialog: 'ConfirmDialog' },
+    '@/components/canvas/nodes/NodeSelect': { NodeSelect: 'NodeSelect' },
   });
   const tree = ChatDraftActions({ generation, generations, submitting: false,
     onComplete: generation => completed.push(generation), onView: generation => viewed.push(generation) });
@@ -344,3 +345,52 @@ for (const terminal of ['completed', 'failed']) {
     }
   });
 }
+
+test('all selectable Seedance models submit to US endpoints; Mini cannot start new paid jobs', async () => {
+  const selectable = models.VIDEO_MODELS.filter(model => model.id.startsWith('seedance'));
+  assert.deepEqual(selectable.map(model => model.id), ['seedance-2-5', 'seedance-2']);
+  assert.equal(models.CHAT_VIDEO_MODELS.some(model => model.id === 'seedance-2-mini'), false);
+  for (const [model, version] of [['seedance-2', '2.0'], ['seedance-2-5', '2.5']]) {
+    const route = routeHarness();
+    for (const image of [false, true]) {
+      const body = chat.buildChatGenerationRequest('video', { ...defaults, model }, 'Original scene', image ? ['start.png'] : [], 'session');
+      assert.equal((await route.post(body)).status, 200);
+      assert.equal(route.submitted.at(-1).endpoint, `bytedance/seedance-${version}/us/${image ? 'image' : 'text'}-to-video`);
+    }
+  }
+  const route = routeHarness();
+  assert.equal((await route.post({ model: 'seedance-2-mini', prompt: 'Old tab still open' })).status, 400);
+  assert.equal(route.submitted.length, 0);
+  assert.equal(route.rows.length, 0);
+  assert.equal(chat.normalizeChatSettings('video', { ...defaults, model: 'seedance-2-mini' }).model, 'seedance-2');
+});
+
+test('chat completion sends the selected 4K resolution and shows 4K on the saved final', () => {
+  const states = []; let cursor = 0;
+  const requests = [], estimates = [];
+  const draft = { id: 'draft', status: 'completed', created_at: new Date().toISOString(), parameters: {
+    endpoint: 'bytedance/seedance-2.5/us/text-to-video', draft: true, draftId: 'saved-provider-id', duration: 5,
+  } };
+  const { ChatDraftActions } = load('src/components/chat/ChatDraftActions.tsx', {
+    react: { useEffect() {}, useState(initial) {
+      const i = cursor++;
+      if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial;
+      return [states[i], value => { states[i] = value; }];
+    } },
+    '@/lib/useFalCostEstimate': { useFalCostEstimateValue: input => { estimates.push(input); return 7; } },
+    '@/lib/useMediaMetadata': { useMediaMetadata: () => new Map() },
+    '@/components/canvas/nodes/NodeSelect': { NodeSelect: 'NodeSelect' },
+    '@/components/canvas/nodes/ExpensiveGenerationDialog': { ExpensiveGenerationDialog: 'ConfirmDialog' },
+  });
+  const props = { generation: draft, generations: {}, submitting: false,
+    onComplete: (generation, resolution) => requests.push({ generation, resolution }), onView() {} };
+  const render = () => { cursor = 0; return ChatDraftActions(props); };
+  elements(render()).find(el => el.type === 'NodeSelect').props.onChange('4K');
+  const tree = render();
+  assert.match(textContent(tree), /Generate 4K/);
+  assert.equal(estimates.at(-1).resolution, '4k');
+  elements(tree).find(el => el.type === 'button').props.onClick();
+  assert.deepEqual(requests, [{ generation: draft, resolution: '4k' }]);
+  props.generation = { id: 'final', parameters: { sourceDraftGenerationId: draft.id, resolution: '4k' } };
+  assert.match(textContent(render()), /4K Final/);
+});

@@ -1084,3 +1084,88 @@ test('generation records prefer editable snapshots over compiled text and preser
   assert.deepEqual(promptTools.savedGenerationPrompt({ prompt: '' }), promptSnapshot(''));
   assert.equal(promptTools.savedGenerationPrompt({ prompt: null }), null);
 });
+
+function metadataRestorer(h, lookup) {
+  return load('src/lib/restoreVideoHistoryMetadata.ts', {
+    '@/lib/stores/flowStore': { useFlowStore: { getState: h.flowState } },
+    '@/lib/supabase/client': { createClient: () => ({}) },
+    '@/lib/canvasGeneration': { findCanvasGeneration: lookup },
+  }).restoreVideoHistoryMetadata;
+}
+for (const nodeType of ['videoGenNode', 'referenceVideoNode']) {
+  test(`${nodeType}: an older draft with a cached prompt but missing metadata can complete after newer drafts and reload`, async () => {
+    const h = harness(null);
+    const { videoGenerationMetadata } = load('src/lib/seedanceDraft.ts');
+    const created_at = new Date().toISOString();
+    const generation = { id: 'first-draft', created_at, prompt: 'first prompt', parameters: {
+      endpoint: 'bytedance/seedance-2.5/reference-to-video', draft: true, draftId: 'first-provider-draft',
+      resolution: '480p', duration: 10, aspectRatio: '16:9', referenceVideoUrls: ['original-motion.mp4'],
+    } };
+    const second = videoGenerationMetadata({ ...generation, id: 'second-draft', parameters: {
+      ...generation.parameters, draftId: 'second-provider-draft', endpoint: 'bytedance/seedance-2.5/us/reference-to-video',
+    } });
+    h.flowState().setCurrentFlow(versionFlow(nodeType, { generationRunId: 'latest-draft-run',
+      videoHistoryMetadata: [null, second], model: 'seedance-2-5' }));
+    await versionSelector(h)('node', 0, signal(), () => {}); // Already-cached prompts do not query generation details.
+    let lookups = 0;
+    const restore = metadataRestorer(h, async (_db, url) => {
+      lookups++;
+      assert.equal(url, 'first.mp4');
+      return generation;
+    });
+    await restore('node', 0, signal());
+    await restore('node', 0, signal());
+    assert.equal(lookups, 1);
+    const data = () => h.flowState().nodes[0].data;
+    assert.equal(data().videoHistoryMetadata[0].draftId, 'first-provider-draft');
+    assert.deepEqual(data().videoHistoryMetadata[1], second);
+    assert.equal(data().generationRunId, 'latest-draft-run');
+    const submitted = [], saves = [];
+    const completed = { generationId: 'final', sourceDraftGenerationId: generation.id, resolution: '4k' };
+    globalThis.fetch = async (_url, options) => {
+      const body = JSON.parse(options.body);
+      if (options.method === 'PATCH') { saves.push(body); return json({ ok: true }); }
+      submitted.push(body);
+      return json({ mediaUrls: ['first-final.mp4'], videoMetadata: completed });
+    };
+    await h.startTrackedVideoGeneration({ flowId: 'flow', flowTitle: 'Flow', nodeId: 'node', nodeType, data: data(),
+      endpoint: 'bytedance/seedance-2.5/draft/complete', submissionUrl: '/api/fal/draft/complete',
+      promptSnapshot: data().generationPromptHistory[0],
+      payload: { draftGenerationId: data().videoHistoryMetadata[0].generationId, resolution: '4k' },
+    });
+    assert.equal(submitted[0].previousIdentity, 'latest-draft-run');
+    assert.equal(submitted[0].draftGenerationId, 'first-draft');
+    assert.equal(submitted[0].resolution, '4k');
+    assert.deepEqual(data().videoHistory, ['first.mp4', 'second.mp4', 'first-final.mp4']);
+    assert.equal(data().videoHistoryMetadata[0].draftId, 'first-provider-draft');
+    assert.equal(data().videoHistoryMetadata[1].draftId, 'second-provider-draft');
+    assert.deepEqual(data().videoHistoryMetadata[2], completed);
+    assert.deepEqual(data().generationPromptHistory.map(entry => entry.prompt), ['first prompt', 'second prompt', 'first prompt']);
+    assert.deepEqual(saves[0].data.videoHistoryMetadata, JSON.parse(JSON.stringify(data().videoHistoryMetadata)));
+    h.flowState().setCurrentFlow(JSON.parse(JSON.stringify({ ...h.flowState().currentFlow,
+      flow_data: { nodes: h.flowState().nodes, edges: [] } })));
+    await versionSelector(h)('node', 1, signal(), () => {});
+    assert.equal(data().videoHistoryMetadata[1].draftId, 'second-provider-draft');
+    assert.equal(data().videoUrl, 'second.mp4');
+  });
+}
+
+for (const change of ['abort', 'switch-flow', 'remove-node', 'replace-asset', 'newer-metadata']) {
+  test(`a delayed draft metadata lookup cannot overwrite a ${change}`, async () => {
+    const h = harness(null);
+    h.flowState().setCurrentFlow(versionFlow('videoGenNode'));
+    let resolve;
+    const restore = metadataRestorer(h, () => new Promise(done => { resolve = done; }));
+    const controller = new AbortController();
+    const pending = restore('node', 0, controller.signal);
+    if (change === 'abort') controller.abort();
+    if (change === 'switch-flow') h.flowState().setCurrentFlow({ ...versionFlow('videoGenNode'), id: 'other' });
+    if (change === 'remove-node') h.flowState().removeNode('node');
+    if (change === 'replace-asset') h.flowState().updateNodeData('node', { videoHistory: ['replacement.mp4'] });
+    if (change === 'newer-metadata') h.flowState().updateNodeData('node', { videoHistoryMetadata: [{ generationId: 'newer' }, null] });
+    const before = JSON.stringify(h.flowState().nodes);
+    resolve({ id: 'old', prompt: 'old prompt' });
+    await pending;
+    assert.equal(JSON.stringify(h.flowState().nodes), before);
+  });
+}

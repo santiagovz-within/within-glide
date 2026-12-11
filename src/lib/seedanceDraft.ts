@@ -1,12 +1,32 @@
 import type { VideoGenerationMetadata } from '@/types';
 
-export const SEEDANCE_DRAFT_COMPLETE_ENDPOINT = 'bytedance/seedance-2.5/draft/complete';
-export const SEEDANCE_DRAFT_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
-const DRAFT_ENDPOINTS = [
+export const SEEDANCE_DRAFT_COMPLETE_ENDPOINT = 'bytedance/seedance-2.5/us/draft/complete';
+export const LEGACY_SEEDANCE_DRAFT_COMPLETE_ENDPOINT = 'bytedance/seedance-2.5/draft/complete';
+export const SEEDANCE_DRAFT_LIFETIME_MS = 14 * 24 * 60 * 60 * 1000;
+export type SeedanceCompletionResolution = '1080p' | '4k';
+const LEGACY_DRAFT_ENDPOINTS = [
   'bytedance/seedance-2.5/text-to-video',
   'bytedance/seedance-2.5/image-to-video',
   'bytedance/seedance-2.5/reference-to-video',
 ];
+const DRAFT_ENDPOINTS = [...LEGACY_DRAFT_ENDPOINTS,
+  ...LEGACY_DRAFT_ENDPOINTS.map(endpoint => endpoint.replace('seedance-2.5/', 'seedance-2.5/us/'))];
+
+/** Old drafts must complete on the backend that created their provider ID. */
+export function seedanceDraftCompletionEndpoint(metadata: VideoGenerationMetadata | null | undefined): string {
+  return LEGACY_DRAFT_ENDPOINTS.includes(metadata?.endpoint ?? '')
+    ? LEGACY_SEEDANCE_DRAFT_COMPLETE_ENDPOINT : SEEDANCE_DRAFT_COMPLETE_ENDPOINT;
+}
+
+export function seedanceDraftExpiresAt(metadata: Pick<VideoGenerationMetadata, 'createdAt' | 'draftExpiresAt'>): string | undefined {
+  const created = Date.parse(metadata.createdAt ?? '');
+  // Also correct cached seven-day expiries; never count from the time of a reload.
+  return Number.isFinite(created) ? new Date(created + SEEDANCE_DRAFT_LIFETIME_MS).toISOString() : metadata.draftExpiresAt;
+}
+
+export function seedanceResolutionLabel(resolution?: string): string {
+  return resolution === '4k' ? '4K' : '1080p';
+}
 
 /** Validate before submission: a plain 480p generation is not a completable draft. */
 export function validateSeedanceDraft(model: string, draft: unknown): boolean {
@@ -43,7 +63,8 @@ export function videoGenerationMetadata(generation: {
     createdAt: generation.created_at,
     isDraft: p.draft === true && DRAFT_ENDPOINTS.includes(String(p.endpoint)),
     draftId: typeof p.draftId === 'string' ? p.draftId : undefined,
-    draftExpiresAt: typeof p.draftExpiresAt === 'string' ? p.draftExpiresAt : undefined,
+    draftExpiresAt: p.draft === true ? seedanceDraftExpiresAt({ createdAt: generation.created_at,
+      draftExpiresAt: typeof p.draftExpiresAt === 'string' ? p.draftExpiresAt : undefined }) : undefined,
     sourceDraftGenerationId: typeof p.sourceDraftGenerationId === 'string' ? p.sourceDraftGenerationId : undefined,
     aspectRatio: typeof p.aspectRatio === 'string' ? p.aspectRatio : undefined,
     duration: Number.isFinite(duration) && duration > 0 ? duration : undefined,
@@ -53,8 +74,8 @@ export function videoGenerationMetadata(generation: {
 }
 
 export function canCompleteSeedanceDraft(metadata: VideoGenerationMetadata | null | undefined, now = Date.now()): boolean {
-  return !!metadata?.isDraft && !!metadata.draftId && !!metadata.draftExpiresAt
-    && Date.parse(metadata.draftExpiresAt) > now;
+  return !!metadata?.isDraft && !!metadata.draftId
+    && Date.parse(seedanceDraftExpiresAt(metadata) ?? '') > now;
 }
 
 /** Keep legacy URL history and per-result metadata aligned, including after recovery. */
