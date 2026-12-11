@@ -174,12 +174,12 @@ test('edited versions open with a cache-only lookup; scanning is explicit and ca
     assert.equal(calls.length, 0, 'Opening Mask must not analyze the image');
     button(h, 'Select objects').props.onClick(); await h.flush();
     assert.deepEqual(calls, [{ id: 'v1', refresh: false, cacheOnly: true }]);
-    button(h, 'Scan again to edit more');
+    button(h, 'Re-scan to edit more');
     assert.equal(elements(h.tree).some(n => n.props?.className === 'scanLine'), false);
     button(h, 'Version history').props.onClick(); await h.flush();
     button(h, 'Select objects').props.onClick(); await h.flush();
     assert.equal(calls.at(-1).cacheOnly, true);
-    button(h, 'Scan again to edit more').props.onClick(); await h.flush();
+    button(h, 'Re-scan to edit more').props.onClick(); await h.flush();
     assert.deepEqual(calls.at(-1), { id: 'v1', refresh: false, cacheOnly: false });
     button(h, 'Select Cap');
     button(h, 'Version history').props.onClick(); await h.flush();
@@ -224,14 +224,28 @@ test('browsing objects does no refinement; Generate uses the final object once a
     const generate = button(h, 'Generate edit'); assert.equal(generate.props.disabled, false);
     generate.props.onClick(); generate.props.onClick(); await h.flush();
     assert.equal(edits.length, 1); assert.equal(edits[0].object.id, bottle.id);
+    // Media job updates recreate the host's analysis callback as generation progresses.
+    const analyze = h.props.onAnalyze;
+    h.props.onAnalyze = (...args) => analyze(...args);
     h.props.editPhase = 'refining'; h.update(); await h.flush();
+    assert.equal(elements(h.tree).find(n => n.type === 'PromptEditor')?.props.value, 'Make it red');
+    assert.equal(button(h, 'Back to objects').props.disabled, true);
     await new Promise(resolve => setTimeout(resolve, 270)); await h.flush();
     assert.ok(elements(h.tree).some(n => n.props?.className === 'refiningSelection'));
     assert.equal(elements(h.tree).some(n => n.props?.className === 'scanLine'), false);
+    h.props.pending = true;
+    h.props.onAnalyze = (...args) => analyze(...args);
     h.props.editPhase = 'generating'; h.update(); await h.flush();
+    const composer = elements(h.tree).find(n => n.type === 'PromptEditor');
+    assert.equal(composer?.props.value, 'Make it red');
+    assert.equal(composer.props.disabled, true);
+    assert.equal(calls.length, 1, 'Job updates must not restart object analysis');
     assert.ok(elements(h.tree).some(n => n.props?.className === 'scanLine'));
-    h.props.versions = [original, edited]; h.update(); completion.resolve('v1'); await h.flush();
-    button(h, 'Scan again to edit more');
+    h.props.versions = [original, edited]; h.props.pending = false;
+    h.props.onAnalyze = (...args) => analyze(...args);
+    h.update(); completion.resolve('v1'); await h.flush();
+    assert.equal(elements(h.tree).some(n => n.type === 'PromptEditor'), false);
+    button(h, 'Re-scan to edit more');
     assert.deepEqual(calls.at(-1), { id: 'v1', refresh: false, cacheOnly: true });
     assert.equal(calls.filter(call => !call.cacheOnly).length, 1);
   } finally { h.close(); }

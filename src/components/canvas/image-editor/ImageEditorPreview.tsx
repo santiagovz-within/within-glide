@@ -66,6 +66,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   const imageFrame = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
   const wasPending = useRef(pending);
+  const analyzeLatest = useRef(onAnalyze);
   const dialog = useRef<HTMLDivElement>(null);
   const [portalContainer, setPortalContainer] = useState<HTMLDivElement | null>(null);
   const mountDialog = useCallback((element: HTMLDivElement | null) => {
@@ -93,6 +94,9 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   const livePromptTags = syncTagsWithText(prompt, promptTags, taggable);
   const missingTags = missingPromptTags(livePromptTags, taggable);
 
+  // Job updates can replace the host callback without changing the displayed image.
+  // Keep those updates from restarting analysis and clearing the active prompt panel.
+  useEffect(() => { analyzeLatest.current = onAnalyze; }, [onAnalyze]);
   useEditorImageTilt(dialog, imageFrame, mode === 'select');
   useEffect(() => blockImageEditorBrowserZoom(document), []);
   useEffect(() => {
@@ -169,8 +173,8 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
         return;
       }
       try {
-        if (!onAnalyze) throw new Error('Image analysis is unavailable. Close the editor and try again.');
-        const result = await onAnalyze(version, controller.signal, { refresh, cacheOnly });
+        if (!analyzeLatest.current) throw new Error('Image analysis is unavailable. Close the editor and try again.');
+        const result = await analyzeLatest.current(version, controller.signal, { refresh, cacheOnly });
         if (!controller.signal.aborted) setAnalysis({ versionId: version.id, result });
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -182,7 +186,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
     return () => { clearTimeout(timer); controller.abort(); };
     // Analysis is tied to image identity, rather than signed URL refreshes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [version.id, mode, previewMode, onAnalyze, analysisRetry, imageState.ready]);
+  }, [version.id, mode, previewMode, analysisRetry, imageState.ready]);
 
   useEffect(() => {
     if (!refining) return;
@@ -315,7 +319,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
           {!imageState.ready ? null : analyzing ? <div className={styles.scanning} role="status"><LoaderCircle className={styles.spin} size={23} /><strong>Loading object selections…</strong><span>{previewMode ? 'Preparing sample selections' : 'Preparing this image version'}</span>{[0,1,2,3].map(i => <div className={styles.skeleton} key={i} />)}</div>
             : checkingAnalysis ? <p className={styles.finePrint} role="status">Loading saved selections…</p>
             : analysisError ? <div className={styles.errorPanel} role="alert"><p>{analysisError}</p><button onClick={() => requestAnalysis(failedAnalysis.current?.versionId === version.id && failedAnalysis.current.refresh === true, failedAnalysis.current?.versionId === version.id && failedAnalysis.current.cacheOnly === true)}>Try again</button></div>
-            : !previewMode && !currentAnalysis ? <div className={styles.scanPrompt}><RefreshCw size={25} /><p>Your edit is saved. Scan this version only when you want to make another change.</p><button disabled={editing} onClick={() => requestAnalysis(false)}>Scan again to edit more</button></div>
+            : !previewMode && !currentAnalysis ? <div className={styles.scanPrompt}><RefreshCw size={25} /><p>Your edit is saved. Scan this version only when you want to make another change.</p><button disabled={editing} onClick={() => requestAnalysis(false)}>Re-scan to edit more</button></div>
             : displayAsset.objects.length === 0 ? <div className={styles.errorPanel}><p>No editable objects were found in this image.</p><button onClick={() => requestAnalysis(true)}>Analyze again</button></div>
             : <div className={styles.objectList}>{displayAsset.objects.map(object => <button key={object.id} className={styles.objectCard}
               onClick={() => choose(object.id)} onMouseEnter={() => setHoverId(object.id)} onMouseLeave={() => setHoverId(undefined)} onFocus={() => setHoverId(object.id)} onBlur={() => setHoverId(undefined)}>
