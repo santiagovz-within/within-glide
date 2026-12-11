@@ -122,7 +122,7 @@ test('server budget outages and insufficient balances fail closed before a provi
  const api=load('src/lib/budgetedFal.ts',{'@fal-ai/client':{ApiError:class extends Error{},fal:{queue:{submit:async()=>{calls++;return {request_id:'job'}}}}},'@/lib/supabase/server':{createAdminClient:()=>db},'@/lib/dailyBudgetServer':server,'@/lib/falUsage':{resolveFalUsage:async()=>({}),stampFalUsage:async()=>{},falUsageWebhookUrl:()=>undefined,bindFalRequest:async()=>{}},'@/lib/falPricingServer':{getFalEndpointPrice:async()=>undefined},'@/lib/falPricing':pricing,'@/lib/api/models':{getFalPricingRule:()=>undefined},'@/lib/api/music':music});
  await assert.rejects(api.submitBudgetedFal(user,'model',{input:{}}),e=>e.status===402);assert.equal(calls,0);
  rpcError={message:'DB unavailable'};await assert.rejects(api.submitBudgetedFal(user,'model',{input:{}}),e=>e.status===503);assert.equal(calls,0);
- assert.equal(api.falBudgetHold('fal-ai/elevenlabs/music',{music_length_ms:120000}),1.2);
+ assert.equal(api.falBudgetHold('elevenlabs/music/v2.5',{music_length_ms:120000}),1.2);
 });
 test('email content escapes user input and distinguishes additional money from the new limit',()=>{
  const api=load('src/lib/budgetEmails.ts',{'@/lib/supabase/server':{},'@/lib/access-requests':{},'@/lib/email':{escapeHtml:s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')},'@/lib/dailyBudget':helpers});

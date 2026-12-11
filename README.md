@@ -98,7 +98,7 @@ A companion Figma plugin can receive GIFs sent directly from the canvas. Users g
 - **Canvas Flow** — Create and open node-based AI workflows
 - **Gallery** — Browse all generated images and videos with filtering and pagination
 - **Image & Video** — Lightweight prompt-to-image/video interface without the canvas
-- **Audio** — Recording sessions with ElevenLabs Music, Sonilo v1.1, Google Lyria 3.5, MiniMax Music 3, and Stable Audio 2.5. The same models are available in the canvas Music Generation node. Lyria takes length hints in the prompt; MiniMax requires lyrics and accepts a maximum length; Stable Audio supports up to 190 seconds.
+- **Audio** — Recording sessions with ElevenLabs Music v2.5, Sonilo v1.1, Google Lyria 3.5, MiniMax Music 3, and Stable Audio 2.5. The same models are available in the canvas Music Generation node. Lyria takes length hints in the prompt; MiniMax requires lyrics and accepts a maximum length; Stable Audio supports up to 190 seconds.
 - **Settings** — Profile (username), appearance, Figma integration token
 - **Admin → All Usage** — Generation counts, model usage, user activity, and hourly traffic charts (admin only)
 - **Admin → Users** — User management and approval (admin only)

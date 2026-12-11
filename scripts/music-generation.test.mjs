@@ -20,12 +20,12 @@ const music = load('src/lib/api/music.ts');
 const body = (model = 'elevenlabs-music', changes = {}) => ({ model, prompt: 'Warm acoustic guitar', duration: 30,
   generationSlotCount: 2, slotIndex: 0, lyrics: '[verse]\nWarm sunshine', ...changes });
 
-test('ElevenLabs sends milliseconds and every documented format without unsupported batching fields', () => {
+test('ElevenLabs v2.5 sends milliseconds and supported output formats without unsupported batching fields', () => {
   const config = music.MUSIC_MODELS[0];
   assert.equal(config.formats.length, 19);
   for (const outputFormat of config.formats) {
     const result = music.buildMusicInput(body(config.id, { duration: 600, outputFormat }));
-    assert.equal(result.model.endpoint, 'fal-ai/elevenlabs/music');
+    assert.equal(result.model.endpoint, 'elevenlabs/music/v2.5');
     assert.deepEqual(result.input, { prompt: 'Warm acoustic guitar', music_length_ms: 600000, output_format: outputFormat });
   }
 });
@@ -101,12 +101,14 @@ test('Music route queues validated requests with storage policy and recovery met
   const h = routeHarness();
   const response = await h.POST(h.request({}));
   assert.equal(response.status, 200);
+  assert.equal(h.submissions[0].endpoint, 'elevenlabs/music/v2.5');
   assert.equal(h.submissions[0].headers['X-Test'], 'storage');
   assert.equal(h.records[0].media_type, 'audio');
+  assert.equal(h.records[0].parameters.endpoint, 'elevenlabs/music/v2.5');
   assert.equal(h.records[0].parameters.slotIndex, 0);
   assert.equal(h.records[0].duration_seconds, 30);
   assert.equal(h.attempts.length, 1);
-  assert.deepEqual((await response.json()).requests[0], { requestId: 'request', endpoint: 'fal-ai/elevenlabs/music', generationId: h.records[0].id });
+  assert.deepEqual((await response.json()).requests[0], { requestId: 'request', endpoint: 'elevenlabs/music/v2.5', generationId: h.records[0].id });
 });
 test('Unauthorized, invalid, unowned and unsavable requests never reach fal', async () => {
   for (const [options, changes, status] of [[{ user: null }, {}, 401], [{}, { duration: 601 }, 400],
@@ -169,9 +171,9 @@ test('Audio migration preserves image/video/prompt records and validates new med
   } finally { await db.close(); }
 });
 
-function audioStatusHarness(format, { result = { audio: { url: 'https://media.example/music' } }, owner = 'user', storageFails = false } = {}) {
+function audioStatusHarness(format, { endpoint = 'elevenlabs/music/v2.5', result = { audio: { url: 'https://media.example/music' } }, owner = 'user', storageFails = false } = {}) {
   const row = { id: 'generation', user_id: owner, media_type: 'audio', status: 'processing', media_url: '',
-    parameters: { endpoint: 'fal-ai/elevenlabs/music', outputFormat: format }, created_at: new Date().toISOString() };
+    parameters: { endpoint, outputFormat: format }, created_at: new Date().toISOString() };
   const uploads = [], polls = [], billings = [];
   const db = { auth: { getUser: async () => ({ data: { user: { id: 'user' } } }) }, from() {
     let updates, allowed = true;
@@ -208,13 +210,14 @@ function audioStatusHarness(format, { result = { audio: { url: 'https://media.ex
     { params: Promise.resolve({ requestId: 'request' }) }) };
 }
 
-test('Completion stores original audio bytes, correct extensions, signed URLs and measured billing; repeat polls are idempotent', async () => {
+test('Completion preserves audio and billing for v2.5 and legacy jobs; repeat polls are idempotent', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response(new Uint8Array([1, 2, 3]));
   try {
-    for (const [format, extension, contentType] of [['mp3_44100_128', 'mp3', 'audio/mpeg'], ['m4a', 'm4a', 'audio/mp4'],
-      ['wav', 'wav', 'audio/wav'], ['mp3', 'mp3', 'audio/mpeg'], ['opus_48000_128', 'opus', 'audio/ogg'], ['pcm_44100', 'pcm', 'audio/pcm'], ['ulaw_8000', 'ulaw', 'audio/basic'], ['alaw_8000', 'alaw', 'audio/x-alaw']]) {
-      const h = audioStatusHarness(format, format === 'm4a' ? { result: { audios: [{ url: 'https://media.example/song.m4a' }] } } : {});
+    for (const [format, extension, contentType, endpoint = 'elevenlabs/music/v2.5'] of [['mp3_44100_128', 'mp3', 'audio/mpeg'], ['m4a', 'm4a', 'audio/mp4'],
+      ['wav', 'wav', 'audio/wav'], ['mp3', 'mp3', 'audio/mpeg'], ['opus_48000_128', 'opus', 'audio/ogg'], ['pcm_44100', 'pcm', 'audio/pcm'], ['ulaw_8000', 'ulaw', 'audio/basic'], ['alaw_8000', 'alaw', 'audio/x-alaw'],
+      ['mp3_44100_128', 'mp3', 'audio/mpeg', 'fal-ai/elevenlabs/music']]) {
+      const h = audioStatusHarness(format, { endpoint, ...(format === 'm4a' ? { result: { audios: [{ url: 'https://media.example/song.m4a' }] } } : {}) });
       const response = await h.get();
       assert.equal(response.status, 200);
       assert.deepEqual((await response.json()).mediaUrls, [`https://storage.example/user/generation.${extension}`]);
@@ -222,7 +225,8 @@ test('Completion stores original audio bytes, correct extensions, signed URLs an
       assert.equal(h.uploads[0].contentType, contentType);
       assert.equal(h.row.status, 'completed');
       assert.equal(h.row.fal_cost_usd, 1.2);
-      assert.deepEqual(h.billings, [['fal-ai/elevenlabs/music', 2]]);
+      assert.deepEqual(h.polls, [endpoint]);
+      assert.deepEqual(h.billings, [[endpoint, 2]]);
       await h.get();
       assert.equal(h.uploads.length, 1);
       assert.equal(h.polls.length, 1);

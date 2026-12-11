@@ -1,5 +1,5 @@
-/** fal schemas and published prices checked 2026-11-25:
- * https://fal.ai/models/fal-ai/elevenlabs/music/api
+/** fal schemas and published prices (ElevenLabs: 2026-12-11; others: 2026-11-25):
+ * https://fal.ai/models/elevenlabs/music/v2.5/api
  * https://fal.ai/models/sonilo/v1.1/text-to-music/api
  * https://fal.ai/models/google/lyria-3.5/api
  * https://fal.ai/models/minimax/music-3/api
@@ -23,7 +23,7 @@ interface MusicModel {
 
 export const MUSIC_MODELS: readonly MusicModel[] = [
   {
-    id: 'elevenlabs-music', name: 'ElevenLabs Music', endpoint: 'fal-ai/elevenlabs/music',
+    id: 'elevenlabs-music', name: 'ElevenLabs Music v2.5', endpoint: 'elevenlabs/music/v2.5',
     minDuration: 3, maxDuration: 600, defaultDuration: 30, maxBatchSize: 4,
     formats: ELEVENLABS_FORMATS, defaultFormat: 'mp3_44100_128', maxPromptLength: 4100,
     billingDescription: '$0.60 per started minute, per track. Estimate includes the entire batch.',
