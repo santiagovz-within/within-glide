@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import ts from 'typescript';
 
@@ -26,8 +27,8 @@ function harness(options = {}) {
     '@/lib/supabase/server': { createClient: async () => ({ auth: { getUser: async () => ({ data: { user: options.user === null ? null : { id: 'owner' } } }) } }) },
     '@/lib/utils/imageUploadLimits': limits,
     '@/lib/imageUploadProcessing': {
-      ImageUploadError,
-      withImageUploadProcessingSlot: operation => operation(),
+      ImageUploadError: options.slot?.ImageUploadError ?? ImageUploadError,
+      withImageUploadProcessingSlot: options.slot ?? (operation => operation()),
       prepareLosslessImageUpload: async (bytes, contentType) => {
         calls.push(['prepare', bytes, contentType]);
         if (options.prepareError) throw options.prepareError;
@@ -37,17 +38,17 @@ function harness(options = {}) {
     },
     '@/lib/gcs': {
       MEDIA_CACHE_CONTROL: 'private',
-      getGcsBucket: () => ({ file: (path, fileOptions) => ({
+      getImageUploadBucket: () => ({ file: (path, fileOptions) => ({
         exists: async () => { calls.push(['exists', path]); return [files.has(path)]; },
         getMetadata: async () => {
           calls.push(['metadata', path]);
           if (!files.has(path)) throw new Error('Not found');
           return [{ ...files.get(path), ...options.metadata }];
         },
-        download: async () => {
+        createReadStream: () => {
           calls.push(['download', path, fileOptions]);
-          if (options.downloadError) throw options.downloadError;
-          return [files.get(path).bytes];
+          if (options.downloadError) return Readable.from((async function* () { throw options.downloadError; })());
+          return Readable.from([files.get(path).bytes]);
         },
         delete: async () => { calls.push(['delete', path]); files.delete(path); },
       }) }),
@@ -60,10 +61,11 @@ function harness(options = {}) {
     },
     '@/lib/mediaDerivatives': { ensureMediaDerivatives: async (...args) => {
       calls.push(['derivatives', ...args]); if (options.derivativeError) throw options.derivativeError;
+      return options.derivatives?.(...args);
     } },
   });
-  return { calls, files, POST, DELETE, post: (ref = `gcs:${source}`) => POST(new Request('https://glide/api/upload/finalize', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ref }),
+  return { calls, files, POST, DELETE, post: (ref = `gcs:${source}`, init = {}) => POST(new Request('https://glide/api/upload/finalize', {
+    method: 'POST', body: JSON.stringify({ ref }), ...init, headers: { 'Content-Type': 'application/json', ...init.headers },
   })) };
 }
 
@@ -112,7 +114,7 @@ test('when lossless conversion is not smaller the original bytes and type are re
   const response = await h.post();
   assert.equal(response.status, 200);
   assert.equal((await response.json()).ref, 'gcs:owner/refs/123-test.png');
-  assert.equal(h.files.get('owner/refs/123-test.png').bytes, original);
+  assert.deepEqual(h.files.get('owner/refs/123-test.png').bytes, original);
   assert.equal(h.files.get('owner/refs/123-test.png').contentType, 'image/png');
   assert.equal(h.files.has(source), false);
 });
@@ -158,4 +160,113 @@ test('cleanup deletes only owned temporary files and rejects saved or foreign as
   assert.equal(h.files.has(source), false);
   const denied = harness({user:null});
   assert.equal((await denied.DELETE(new Request('https://glide/api/upload/finalize', { method:'DELETE', body:JSON.stringify({ref:`gcs:${source}`}) }))).status, 401);
+});
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+const streaming = { headers: { Accept: 'application/x-ndjson' } };
+async function events(response) {
+  return (await response.text()).trim().split('\n').map(line => JSON.parse(line));
+}
+function realSlot() {
+  const helper = load('src/lib/imageUploadProcessing.ts', { 'server-only': {}, '@/lib/utils/imageUploadLimits': limits });
+  return Object.assign(helper.withImageUploadProcessingSlot, { ImageUploadError: helper.ImageUploadError });
+}
+
+test('streaming clients receive processing stages and exactly one completion with the durable reference', async () => {
+  const h = harness();
+  const response = await h.post(undefined, streaming);
+  assert.match(response.headers.get('content-type'), /application\/x-ndjson/);
+  assert.match(response.headers.get('cache-control'), /no-store/);
+  const updates = await events(response);
+  assert.deepEqual(updates.filter(event => event.type === 'progress').map(event => event.stage), ['queued', 'optimizing', 'saving', 'previews']);
+  assert.deepEqual(updates.at(-1), { type: 'complete', ref: 'gcs:owner/refs/123-test.webp', readUrl: 'https://storage/owner/refs/123-test.webp' });
+  assert.equal(updates.filter(event => event.type === 'complete').length, 1);
+  const saveOptions = h.calls.find(([operation]) => operation === 'save')[4];
+  assert.equal(saveOptions.requestPolicy, 'image-upload');
+  assert.equal(saveOptions.timeoutMs, 30_000);
+});
+
+test('streamed validation failures carry their status and retryable validation timeouts retain staging', async () => {
+  for (const status of [413, 503]) {
+    const h = harness({ prepareError: new ImageUploadError(status === 503 ? 'Validation took too long.' : 'Invalid dimensions.', status) });
+    const updates = await events(await h.post(undefined, streaming));
+    assert.equal(updates.at(-1).type, 'error');
+    assert.equal(updates.at(-1).status, status);
+    assert.equal(updates.some(event => event.type === 'complete'), false);
+    assert.equal(h.files.has(source), status === 503);
+  }
+});
+
+test('preview generation releases the upload slot so the next image can be processed', async () => {
+  const previews = deferred(), previewStarted = deferred();
+  const h = harness({ slot: realSlot(), derivatives: async path => {
+    if (path.includes('123-test')) { previewStarted.resolve(); await previews.promise; }
+  } });
+  const secondSource = 'owner/uploads/second.png';
+  h.files.set(secondSource, { bytes: original, contentType: 'image/png', size: String(original.length), generation: '2' });
+  const first = h.post();
+  await previewStarted.promise;
+  const second = await h.post(`gcs:${secondSource}`);
+  assert.equal(second.status, 200);
+  assert.equal(h.calls.filter(([operation]) => operation === 'prepare').length, 2);
+  previews.resolve();
+  assert.equal((await first).status, 200);
+});
+
+test('a stream and a JSON caller share work and one cancelled observer does not cancel the other', async () => {
+  const held = deferred(), started = deferred();
+  const h = harness({ prepare: async () => {
+    started.resolve(); await held.promise;
+    return { bytes: candidate, contentType: 'image/webp', extension: 'webp', width: 4096, height: 4096 };
+  } });
+  const response = await h.post(undefined, streaming);
+  await started.promise;
+  const json = h.post();
+  await response.body.cancel();
+  held.resolve();
+  assert.equal((await json).status, 200);
+  assert.equal(h.calls.filter(([operation]) => operation === 'prepare').length, 1);
+  assert.equal(h.files.has(source), false);
+});
+
+test('disconnecting the only queued observer removes its work before decode', async () => {
+  const slot = realSlot(), held = deferred();
+  const active = slot(() => held.promise);
+  const h = harness({ slot });
+  const response = await h.post(undefined, streaming);
+  await response.body.cancel();
+  held.resolve();
+  await active;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.calls.some(([operation]) => operation === 'prepare'), false);
+  assert.equal(h.files.has(source), true);
+});
+
+test('cleanup returns promptly for active work and can remove a queued upload', async () => {
+  const held = deferred(), started = deferred();
+  const h = harness({ prepare: async () => {
+    started.resolve(); await held.promise;
+    return { bytes: candidate, contentType: 'image/webp', extension: 'webp', width: 4096, height: 4096 };
+  } });
+  const active = h.post();
+  await started.promise;
+  const cleanup = () => new Request('https://glide/api/upload/finalize', { method: 'DELETE', body: JSON.stringify({ ref: `gcs:${source}` }) });
+  assert.equal((await h.DELETE(cleanup())).status, 409);
+  assert.equal(h.files.has(source), true);
+  held.resolve(); await active;
+
+  const slot = realSlot(), blocker = deferred();
+  const busy = slot(() => blocker.promise);
+  const queued = harness({ slot });
+  const response = await queued.post(undefined, streaming);
+  assert.equal((await queued.DELETE(cleanup())).status, 200);
+  blocker.resolve(); await busy;
+  const updates = await events(response);
+  assert.equal(updates.at(-1).type, 'error');
+  assert.equal(queued.calls.some(([operation]) => operation === 'prepare'), false);
+  assert.equal(queued.files.has(source), false);
 });

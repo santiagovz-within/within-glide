@@ -10,7 +10,7 @@ export interface ImageMaskScope { userId: string; sourceId: string; nodeId: stri
 export interface SavedEditorMask { maskRef: string; width: number; height: number }
 
 // Bump when SAM inputs or mask normalization change. Signed URLs/tokens are never stored.
-const SCHEMA = 1;
+const SCHEMA = 2;
 const PREFIX = `_internal/image-editor-masks/v${SCHEMA}`;
 const LEASE_MS = 10 * 60_000;
 const WAIT_MS = 150_000;

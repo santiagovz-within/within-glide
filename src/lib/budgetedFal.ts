@@ -7,6 +7,7 @@ import { estimateFalCost, type FalEndpointPrice } from '@/lib/falPricing';
 import { getFalPricingRule } from '@/lib/api/models';
 import { MUSIC_MODELS, estimateMusicCost } from '@/lib/api/music';
 import { bindFalRequest, falUsageWebhookUrl, resolveFalUsage, stampFalUsage, type FalUsageContext } from '@/lib/falUsage';
+import { prepareFalImageInput } from '@/lib/providerImageInputs';
 
 export interface BudgetedFalOptions { input: Record<string, unknown>; headers?: Record<string, string>; usage: FalUsageContext }
 const positive = (value: unknown, fallback: number) => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback;
@@ -43,13 +44,16 @@ export async function submitBudgetedFal(userId: string, endpoint: string, option
   let submitted = false;
   try {
     const attribution = await resolveFalUsage(userId, options.usage);
+    // Validate and prepare model-specific copies before reserving paid work.
+    // The caller retains original references for history and full-resolution edits.
+    const input = await prepareFalImageInput(userId, endpoint, options.input);
     let price: FalEndpointPrice | undefined;
     try { price = await getFalEndpointPrice(endpoint); } catch { /* Retain a hold until provider billing can be priced. */ }
-    id = await reserveDailyBudget(userId, endpoint, falBudgetHold(endpoint, options.input, price), price?.currency === 'USD' ? price.unitPrice : undefined);
+    id = await reserveDailyBudget(userId, endpoint, falBudgetHold(endpoint, input, price), price?.currency === 'USD' ? price.unitPrice : undefined);
     await stampFalUsage(id, userId, attribution);
     const webhookUrl = falUsageWebhookUrl(id);
     attempted = true;
-    const result = await fal.queue.submit(endpoint, { input: options.input, headers: {
+    const result = await fal.queue.submit(endpoint, { input, headers: {
       ...options.headers,
       'X-Fal-Tags': `usage=${id},user=${userId},brand=${attribution.client_id ?? 'unassigned'},operation=${attribution.operation}`,
     }, ...(webhookUrl ? { webhookUrl } : {}) });

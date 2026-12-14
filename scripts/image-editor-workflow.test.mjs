@@ -15,6 +15,7 @@ function load(file, deps, cache = new Map()) {
   });
   new Function('require', 'module', 'exports', outputText)(name => {
     if (name in deps) return deps[name];
+    if (name.endsWith('.css')) return {};
     if (name.startsWith('@/') || name.startsWith('.')) {
       const base = name.startsWith('@/') ? `src/${name.slice(2)}` : path.resolve(path.dirname(file), name);
       return load(`${base}${existsSync(`${base}.ts`) ? '.ts' : '.tsx'}`, deps, cache);

@@ -78,7 +78,7 @@ function dbHarness({ authenticated = true, owned = true, saved = [original], gen
 }
 
 function routes(harness, overrides = {}) {
-  const submitted = [], uploads = [], signedFields = [];
+  const submitted = [], uploads = [], signedFields = [], preparedInputs = [];
   const dependencies = {
     'next/server': { NextResponse: { json: Response.json } },
     '@/lib/supabase/server': { createClient: async () => harness.db },
@@ -89,6 +89,13 @@ function routes(harness, overrides = {}) {
       readEditorAnalysis: async () => undefined,
     },
     '@/lib/imageEditorMaskCache': { getOrCreateEditorMask: async (_scope, _object, create) => create() },
+    '@/lib/providerImagePolicies': { getProviderImagePolicy: () => ({ id: 'sam-input-v1', maxBytes: 90 * 1024 * 1024, geometry: 'preserve' }) },
+    '@/lib/providerImages': { prepareProviderImage: async (owner, ref, policy) => {
+      preparedInputs.push({ owner, ref, policy });
+      const bytes = Buffer.from(await (await fetch(signed(ref))).arrayBuffer());
+      const { width, height } = await sharp(bytes).metadata();
+      return { url: signed(`gcs:${owner}/provider-inputs/prepared.webp`), width, height };
+    } },
     '@/lib/dailyBudgetServer': { assertDailyBudget: async () => {}, budgetErrorResponse: () => null },
     '@/lib/budgetedFal': { submitBudgetedFal: async (_user, endpoint, options) => dependencies['@fal-ai/client'].fal.queue.submit(endpoint, options) },
     '@/lib/falResult': { subscribeToFalWithBilling: async (endpoint, options) => dependencies['@fal-ai/client'].fal.subscribe(endpoint, options) },
@@ -97,7 +104,7 @@ function routes(harness, overrides = {}) {
     '@fal-ai/client': { fal: { config() {}, queue: { submit: async (endpoint, options) => { submitted.push({ endpoint,...options }); return { request_id: 'request-1' }; } } }, ApiError: class extends Error {}, ValidationError: class extends Error {} },
     ...overrides,
   };
-  return { route: load('src/app/api/image-editor/edit/route.ts',dependencies), dependencies, submitted, uploads, signedFields };
+  return { route: load('src/app/api/image-editor/edit/route.ts',dependencies), dependencies, submitted, uploads, signedFields, preparedInputs };
 }
 
 test('analysis validates boxes and returns safe percent coordinates with an interior point', () => {
@@ -167,6 +174,47 @@ test('analysis never retries blocked responses, complete empty results, or provi
     await assert.rejects(analyzeEditorImage({models:{generateContent:async()=>{calls++;throw new Error('Provider unavailable');}}},Buffer.alloc(0)),/Provider unavailable/);
     assert.equal(calls,1);
   } finally { console.warn=oldWarn; }
+});
+
+test('SAM uses prepared full-resolution dimensions for prompts and saves the matching mask dimensions', async () => {
+  const dimensions = [], inputs = [];
+  const preparedUrl = signed(`gcs:${userId}/provider-inputs/compact.webp`);
+  const setup = routes(dbHarness(), {
+    '@/lib/providerImages': { prepareProviderImage: async () => ({ url: preparedUrl, width: 9088, height: 7268 }) },
+    '@/lib/imageEditorServer': { ...helper,
+      normalizeObjectMask: async (_bytes, width, height) => { dimensions.push([width, height]); return { pixels: Buffer.from([255]), mask: Buffer.from('binary mask') }; },
+      scoreObjectMask: () => 1,
+    },
+    '@/lib/falResult': { subscribeToFalWithBilling: async (_endpoint, { input }) => {
+      inputs.push(input); return { data: { masks: [{ url: 'https://fal.media/selected.png' }] } };
+    } },
+    '@/lib/maskGenerationServer': { validateMaskSourceUrl() {}, fetchMaskImage: async () => Buffer.from('returned mask') },
+  });
+  const response = await load('src/app/api/image-editor/segment/route.ts', setup.dependencies)
+    .POST({ json: async () => ({ sourceId, nodeId, imageUrl: original, object }) });
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.equal(inputs[0].image_url, preparedUrl);
+  assert.deepEqual(inputs[0].point_prompts, [{ x: 4544, y: 3634, label: 1 }]);
+  assert.deepEqual(dimensions, [[9088, 7268]]);
+  const result = await response.json();
+  const token = helper.verifyEditorSelection(result.selectionToken, { userId, sourceId, nodeId, imageUrl: original });
+  assert.deepEqual([token.width, token.height], [9088, 7268]);
+  assert.equal(setup.uploads.length, 1);
+  assert.ok(setup.uploads[0].key.endsWith('-mask.png'));
+});
+
+test('failed provider-image preparation prevents segmentation submission and mask storage', async () => {
+  let submitted = 0;
+  const flowClients = load('src/lib/flowClients.ts');
+  const setup = routes(dbHarness(), {
+    '@/lib/flowClients': flowClients,
+    '@/lib/providerImages': { prepareProviderImage: async () => { throw new flowClients.FlowClientError('The source is not available.', 413); } },
+    '@/lib/falResult': { subscribeToFalWithBilling: async () => { submitted++; } },
+  });
+  const response = await load('src/app/api/image-editor/segment/route.ts', setup.dependencies)
+    .POST({ json: async () => ({ sourceId, nodeId, imageUrl: original, object }) });
+  assert.equal(response.status, 413);
+  assert.equal(submitted, 0); assert.equal(setup.uploads.length, 0);
 });
 
 test('authenticated analysis route sends an image and structured schema to Gemini and returns selectable objects',async()=>{
@@ -257,6 +305,11 @@ test('segmentation keeps a valid candidate when another returned mask is empty o
     const selection=helper.verifyEditorSelection(result.selectionToken,{userId,sourceId,nodeId,imageUrl:original});
     assert.equal(selection.objectLabel,'Shirt');assert.ok(selection.maskRef.endsWith('-mask.png'));
     assert.equal(calls,1);
+    assert.equal(setup.preparedInputs.length, 1);
+    assert.equal(setup.preparedInputs[0].owner, userId);
+    assert.equal(setup.preparedInputs[0].ref, original);
+    assert.equal(setup.preparedInputs[0].policy.geometry, 'preserve');
+    assert.equal(setup.uploads.length, 1, 'only the returned mask is uploaded, never an expanded source PNG');
     const maskUpload=setup.uploads.find(item=>item.key.endsWith('-mask.png'));
     assert.deepEqual((await sharp(maskUpload.bytes).metadata()).width,32);
   } finally {globalThis.fetch=oldFetch;}

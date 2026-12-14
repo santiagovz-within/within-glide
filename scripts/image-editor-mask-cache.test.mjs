@@ -81,7 +81,7 @@ test('reopening in a new worker reuses the mask indefinitely and ignores signed 
   h.state.now += 30 * 24 * 60 * 60_000;
   const next = await h.instance().getOrCreateEditorMask({ ...scope, imageRef: 'https://storage.googleapis.com/within-glide/user/image.png?X-Goog-Signature=new' }, object, create);
   assert.deepEqual(next, mask()); assert.equal(calls, 1);
-  assert.ok(h.writes.every(write => write.name.startsWith('_internal/image-editor-masks/v1/')));
+  assert.ok(h.writes.every(write => write.name.startsWith('_internal/image-editor-masks/v2/')));
   assert.ok(h.writes.every(write => write.settings.metadata.cacheControl === 'private, no-store'));
   assert.ok(h.writes.every(write => !JSON.stringify(write.record).includes('selectionToken')));
 });

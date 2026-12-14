@@ -203,5 +203,50 @@ serially creates lossless WebP at the original dimensions. Conversion replaces
 the original only when smaller and verified to retain decoded pixels, orientation,
 and color profile; otherwise the original encoding is retained. Temporary copies
 are removed after finalization, and client retries reuse the same uploaded object.
+The browser reports measured transfer progress, followed by streamed queue position,
+lossless optimization, saving, and preview stages. Processing stages use an
+indeterminate bar because the encoder does not report a reliable percentage.
+Each instance admits one full-resolution conversion at a time, with a bounded FIFO
+queue and a two-minute queue deadline. Disconnected queued requests are removed;
+active conversions finish safely. Preview generation runs outside the conversion
+slot so the next upload can start sooner. Upload requests, processing streams,
+native encodes, and staging cleanup have deadlines; retries retain the same object.
 Smaller thumbnails remain separate. The Image Editor's 2K provider working crops
 are independent of the resolution of the stored original and final composite.
+
+### Model image preparation
+
+Before a paid FAL submission, image inputs from Canvas, Image & Video, and the
+Image Editor pass through shared server-side preparation. Provider profiles in
+`src/lib/providerImagePolicies.ts` define byte, format, dimension, reference-count,
+and mask requirements. Published or observed provider limits are distinguished
+from conservative application budgets. Direct Google requests use the same image
+processor and also check the complete inline request size, including base64.
+
+Compatible originals are reused. Otherwise, preparation first tries lossless
+encoding, then high-quality compression of a separate provider copy. Dimensions
+change only when the selected profile requires it; masks retain exact binary
+pixels and must match their base image. Originals and final editor composites
+are never overwritten. SAM selection preserves full image geometry while keeping
+its input below the observed 100 MiB limit, including large generated composites.
+Input errors are reported before reserving a generation budget or submitting work.
+
+Prepared FAL copies are cached by owner, immutable source generation, and complete
+provider policy under `_temporary/provider-inputs/v1/`. Cached files use
+generation-pinned signed URLs and expire seven days after their last use.
+Preparation shares the bounded image-processing queue, with separate read and
+encoding deadlines. Sources are limited to 384 MiB and 80 megapixels during model
+preparation; this does not raise the 100 MiB / 8192-pixel upload limits.
+
+Configure the cache lifecycle once per bucket, including after provisioning a new
+environment. The command preserves unrelated lifecycle rules and uses a metadata
+precondition to avoid overwriting concurrent bucket changes:
+
+```sh
+node scripts/configure-provider-cache-lifecycle.mjs within-glide          # dry run
+node scripts/configure-provider-cache-lifecycle.mjs within-glide --apply  # enable expiry
+```
+
+The rule affects only `_temporary/provider-inputs/`. Bounded cleanup during
+requests supplements the bucket lifecycle; the lifecycle also removes unused
+copies from inactive accounts.

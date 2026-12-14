@@ -8,7 +8,8 @@ import { Sparkles, Plus, Minus, ImagePlus, Image as ImageIcon, Video, X, AlertTr
 import { useChatStore } from '@/lib/stores/chatStore';
 import { FAL_MODELS, IMAGE_MODELS, VIDEO_MODELS, MODELS } from '@/lib/api/models';
 import { ACCEPTED_IMAGE_TYPES } from '@/lib/utils/constants';
-import { processImageFile } from '@/lib/utils/imageProcessing';
+import type { ImageUploadProgress } from '@/lib/utils/imageUploadProgress';
+import { UploadProgress } from '@/components/ui/UploadProgress';
 import { uploadImageToStorage } from '@/lib/utils/uploadImage';
 import { getVideoGenerationSettings } from '@/lib/videoGenerationSettings';
 import { useFalCostEstimateValue } from '@/lib/useFalCostEstimate';
@@ -41,6 +42,7 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
   const [imgUploadingCount, setImgUploadingCount] = useState(0);
   const [videoUploadingSlots, setVideoUploadingSlots] = useState<Set<0 | 1>>(new Set());
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploads, setUploads] = useState<Record<string, { label: string; mode: typeof mode; sessionId: typeof activeSessionId; progress: ImageUploadProgress }>>({});
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const dragDepth = useRef(0);
 
@@ -67,9 +69,17 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
     ? 'Add a start frame to use an end frame.' : undefined;
 
   // ── Shared upload pipeline: validate → direct upload → lossless preparation ──
-  async function uploadFile(file: File): Promise<string | null> {
-    const processed = await processImageFile(file, () => {});
-    return uploadImageToStorage(processed);
+  async function uploadFile(file: File, label = file.name): Promise<string> {
+    const id = crypto.randomUUID();
+    const item = { label, mode, sessionId: activeSessionId, progress: { stage: 'validating' as const } };
+    setUploads(previous => ({ ...previous, [id]: item }));
+    try {
+      return await uploadImageToStorage(file, progress => {
+        setUploads(previous => ({ ...previous, [id]: { ...item, progress } }));
+      });
+    } finally {
+      setUploads(previous => { const next = { ...previous }; delete next[id]; return next; });
+    }
   }
 
   // ── Image mode: multi-file reference images ──────────────────────────────────
@@ -100,7 +110,7 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
   async function uploadVideoFrame(file: File, slot: 0 | 1) {
     setVideoUploadingSlots(prev => new Set([...prev, slot]));
     try {
-      const url = await uploadFile(file);
+      const url = await uploadFile(file, `${slot === 0 ? 'Start' : 'End'} frame · ${file.name}`);
       if (url) {
         const latest = useChatStore.getState();
         if (latest.mode !== 'video' || latest.activeSessionId !== activeSessionId) return;
@@ -283,6 +293,14 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {Object.values(uploads).some(upload => upload.mode === mode && upload.sessionId === activeSessionId) && (
+        <div className={styles.uploads}>
+          {Object.entries(uploads).filter(([, upload]) => upload.mode === mode && upload.sessionId === activeSessionId).map(([id, upload]) => (
+            <div key={id} className={styles.uploadItem}><UploadProgress label={upload.label} progress={upload.progress} /></div>
+          ))}
         </div>
       )}
 

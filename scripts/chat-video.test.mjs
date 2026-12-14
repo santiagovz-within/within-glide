@@ -129,7 +129,7 @@ function composer(model, { draftMode = false, cost = 1, references = [], mode = 
     '@/lib/videoGenerationSettings': videoTools,
     '@/lib/utils/imageProcessing': { processImageFile: processImage },
     '@/lib/utils/uploadImage': { uploadImageToStorage: async file => {
-      uploads.push(file); return `stored:${file.name}`;
+      await processImage(file); uploads.push(file); return `stored:${file.name}`;
     } },
     '@/lib/budgetClient': { budgetFetch: async () => { throw new Error('Uploads must use the direct storage helper'); } },
     '@/lib/useFalCostEstimate': { useFalCostEstimateValue: input => { estimates.push(input); return input ? cost : null; } },
@@ -140,6 +140,7 @@ function composer(model, { draftMode = false, cost = 1, references = [], mode = 
     '@/components/canvas/nodes/SeedanceDraftControls': { SeedanceDraftToggle: 'DraftToggle' },
     '@/components/canvas/nodes/ExpensiveGenerationDialog': { ExpensiveGenerationDialog: 'ConfirmDialog' },
     './EditableReferenceThumbnail': { EditableReferenceThumbnail: 'EditableReferenceThumbnail' },
+    '@/components/ui/UploadProgress': { UploadProgress: 'UploadProgress' },
     '@/components/canvas/nodes/ImageGenerationGlass.module.css': {}, './ImageVideo.module.css': {},
   });
   const tree = ChatInput({ onSubmit: () => { submitted++; } });

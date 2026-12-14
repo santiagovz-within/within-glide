@@ -91,3 +91,32 @@ test('GCS V4 signing includes exact content-length alongside optional cache head
     if (previous !== undefined) process.env.GCS_CREDENTIALS_JSON = previous;
   }
 });
+
+test('interactive finalization uses bounded storage retries without changing generation storage policy', async () => {
+  const constructors = [], saves = [];
+  const previous = process.env.GCS_CREDENTIALS_JSON;
+  process.env.GCS_CREDENTIALS_JSON = JSON.stringify({ client_email: 'fixture@example.test', private_key: 'line1\\nline2' });
+  const gcs = load('src/lib/gcs.ts', {
+    '@google-cloud/storage': { Storage: class {
+      constructor(options) { this.options = options; constructors.push(options); }
+      bucket() { return { file: () => ({ save: async (_bytes, options) => saves.push({ policy: this.options, options }) }) }; }
+    } },
+    '@/lib/utils/mediaUtils': {},
+  });
+  try {
+    await gcs.uploadToGCS(Buffer.from('regular'), 'owner/refs/regular.png', 'image/png');
+    await gcs.uploadToGCS(Buffer.from('upload'), 'owner/refs/upload.png', 'image/png', { requestPolicy: 'image-upload', timeoutMs: 30_000 });
+    gcs.getImageUploadBucket();
+    assert.equal(constructors.length, 2, 'each policy reuses its own client');
+    assert.equal(constructors[0].timeout, undefined);
+    assert.equal(constructors[0].retryOptions, undefined);
+    assert.equal(constructors[1].timeout, 30_000);
+    assert.deepEqual(constructors[1].retryOptions, { autoRetry: true, maxRetries: 2, totalTimeout: 60, maxRetryDelay: 5 });
+    assert.equal(constructors[1].credentials.private_key, 'line1\nline2');
+    assert.equal(saves[0].options.timeout, undefined);
+    assert.equal(saves[1].options.timeout, 30_000);
+  } finally {
+    if (previous === undefined) delete process.env.GCS_CREDENTIALS_JSON;
+    else process.env.GCS_CREDENTIALS_JSON = previous;
+  }
+});

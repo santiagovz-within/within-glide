@@ -1,4 +1,4 @@
-import { Storage } from '@google-cloud/storage';
+import { Storage, type StorageOptions } from '@google-cloud/storage';
 import { isSignedGcsUrl, extractGcsPathFromSignedUrl } from '@/lib/utils/mediaUtils';
 
 // Server-only module — never import from client components.
@@ -20,29 +20,33 @@ let signingWindow = 0;
 export const MEDIA_CACHE_CONTROL = 'private, max-age=604800, immutable';
 
 let _storage: Storage | null = null;
+let _imageUploadStorage: Storage | null = null;
+
+function createStorage(options?: StorageOptions): Storage {
+  const raw = process.env.GCS_CREDENTIALS_JSON;
+  // Cloud Run uses its attached identity; local environments can use a JSON key.
+  if (!raw) return new Storage(options);
+  const credentials = JSON.parse(raw);
+  if (credentials.private_key) credentials.private_key = credentials.private_key.replace(/\\n/g, '\n');
+  return new Storage({ ...options, credentials });
+}
 
 function getStorage(): Storage {
-  if (!_storage) {
-    const raw = process.env.GCS_CREDENTIALS_JSON;
-    // Cloud Run uses its attached service identity (including IAM signBlob).
-    // Existing Vercel/local environments can continue using their JSON key.
-    if (!raw) {
-      _storage = new Storage();
-      return _storage;
-    }
-    const credentials = JSON.parse(raw);
-    // GCS service-account JSON stores the private key with literal \n sequences
-    // when set via environment variables; unescape them so the SDK can sign URLs.
-    if (credentials.private_key) {
-      credentials.private_key = credentials.private_key.replace(/\\n/g, '\n');
-    }
-    _storage = new Storage({ credentials });
-  }
-  return _storage;
+  return _storage ??= createStorage();
 }
 
 export function getGcsBucket() {
   return getStorage().bucket(BUCKET_NAME);
+}
+
+/** Interactive uploads must not monopolize their processing slot during a
+ * storage outage. Keep their retry policy separate from generation/backfills. */
+export function getImageUploadBucket() {
+  _imageUploadStorage ??= createStorage({
+    timeout: 30_000,
+    retryOptions: { autoRetry: true, maxRetries: 2, totalTimeout: 60, maxRetryDelay: 5 },
+  });
+  return _imageUploadStorage.bucket(BUCKET_NAME);
 }
 
 // ── Writes ────────────────────────────────────────────────────────────────────
@@ -55,10 +59,10 @@ export async function uploadToGCS(
   buffer: Buffer | ArrayBuffer,
   objectPath: string,
   contentType: string,
-  options: { cacheControl?: string; contentDisposition?: string } = {},
+  options: { cacheControl?: string; contentDisposition?: string; timeoutMs?: number; requestPolicy?: 'image-upload' } = {},
 ): Promise<string> {
   const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
-  const file = getGcsBucket().file(objectPath);
+  const file = (options.requestPolicy === 'image-upload' ? getImageUploadBucket() : getGcsBucket()).file(objectPath);
   await file.save(buf, {
     metadata: {
       contentType,
@@ -66,6 +70,7 @@ export async function uploadToGCS(
       ...(options.contentDisposition ? { contentDisposition: options.contentDisposition } : {}),
     },
     resumable: false,
+    ...(options.timeoutMs ? { timeout: options.timeoutMs } : {}),
   });
   return `gcs:${objectPath}`;
 }

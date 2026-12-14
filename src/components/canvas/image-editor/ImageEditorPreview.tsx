@@ -12,6 +12,7 @@ import { MAX_IMAGE_EDITOR_REFERENCES } from '@/lib/imageEditorReferences';
 import { ORIGINAL_IMAGE_VERSION_ID } from '@/lib/imageEdits';
 import { downloadFromUrl } from '@/lib/utils/download';
 import { processImageFile } from '@/lib/utils/imageProcessing';
+import { UploadProgress } from '@/components/ui/UploadProgress';
 import { EditorImage } from './EditorImage';
 import { blockImageEditorBrowserZoom } from './browserZoom';
 import { useEditorImageTilt } from './useEditorImageTilt';
@@ -33,7 +34,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   returnLabel = 'Back to canvas', outputLabel = 'Canvas output',
   outputDescription = 'Favorite a version to use it on the canvas. Otherwise, the latest edit is used.',
   pendingDescription = 'You can return to the canvas while it finishes.',
-  previewMode = true, onAnalyze, pending = false, editPhase, statusMessage, recoveryError, onRetryRecovery,
+  previewMode = true, onAnalyze, pending = false, editPhase, statusMessage, referenceUploadProgress, recoveryError, onRetryRecovery,
   layerizeScope,
 }: ImageEditorPreviewProps) {
   const effective = effectiveEditorVersion(versions, favoriteId);
@@ -330,7 +331,8 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
     <aside className={styles.sidebar}>
       {downloadError && <p className={styles.errorPanel} role="alert">{downloadError}</p>}
       {recoveryError && <div className={styles.errorPanel} role="alert"><p>{recoveryError}</p>{onRetryRecovery && <button onClick={onRetryRecovery}>Check status</button>}</div>}
-      {editing && !previewMode && <p className={styles.finePrint} role="status">{statusMessage || 'Generating your edit…'} {pendingDescription}</p>}
+      {editing && !previewMode && referenceUploadProgress && <UploadProgress label={referenceUploadProgress.label} progress={referenceUploadProgress.progress} />}
+      {editing && !previewMode && !referenceUploadProgress && <p className={styles.finePrint} role="status">{statusMessage || 'Generating your edit…'} {pendingDescription}</p>}
       {imageState.error && <p className={styles.errorPanel} role="alert">{imageState.error}</p>}
       {mode === 'layerize' && <EditorLayerizePanel scope={layerizeScope} versions={versions} version={version} disabled={editing}
         onVersion={setViewId} onPreview={setLayerPreview} />}

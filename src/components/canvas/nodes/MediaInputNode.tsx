@@ -10,7 +10,8 @@ import type { MediaInputNodeData } from '@/types';
 import { ACCEPTED_IMAGE_TYPES } from '@/lib/utils/constants';
 import { consumePendingFile } from '@/lib/utils/pendingFiles';
 import { createClient } from '@/lib/supabase/client';
-import { processImageFile } from '@/lib/utils/imageProcessing';
+import type { ImageUploadStage } from '@/lib/utils/imageUploadProgress';
+import { UploadProgress } from '@/components/ui/UploadProgress';
 import { uploadImageToStorage } from '@/lib/utils/uploadImage';
 import { resolveGcsRefs } from '@/lib/utils/mediaUtils';
 import { CanvasVideo } from '@/components/canvas/CanvasMedia';
@@ -163,12 +164,14 @@ function ProgressBar({ percent, color }: { percent: number; color: string }) {
 
 // ── Main component ────────────────────────────────────────────────────────────
 
-type UploadStage = 'validating' | 'compressing' | 'uploading' | 'error' | null;
+type UploadStage = ImageUploadStage | 'compressing' | 'error' | null;
 
 export function MediaInputNode({ data, selected, id }: NodeProps & { data: MediaInputNodeData }) {
   const uploadPreviewUrl = typeof data.uploadPreviewUrl === 'string' ? data.uploadPreviewUrl : null;
   const [stage, setStage]             = useState<UploadStage>(null);
   const [progress, setProgress]       = useState(0);
+  const [imageProgress, setImageProgress] = useState<number>();
+  const [queuePosition, setQueuePosition] = useState<number>();
   const [error, setError]             = useState<string | null>(null);
   const [previewUrl, setPreviewUrl]   = useState<string | null>(() => uploadPreviewUrl);
   const [previewAspectRatio, setPreviewAspectRatio] = useState<number | null>(null);
@@ -213,30 +216,21 @@ export function MediaInputNode({ data, selected, id }: NodeProps & { data: Media
     if (!initialPreview) setPreviewAspectRatio(null);
     setPreviewUrl(preview);
 
-    let processed: File;
+    setStage('validating');
+    setImageProgress(undefined);
+    setQueuePosition(undefined);
     try {
-      processed = await processImageFile(file, (s, percent) => {
-        setStage(s as UploadStage);
-        if (s === 'compressing') setProgress(percent ?? 0);
+      const url = await uploadImageToStorage(file, update => {
+        setStage(update.stage);
+        setImageProgress(update.percent);
+        setQueuePosition(update.queuePosition);
       });
-    } catch (err) {
-      URL.revokeObjectURL(preview);
-      setPreviewUrl(null);
-      setPreviewAspectRatio(null);
-      dispatchUpdate({ uploadPreviewUrl: undefined });
-      setStage('error');
-      setError(err instanceof Error ? err.message : 'Failed to process image.');
-      return;
-    }
-
-    setStage('uploading');
-    try {
-      const url = await uploadImageToStorage(processed);
       dispatchUpdate({
         mediaType: 'image',
         imageUrl: url,
         uploadStatus: undefined,
         uploadProgress: undefined,
+        uploadQueuePosition: undefined,
         uploadError: undefined,
         uploadPreviewUrl: undefined,
       });
@@ -337,6 +331,7 @@ export function MediaInputNode({ data, selected, id }: NodeProps & { data: Media
         videoUrl: readUrl,
         uploadStatus: undefined,
         uploadProgress: undefined,
+        uploadQueuePosition: undefined,
         uploadError: undefined,
         uploadPreviewUrl: undefined,
       });
@@ -514,12 +509,14 @@ export function MediaInputNode({ data, selected, id }: NodeProps & { data: Media
             style={{ background: previewUrl ? 'rgba(0,0,0,0.5)' : 'transparent' }}
           >
             <RefreshCw size={18} className="animate-spin" style={{ color: accentColor }} />
-            <p className={glassStyles.dropzoneTitle}>
-              {stageLabel[activeStage as string] ?? 'Processing…'}
-            </p>
-            {activeStage === 'compressing' && (
-              <ProgressBar percent={activeProgress} color={accentColor} />
-            )}
+            {data.mediaType === 'image' ? <UploadProgress color={accentColor} progress={{
+              stage: activeStage === 'compressing' ? 'optimizing' : activeStage as ImageUploadStage,
+              percent: stage !== null ? imageProgress : data.uploadProgress,
+              queuePosition: stage !== null ? queuePosition : data.uploadQueuePosition,
+            }} /> : <>
+              <p className={glassStyles.dropzoneTitle}>{stageLabel[activeStage as string] ?? 'Processing…'}</p>
+              {activeStage === 'compressing' && <ProgressBar percent={activeProgress} color={accentColor} />}
+            </>}
           </div>
         </div>
       )}

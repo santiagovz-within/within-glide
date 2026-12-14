@@ -8,6 +8,12 @@ import { GOOGLE_IMAGE_MODELS } from '@/lib/api/models';
 import { getSignedReadUrl } from '@/lib/gcs';
 import { uploadMediaToGCS } from '@/lib/mediaDerivatives';
 import { readPromptSnapshot } from '@/lib/generationPromptHistory';
+import { GOOGLE_INLINE_IMAGE_POLICY } from '@/lib/providerImagePolicies';
+import { prepareProviderInlineImage } from '@/lib/providerImages';
+
+// Application safety budgets include base64 expansion and the entire request.
+const INLINE_REQUEST_MAX_BYTES = 20_000_000;
+const MAX_REFERENCE_IMAGES = 14;
 
 interface GenerateBody extends GenerationAttemptInput {
   model: string;
@@ -18,13 +24,6 @@ interface GenerateBody extends GenerationAttemptInput {
   sourceType: 'canvas' | 'chat';
   sourceId?: string;
   nodeId?: string;
-}
-
-async function fetchAsInlineData(url: string) {
-  const res = await fetch(url);
-  const buffer = await res.arrayBuffer();
-  const mimeType = res.headers.get('content-type') ?? 'image/jpeg';
-  return { inlineData: { data: Buffer.from(buffer).toString('base64'), mimeType } };
 }
 
 export async function POST(request: NextRequest) {
@@ -51,31 +50,45 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: `Unknown Google model: ${model}` }, { status: 400 });
     }
 
-    console.log('[google/generate] model:', googleModelId, '| refs:', referenceImageUrls.length);
+    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 49_000) {
+      throw new FlowClientError('Enter a prompt of up to 49,000 characters.');
+    }
+    if (!Array.isArray(referenceImageUrls) || referenceImageUrls.length > MAX_REFERENCE_IMAGES
+      || referenceImageUrls.some(url => typeof url !== 'string')) {
+      throw new FlowClientError(`Choose up to ${MAX_REFERENCE_IMAGES} reference images.`);
+    }
 
     await requireGenerationClient(supabase, user.id, body);
-    await registerGenerationAttempt(supabase, user.id, body);
     const ai = new GoogleGenAI({ apiKey: process.env.GOOGLE_AI_API_KEY! });
 
     const validRefUrls = referenceImageUrls.filter(Boolean);
-    const imageParts = validRefUrls.length > 0
-      ? await Promise.all(validRefUrls.map(fetchAsInlineData))
-      : [];
-
     const aspectHint = aspectRatio !== '1:1' ? ` Use a ${aspectRatio} aspect ratio.` : '';
     const fullPrompt = prompt + aspectHint;
+    const imageParts: Array<{ inlineData: { data: string; mimeType: string } }> = [];
+    const imageBudget = Math.min(GOOGLE_INLINE_IMAGE_POLICY.maxBytes,
+      Math.floor((INLINE_REQUEST_MAX_BYTES - Buffer.byteLength(fullPrompt) - 16_384) * 3 / 4 / Math.max(1, validRefUrls.length)));
+    const policy = { ...GOOGLE_INLINE_IMAGE_POLICY,
+      id: `${GOOGLE_INLINE_IMAGE_POLICY.id}-${imageBudget}`, maxBytes: imageBudget };
+    // Decode references sequentially; fourteen full-resolution sources must not
+    // all occupy decoded memory at once. Store only the compact inline copies.
+    for (const url of validRefUrls) {
+      const { inlineData } = await prepareProviderInlineImage(user.id, url, policy);
+      imageParts.push({ inlineData });
+    }
+    const input = {
+      model: googleModelId,
+      contents: [{ role: 'user', parts: [{ text: fullPrompt }, ...imageParts] }],
+      config: { responseModalities: ['TEXT', 'IMAGE'] },
+    };
+    if (Buffer.byteLength(JSON.stringify(input)) > INLINE_REQUEST_MAX_BYTES) {
+      throw new FlowClientError('The prepared references exceed the image request limit. Remove a reference and try again.', 413);
+    }
+    await registerGenerationAttempt(supabase, user.id, body);
 
     const mediaUrls: string[] = [];
 
     for (let i = 0; i < numImages; i++) {
-      const response = await ai.models.generateContent({
-        model: googleModelId,
-        contents: [{
-          role: 'user',
-          parts: [{ text: fullPrompt }, ...imageParts],
-        }],
-        config: { responseModalities: ['TEXT', 'IMAGE'] },
-      });
+      const response = await ai.models.generateContent(input);
 
       const parts = response.candidates?.[0]?.content?.parts ?? [];
       for (const part of parts) {

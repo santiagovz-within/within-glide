@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { budgetFetch } from '@/lib/budgetClient';
 import { canonicalizeGcsUrl, resolveGcsRefs } from '@/lib/utils/mediaUtils';
 import { uploadImageRefToStorage } from '@/lib/utils/uploadImage';
+import type { ImageUploadProgress } from '@/lib/utils/imageUploadProgress';
 import { compileEditorPrompt, MAX_IMAGE_EDITOR_REFERENCES } from '@/lib/imageEditorReferences';
 import { validateMaskDrawing } from '@/lib/maskGeneration';
 import { recoverImageEdits, startImageEditRecovery, submitImageEdit } from '@/lib/imageEditTracker';
@@ -25,6 +26,7 @@ export function MediaImageEditor({ target, imageUrl, model, onClose, returnLabel
   const [bootFailed, setBootFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const [status, setStatus] = useState('');
+  const [referenceUploadProgress, setReferenceUploadProgress] = useState<{ label: string; progress: ImageUploadProgress }>();
   const [phase, setPhase] = useState<EditorEditPhase>();
   const mounted = useRef(true);
   const analysisCache = useRef(new Map<string, EditorAnalysis>());
@@ -84,15 +86,18 @@ export function MediaImageEditor({ target, imageUrl, model, onClose, returnLabel
       const referenceImageUrls=[];
       for(const [index,file] of files.entries()){
         if(mounted.current)setStatus(`Uploading reference ${index+1} of ${files.length}…`);
-        referenceImageUrls.push(await uploadImageRefToStorage(file));
+        referenceImageUrls.push(await uploadImageRefToStorage(file, progress => {
+          if (mounted.current) setReferenceUploadProgress({ label: `Reference ${index + 1} of ${files.length} · ${file.name}`, progress });
+        }));
       }
+      if (mounted.current) setReferenceUploadProgress(undefined);
       let selection:EditorSelection|undefined;
       if(!edit.drawing){if(mounted.current){setPhase('refining');setStatus('Refining selection…');}selection=await selectObject(edit.baseVersionId,edit.object!);}
       if(mounted.current){setPhase('generating');setStatus('Generating your edit…');}
       const result=await submitImageEdit({assetId:asset.id,sourceId:asset.source_id,nodeId:asset.node_id,originalImageUrl:original,imageUrl:source,
         baseVersionId:edit.baseVersionId,prompt:edit.prompt,promptTags:edit.promptTags,selectionToken:selection?.selectionToken,drawing:edit.drawing,referenceImageUrls});
       return result.id;
-    }finally{if(mounted.current){setPhase(undefined);setStatus('');}}
+    }finally{if(mounted.current){setPhase(undefined);setStatus('');setReferenceUploadProgress(undefined);}}
   }
   function recover(){setError('');setRetry(value=>value+1);if(asset)void recoverImageEdits(mediaEditorRecoveryKey(asset.id)).catch(reason=>{if(mounted.current)setError(reason.message);});}
   if(!asset)return <EditorLoadScreen imageUrl={imageUrl} returnLabel={returnLabel} onClose={onClose} failed={bootFailed} errorMessage={error} onRetry={recover}/>;
@@ -100,7 +105,7 @@ export function MediaImageEditor({ target, imageUrl, model, onClose, returnLabel
     versions={versions} favoriteId={history.favoriteVersionId} previewMode={false} onAnalyze={analyze} onCreateVersion={createVersion}
     layerizeScope={{ assetId: asset.id }}
     onFavorite={id=>{void favoriteMediaImage(asset,id).then(()=>{if(mounted.current)setError('');}).catch(reason=>{if(mounted.current)setError(reason.message);});}}
-    onClose={onClose} pending={pending} editPhase={phase} statusMessage={status} recoveryError={error||jobError} onRetryRecovery={recover}
+    onClose={onClose} pending={pending} editPhase={phase} statusMessage={status} referenceUploadProgress={referenceUploadProgress} recoveryError={error||jobError} onRetryRecovery={recover}
     returnLabel={returnLabel} outputLabel={reference?'Reference image':'Image output'}
     outputDescription={reference?'Favorite a version to use it as your reference. Otherwise, the latest edit is used.':'Favorite a version to show it in the gallery and downloads. Otherwise, the latest edit is used.'}
     pendingDescription="You can return to your images while it finishes."/>;

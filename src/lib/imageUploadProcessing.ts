@@ -22,16 +22,82 @@ const FORMATS = {
 } as const;
 const DECODE_OPTIONS = { limitInputPixels: IMAGE_UPLOAD_MAX_PIXELS, failOn: 'warning' as const };
 
-// Serialise the complete download/convert/save operation, not only the encoder.
-// Each 8K decoded image may use hundreds of MB even when its file is compact.
-let processingTail: Promise<void> = Promise.resolve();
-export async function withImageUploadProcessingSlot<T>(operation: () => Promise<T>): Promise<T> {
-  const previous = processingTail;
-  let release!: () => void;
-  processingTail = new Promise<void>(resolve => { release = resolve; });
-  await previous;
-  try { return await operation(); }
-  finally { release(); }
+// One full-resolution decode/encode per instance bounds memory use. Waiting
+// requests retain no image bytes, have a deadline, and can leave the queue.
+const MAX_WAITING_UPLOADS = 16;
+const QUEUE_WAIT_MS = 120_000;
+const PROCESSING_TIMEOUT_SECONDS = 120;
+type QueueEntry = { start: () => void; notify: (position: number) => void };
+const waiting: QueueEntry[] = [];
+let processing = false;
+
+export interface ImageUploadQueueOptions {
+  signal?: AbortSignal;
+  onQueuePosition?: (position: number) => void;
+  /** Shorter deadlines are also useful for callers with a limited lifetime. */
+  waitTimeoutMs?: number;
+}
+
+function notifyQueue() {
+  waiting.forEach((entry, index) => entry.notify(index + 1));
+}
+
+export function withImageUploadProcessingSlot<T>(
+  operation: () => Promise<T>,
+  options: ImageUploadQueueOptions = {},
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(new ImageUploadError('Image upload was cancelled.', 499));
+      return;
+    }
+    if (processing && waiting.length >= MAX_WAITING_UPLOADS) {
+      reject(new ImageUploadError('Image processing is busy. Retrying shortly.', 503));
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      options.signal?.removeEventListener('abort', abort);
+    };
+    const remove = (error: Error) => {
+      const index = waiting.indexOf(entry);
+      if (index === -1) return;
+      waiting.splice(index, 1);
+      cleanup();
+      reject(error);
+      notifyQueue();
+    };
+    const abort = () => remove(new ImageUploadError('Image upload was cancelled.', 499));
+    const entry: QueueEntry = {
+      notify(position) {
+        // An observer disappearing must not poison the processing queue.
+        try { options.onQueuePosition?.(position); } catch { /* detached observer */ }
+      },
+      start() {
+        cleanup();
+        processing = true;
+        void (async () => {
+          try { resolve(await operation()); }
+          catch (error) { reject(error); }
+          finally {
+            const next = waiting.shift();
+            if (next) next.start();
+            else processing = false;
+            notifyQueue();
+          }
+        })();
+      },
+    };
+    if (!processing) entry.start();
+    else {
+      waiting.push(entry);
+      options.signal?.addEventListener('abort', abort, { once: true });
+      timer = setTimeout(() => remove(new ImageUploadError('Image processing is busy. Retrying shortly.', 503)),
+        Math.min(options.waitTimeoutMs ?? QUEUE_WAIT_MS, QUEUE_WAIT_MS));
+      notifyQueue();
+    }
+  });
 }
 
 function animatedPng(input: Buffer): boolean {
@@ -48,7 +114,7 @@ function animatedPng(input: Buffer): boolean {
 async function decodedPixelDigest(input: Buffer): Promise<string> {
   const digest = createHash('sha256');
   // Decode sequentially and retain only the hash, never two raw 8K buffers.
-  for await (const chunk of sharp(input, DECODE_OPTIONS).ensureAlpha().raw()) digest.update(chunk);
+  for await (const chunk of sharp(input, DECODE_OPTIONS).timeout({ seconds: PROCESSING_TIMEOUT_SECONDS }).ensureAlpha().raw()) digest.update(chunk);
   return digest.digest('hex');
 }
 
@@ -85,7 +151,7 @@ export async function prepareLosslessImageUpload(input: Buffer, contentType: str
     if (metadata.depth !== 'uchar') return original;
 
     try {
-      const candidate = await sharp(input, DECODE_OPTIONS).keepMetadata()
+      const candidate = await sharp(input, DECODE_OPTIONS).timeout({ seconds: PROCESSING_TIMEOUT_SECONDS }).keepMetadata()
         .webp({ lossless: true, effort: 4 }).toBuffer();
       if (candidate.length >= input.length) return original;
       const output = await sharp(candidate, DECODE_OPTIONS).metadata();
@@ -101,6 +167,9 @@ export async function prepareLosslessImageUpload(input: Buffer, contentType: str
     }
   } catch (error) {
     if (error instanceof ImageUploadError) throw error;
+    if (error instanceof Error && /timeout|timed out/i.test(error.message)) {
+      throw new ImageUploadError('Image validation took too long. Please retry the upload.', 503);
+    }
     if (error instanceof Error && /pixel limit/i.test(error.message)) {
       throw new ImageUploadError('Image exceeds the 8K limit. Use an image no larger than 8192 × 8192 pixels.', 413);
     }

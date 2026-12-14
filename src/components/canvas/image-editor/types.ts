@@ -72,6 +72,7 @@ export interface ImageEditorPreviewProps {
   pending?: boolean;
   editPhase?: EditorEditPhase;
   statusMessage?: string;
+  referenceUploadProgress?: { label: string; progress: import('@/lib/utils/imageUploadProgress').ImageUploadProgress };
   recoveryError?: string;
   onRetryRecovery?: () => void;
 }

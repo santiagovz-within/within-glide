@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFlowStore } from '@/lib/stores/flowStore';
 import { canonicalizeGcsUrl, resolveGcsRefs, resolveMediaUrl } from '@/lib/utils/mediaUtils';
 import { uploadImageRefToStorage } from '@/lib/utils/uploadImage';
+import type { ImageUploadProgress } from '@/lib/utils/imageUploadProgress';
 import { getImageEditHistory, ORIGINAL_IMAGE_VERSION_ID } from '@/lib/imageEdits';
 import { recoverImageEdits, setNodeImageEditFavorite, submitImageEdit, useImageEditJobs } from '@/lib/imageEditTracker';
 import { compileEditorPrompt, MAX_IMAGE_EDITOR_REFERENCES } from '@/lib/imageEditorReferences';
@@ -37,6 +38,7 @@ export function ImageEditor({ nodeId, originalImageUrl, model, onClose }: {
   const [signed, setSigned] = useState<Map<string, string>>(new Map());
   const [hostError, setHostError] = useState('');
   const [status, setStatus] = useState('');
+  const [referenceUploadProgress, setReferenceUploadProgress] = useState<{ label: string; progress: ImageUploadProgress }>();
   const [editPhase, setEditPhase] = useState<EditorEditPhase>();
   const analysisCache = useRef(new Map<string, EditorAnalysis>());
   const selectionCache = useRef(new Map<string, { result: EditorSelection; createdAt: number }>());
@@ -122,8 +124,11 @@ export function ImageEditor({ nodeId, originalImageUrl, model, onClose }: {
       const referenceImageUrls: string[] = [];
       for (const [index, referenceFile] of referenceFiles.entries()) {
         if (mounted.current) setStatus(`Uploading reference ${index + 1} of ${referenceFiles.length}…`);
-        referenceImageUrls.push(await uploadImageRefToStorage(referenceFile));
+        referenceImageUrls.push(await uploadImageRefToStorage(referenceFile, progress => {
+          if (mounted.current) setReferenceUploadProgress({ label: `Reference ${index + 1} of ${referenceFiles.length} · ${referenceFile.name}`, progress });
+        }));
       }
+      if (mounted.current) setReferenceUploadProgress(undefined);
       requireFlow();
       let selection: EditorSelection | undefined;
       if (!edit.drawing) {
@@ -138,7 +143,7 @@ export function ImageEditor({ nodeId, originalImageUrl, model, onClose }: {
       });
       return result.id;
     // Keep successful masks cached even if the subsequent generation fails.
-    } finally { if (mounted.current) { setStatus(''); setEditPhase(undefined); } }
+    } finally { if (mounted.current) { setStatus(''); setEditPhase(undefined); setReferenceUploadProgress(undefined); } }
   }, [requireFlow, sourceForVersion, selectObject, nodeId, originalImageUrl]);
 
   function favorite(versionId?: string) {
@@ -162,7 +167,7 @@ export function ImageEditor({ nodeId, originalImageUrl, model, onClose }: {
     versions={versions} favoriteId={history?.favoriteVersionId} previewMode={false}
     layerizeScope={flowId ? { sourceId: flowId, nodeId } : undefined}
     onAnalyze={analyze} onCreateVersion={createVersion}
-    onFavorite={favorite} onClose={onClose} pending={jobs.pending} statusMessage={status} editPhase={editPhase}
+    onFavorite={favorite} onClose={onClose} pending={jobs.pending} statusMessage={status} editPhase={editPhase} referenceUploadProgress={referenceUploadProgress}
     recoveryError={hostError || jobs.error} onRetryRecovery={retryRecovery}
   />;
 }

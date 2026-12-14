@@ -164,7 +164,8 @@ export interface ImageInputNodeData extends Record<string, unknown> {
   naturalHeight?: number;
   label?: string;
   // Set by FlowCanvas during canvas-drag uploads to drive status display in the node
-  uploadStatus?: 'validating' | 'compressing' | 'uploading' | 'error';
+  uploadStatus?: import('@/lib/utils/imageUploadProgress').ImageUploadStage | 'compressing' | 'error';
+  uploadQueuePosition?: number;
   uploadProgress?: number;
   uploadError?: string;
 }
@@ -440,7 +441,8 @@ export interface MediaInputNodeData extends Record<string, unknown> {
   naturalWidth?: number;
   naturalHeight?: number;
   label?: string;
-  uploadStatus?: 'validating' | 'compressing' | 'uploading' | 'error';
+  uploadStatus?: import('@/lib/utils/imageUploadProgress').ImageUploadStage | 'compressing' | 'error';
+  uploadQueuePosition?: number;
   uploadProgress?: number;
   uploadError?: string;
   /** Transient local preview shown while a canvas-dropped image uploads. */

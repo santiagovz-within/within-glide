@@ -72,3 +72,134 @@ test('temporary finalization failures retry the same upload and clean staging af
   assert.ok(attempts.every(c => JSON.parse(c.body).ref === 'gcs:user/uploads/image.png'));
   assert.equal(calls.at(-1).method, 'DELETE');
 });
+
+function streamEvents(events, splitAt = 0) {
+  const text = events.map(event => JSON.stringify(event)).join('\n') + '\n';
+  const encoded = new TextEncoder().encode(text);
+  return new Response(new ReadableStream({ start(controller) {
+    if (splitAt) { controller.enqueue(encoded.slice(0, splitAt)); controller.enqueue(encoded.slice(splitAt)); }
+    else controller.enqueue(encoded);
+    controller.close();
+  } }), { headers: { 'Content-Type': 'application/x-ndjson' } });
+}
+
+test('streamed queue, optimization and preview stages survive split chunks and complete only with a final asset', async t => {
+  bitmap(t, 4096, 4096); const progress = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === '/api/upload/sign') return Response.json({ uploadUrl: 'https://storage/upload', ref: 'gcs:user/uploads/image.png' });
+    if (url === 'https://storage/upload') return new Response(null);
+    assert.equal(options.headers.Accept, 'application/x-ndjson');
+    return streamEvents([
+      { type: 'progress', stage: 'queued', queuePosition: 2 },
+      { type: 'heartbeat' },
+      { type: 'progress', stage: 'queued', queuePosition: 1 },
+      { type: 'progress', stage: 'optimizing' },
+      { type: 'progress', stage: 'saving' },
+      { type: 'progress', stage: 'previews' },
+      { type: 'complete', ref: 'gcs:user/refs/image.webp', readUrl: 'https://storage/final' },
+    ], 19);
+  });
+  assert.equal(await uploader.uploadImageToStorage(png(), event => progress.push(event)), 'https://storage/final');
+  assert.deepEqual(progress.filter(event => event.queuePosition).map(event => event.queuePosition), [2, 1]);
+  assert.deepEqual(progress.map(event => event.stage), ['validating', 'uploading', 'uploading', 'queued', 'queued', 'queued', 'optimizing', 'saving', 'previews', 'complete']);
+  assert.ok(progress.filter(event => ['queued', 'optimizing', 'saving', 'previews'].includes(event.stage)).every(event => event.percent === undefined));
+  assert.deepEqual(progress.at(-1), { stage: 'complete', percent: 100 });
+});
+
+test('an error inside a successful HTTP stream surfaces validation failure without retrying or completing', async t => {
+  bitmap(t, 4096, 4096); let attempts = 0; const progress = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === '/api/upload/sign') return Response.json({ uploadUrl: 'https://storage/upload', ref: 'gcs:user/uploads/image.png' });
+    if (url === 'https://storage/upload' || options.method === 'DELETE') return new Response(null);
+    attempts++;
+    return streamEvents([{ type: 'error', error: 'Image is corrupt.', status: 400 }]);
+  });
+  await assert.rejects(uploader.uploadImageToStorage(png(), event => progress.push(event)), /Image is corrupt/);
+  assert.equal(attempts, 1);
+  assert.ok(progress.every(event => event.stage !== 'complete'));
+});
+
+test('a disconnected finalization stream retries the same staged file and recovers without reuploading', async t => {
+  bitmap(t, 4096, 4096); let attempts = 0, uploads = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === '/api/upload/sign') return Response.json({ uploadUrl: 'https://storage/upload', ref: 'gcs:user/uploads/image.png' });
+    if (url === 'https://storage/upload') { uploads++; return new Response(null); }
+    attempts++;
+    return attempts === 1 ? streamEvents([{ type: 'progress', stage: 'saving' }])
+      : streamEvents([{ type: 'complete', ref: 'gcs:user/refs/image.webp', readUrl: 'https://storage/final' }]);
+  });
+  assert.equal(await uploader.uploadImageToStorage(png()), 'https://storage/final');
+  assert.equal(uploads, 1); assert.equal(attempts, 2);
+});
+
+test('browser upload uses measured XHR bytes and waits for the successful transfer response', async t => {
+  bitmap(t, 4096, 4096); const old = globalThis.XMLHttpRequest; const progress = [];
+  let transferred = false;
+  globalThis.XMLHttpRequest = class {
+    upload = {};
+    open(method, url) { assert.equal(method, 'PUT'); assert.equal(url, 'https://storage/upload'); }
+    setRequestHeader(name, value) { assert.equal(name, 'Content-Type'); assert.equal(value, 'image/png'); }
+    send(file) {
+      assert.equal(file.type, 'image/png'); assert.ok(this.timeout > 0);
+      this.upload.onprogress({ lengthComputable: true, loaded: 25, total: 100 });
+      this.upload.onprogress({ lengthComputable: true, loaded: 75, total: 100 });
+      this.status = 200; transferred = true; this.onload();
+    }
+  };
+  t.after(() => { globalThis.XMLHttpRequest = old; });
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === '/api/upload/sign') return Response.json({ uploadUrl: 'https://storage/upload', ref: 'gcs:user/uploads/image.png' });
+    assert.equal(transferred, true);
+    return Response.json({ ref: 'gcs:user/refs/image.webp', readUrl: 'https://storage/final' });
+  });
+  await uploader.uploadImageToStorage(png(), event => progress.push(event));
+  assert.deepEqual(progress.filter(event => event.stage === 'uploading').map(event => event.percent), [0, 25, 75, 100]);
+});
+
+test('a timed out transfer cleans staging and never attempts to finalize', async t => {
+  bitmap(t, 4096, 4096); const old = globalThis.XMLHttpRequest; const calls = [];
+  globalThis.XMLHttpRequest = class {
+    upload = {};
+    open() {} setRequestHeader() {}
+    send() { this.ontimeout(); }
+  };
+  t.after(() => { globalThis.XMLHttpRequest = old; });
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push({ url, method: options.method });
+    if (url === '/api/upload/sign') return Response.json({ uploadUrl: 'https://storage/upload', ref: 'gcs:user/uploads/image.png' });
+    assert.equal(options.method, 'DELETE');
+    return Response.json({ success: true });
+  });
+  await assert.rejects(uploader.uploadImageToStorage(png()), /transfer timed out/);
+  assert.equal(calls.length, 2);
+});
+
+test('a silent progress stream is cancelled and retried instead of waiting forever', async t => {
+  bitmap(t, 4096, 4096); let attempts = 0, cancellations = 0;
+  const schedule = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (callback, delay, ...args) => schedule(callback, delay === 45_000 ? 5 : delay === 500 ? 0 : delay, ...args));
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === '/api/upload/sign') return Response.json({ uploadUrl: 'https://storage/upload', ref: 'gcs:user/uploads/image.png' });
+    if (url === 'https://storage/upload') return new Response(null);
+    if (++attempts === 1) return new Response(new ReadableStream({ cancel() { cancellations++; } }), { headers: { 'Content-Type': 'application/x-ndjson' } });
+    return streamEvents([{ type: 'complete', ref: 'gcs:user/refs/image.webp', readUrl: 'https://storage/final' }]);
+  });
+  assert.equal(await uploader.uploadImageToStorage(png()), 'https://storage/final');
+  assert.equal(attempts, 2); assert.equal(cancellations, 1);
+});
+
+test('staging cleanup has a deadline so it cannot hide the original upload error', async t => {
+  bitmap(t, 4096, 4096); let cleanupAborted = false;
+  const schedule = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (callback, delay, ...args) => schedule(callback, delay === 5_000 ? 5 : delay, ...args));
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === '/api/upload/sign') return Response.json({ uploadUrl: 'https://storage/upload', ref: 'gcs:user/uploads/image.png' });
+    if (url === 'https://storage/upload') return new Response(null);
+    if (options.method === 'DELETE') return new Promise((_, reject) => options.signal.addEventListener('abort', () => {
+      cleanupAborted = true; reject(new Error('Cleanup aborted'));
+    }));
+    return Response.json({ error: 'Image was rejected.' }, { status: 400 });
+  });
+  await assert.rejects(uploader.uploadImageToStorage(png()), /Image was rejected/);
+  assert.equal(cleanupAborted, true);
+});

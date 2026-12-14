@@ -10,9 +10,12 @@ import { getFalStorageHeaders } from '@/lib/falStorage';
 import { describeFalError } from '@/lib/falErrors';
 import { getSignedReadUrl, uploadToGCS } from '@/lib/gcs';
 import { fetchMaskImage, validateMaskSourceUrl } from '@/lib/maskGenerationServer';
-import { ensureEditorSigningConfigured, loadEditorImage, normalizeObjectMask, OBJECT_SEGMENT_ENDPOINT, requireEditorImages, samObjectInput, scoreObjectMask, signEditorSelection, validateEditorObject } from '@/lib/imageEditorServer';
+import { ensureEditorSigningConfigured, normalizeObjectMask, OBJECT_SEGMENT_ENDPOINT, requireEditorImages, samObjectInput, scoreObjectMask, signEditorSelection, validateEditorObject } from '@/lib/imageEditorServer';
+import { getProviderImagePolicy } from '@/lib/providerImagePolicies';
+import { prepareProviderImage } from '@/lib/providerImages';
 
 fal.config({ credentials: process.env.FAL_KEY });
+export const maxDuration = 480;
 
 export async function POST(request: NextRequest) {
   try {
@@ -28,15 +31,19 @@ export async function POST(request: NextRequest) {
     const [source] = await requireEditorImages(db, user.id, sourceId, nodeId, [imageUrl], scope);
     const { maskRef, width, height } = await getOrCreateEditorMask(
       { userId: user.id, sourceId, nodeId, imageRef: source.ref }, object, async () => {
-        const { original, width, height } = await loadEditorImage(source.url);
+        // SAM receives a bounded, orientation-normalized working copy. Its
+        // preserve-geometry policy keeps prompts and the saved full-size mask
+        // aligned, including when a previous 8K composite exceeds 100 MiB.
+        const policy = getProviderImagePolicy(OBJECT_SEGMENT_ENDPOINT, 'image_url');
+        if (!policy) throw new Error('Object selection input preparation is not configured.');
+        const prepared = await prepareProviderImage(user.id, source.ref, policy);
+        const { width, height } = prepared;
         const headers = await getFalStorageHeaders({ userId: user.id, sourceType, sourceId });
         const prefix = `${user.id}/image-editor/${crypto.randomUUID()}`;
-        // Send an EXIF-normalized source, so SAM coordinates and the resulting mask agree.
-        await uploadToGCS(original, `${prefix}-source.png`, 'image/png');
         // Live SAM 3 schema uses numeric 0/1 labels; the bundled SDK still declares
         // strings. Keep the verified wire schema rather than coercing the request.
         const result = await subscribeToFalWithBilling<{ masks?: Array<{ url: string }> }>(OBJECT_SEGMENT_ENDPOINT, {
-          input: samObjectInput(await getSignedReadUrl(`${prefix}-source.png`), object, width, height), headers, usage: { sourceType, sourceId, nodeId, operation: 'object-segmentation' },
+          input: samObjectInput(prepared.url, object, width, height), headers, usage: { sourceType, sourceId, nodeId, operation: 'object-segmentation' },
         }, user.id);
         const data = result.data as { masks?: Array<{ url: string }> };
         const masks = data.masks?.slice(0, 3) ?? [];

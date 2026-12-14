@@ -1,0 +1,13 @@
+.root { width: 100%; min-width: 0; color: var(--color-white-muted, #ddd); font-size: 11px; line-height: 1.45; }
+.filename { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0 0 5px; font-weight: 600; }
+.caption { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 7px; }
+.percent { flex: none; font-variant-numeric: tabular-nums; }
+.track { height: 4px; overflow: hidden; border-radius: 99px; background: rgba(255,255,255,.12); }
+.fill, .indeterminate { height: 100%; border-radius: inherit; background: var(--upload-progress-color); }
+.fill { transition: width 150ms linear; }
+.indeterminate { width: 35%; animation: upload-progress 1.6s ease-in-out infinite; }
+@keyframes upload-progress { from { transform: translateX(-100%); } to { transform: translateX(385%); } }
+@media (prefers-reduced-motion: reduce) {
+  .fill { transition: none; }
+  .indeterminate { animation: none; width: 100%; opacity: .5; }
+}

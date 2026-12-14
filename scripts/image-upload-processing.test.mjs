@@ -158,3 +158,58 @@ test('processing slot serializes operations and releases after failures', async 
   assert.equal(await second, 42);
   assert.deepEqual(events, ['first-start', 'first-end', 'second']);
 });
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+test('queued uploads report FIFO positions and cancellation reindexes without running cancelled work', async () => {
+  const helper = processor();
+  const held = deferred(), controller = new AbortController();
+  const positions = [], events = [];
+  const active = helper.withImageUploadProcessingSlot(() => held.promise);
+  const cancelled = helper.withImageUploadProcessingSlot(async () => { events.push('cancelled'); }, { signal: controller.signal });
+  const cancelledAssertion = assert.rejects(cancelled, error => error.status === 499);
+  const next = helper.withImageUploadProcessingSlot(async () => events.push('next'), { onQueuePosition: position => positions.push(position) });
+  assert.deepEqual(positions, [2]);
+  controller.abort();
+  await cancelledAssertion;
+  assert.deepEqual(positions, [2, 1]);
+  held.resolve();
+  await Promise.all([active, next]);
+  assert.deepEqual(events, ['next']);
+});
+
+test('a queue deadline removes the waiting request without releasing the active operation', async () => {
+  const helper = processor();
+  const held = deferred(), events = [];
+  const active = helper.withImageUploadProcessingSlot(async () => { await held.promise; events.push('active-finished'); });
+  await assert.rejects(helper.withImageUploadProcessingSlot(async () => events.push('expired'), { waitTimeoutMs: 5 }), error => error.status === 503);
+  const next = helper.withImageUploadProcessingSlot(async () => events.push('next'));
+  assert.deepEqual(events, []);
+  held.resolve();
+  await Promise.all([active, next]);
+  assert.deepEqual(events, ['active-finished', 'next']);
+});
+
+test('waiting queue is bounded and an already-aborted caller never starts', async () => {
+  const helper = processor(), held = deferred();
+  const active = helper.withImageUploadProcessingSlot(() => held.promise);
+  const waiting = Array.from({ length: 16 }, () => helper.withImageUploadProcessingSlot(async () => true));
+  await assert.rejects(helper.withImageUploadProcessingSlot(async () => assert.fail('overflow must not start')), error => error.status === 503);
+  await assert.rejects(helper.withImageUploadProcessingSlot(async () => assert.fail('aborted must not start'), { signal: AbortSignal.abort() }), error => error.status === 499);
+  held.resolve();
+  await Promise.all([active, ...waiting]);
+});
+
+test('native validation timeout is retryable and never mislabels a valid image as corrupt', async () => {
+  const input = await solid(64, 64).png().toBuffer();
+  const helper = processor({ sharp: (bytes, options) => {
+    const image = sharp(bytes, options);
+    image.raw = () => { throw new Error('Image processing timeout'); };
+    return image;
+  } });
+  await assert.rejects(helper.prepareLosslessImageUpload(input, 'image/png'), error => error.status === 503 && /took too long/.test(error.message));
+});

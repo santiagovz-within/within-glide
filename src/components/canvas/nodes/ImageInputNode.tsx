@@ -10,8 +10,8 @@ import type { ImageInputNodeData } from '@/types';
 import { ACCEPTED_IMAGE_TYPES } from '@/lib/utils/constants';
 import { IMAGE_UPLOAD_HARD_LIMIT_BYTES } from '@/lib/utils/imageUploadLimits';
 import { createClient } from '@/lib/supabase/client';
-import { processImageFile } from '@/lib/utils/imageProcessing';
-import type { ProcessStage } from '@/lib/utils/imageProcessing';
+import type { ImageUploadStage } from '@/lib/utils/imageUploadProgress';
+import { UploadProgress } from '@/components/ui/UploadProgress';
 import { uploadImageToStorage } from '@/lib/utils/uploadImage';
 import { resolveGcsRefs } from '@/lib/utils/mediaUtils';
 import { EditableInputImage } from '../image-editor/EditableInputImage';
@@ -21,7 +21,7 @@ import glassStyles from './ImageGenerationGlass.module.css';
 
 // ── Stage types ──────────────────────────────────────────────────────────────
 
-type LocalStage = ProcessStage | 'error' | null;
+type LocalStage = ImageUploadStage | 'compressing' | 'error' | null;
 
 // ── GalleryPicker (unchanged) ─────────────────────────────────────────────────
 
@@ -119,27 +119,12 @@ function GalleryPicker({ onSelect, onClose }: { onSelect: (url: string) => void;
   );
 }
 
-// ── ProgressBar ───────────────────────────────────────────────────────────────
-
-function ProgressBar({ percent }: { percent: number }) {
-  return (
-    <div className={glassStyles.sliderRow}>
-      <div className={glassStyles.progressTrack}>
-        <div
-          className={glassStyles.progressFill}
-          style={{ width: `${Math.max(2, percent)}%`, background: 'var(--color-accent)' }}
-        />
-      </div>
-      <span className={glassStyles.helperText} style={{ textAlign: 'right' }}>{percent}%</span>
-    </div>
-  );
-}
-
 // ── Main component ────────────────────────────────────────────────────────────
 
 export function ImageInputNode({ data, selected, id }: NodeProps & { data: ImageInputNodeData }) {
   const [localStage, setLocalStage] = useState<LocalStage>(null);
-  const [localProgress, setLocalProgress] = useState(0);
+  const [localProgress, setLocalProgress] = useState<number>();
+  const [queuePosition, setQueuePosition] = useState<number>();
   const [localError, setLocalError] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
@@ -161,25 +146,16 @@ export function ImageInputNode({ data, selected, id }: NodeProps & { data: Image
     const preview = URL.createObjectURL(file);
     setPreviewUrl(preview);
 
-    let processed: File;
+    setLocalStage('validating');
+    setLocalProgress(undefined);
+    setQueuePosition(undefined);
     try {
-      processed = await processImageFile(file, (stage, percent) => {
-        setLocalStage(stage);
-        if (stage === 'compressing') setLocalProgress(percent ?? 0);
+      const url = await uploadImageToStorage(file, update => {
+        setLocalStage(update.stage);
+        setLocalProgress(update.percent);
+        setQueuePosition(update.queuePosition);
       });
-    } catch (err) {
-      URL.revokeObjectURL(preview);
-      setPreviewUrl(null);
-      setLocalStage('error');
-      setLocalError(err instanceof Error ? err.message : 'Failed to process image.');
-      return;
-    }
-
-    setLocalStage('uploading');
-
-    try {
-      const url = await uploadImageToStorage(processed);
-      dispatchNodeUpdate({ imageUrl: url });
+      dispatchNodeUpdate({ imageUrl: url, uploadStatus: undefined, uploadProgress: undefined, uploadQueuePosition: undefined, uploadError: undefined });
       document.dispatchEvent(new CustomEvent('node:image-propagate', {
         detail: { sourceNodeId: id, imageUrl: url },
       }));
@@ -246,7 +222,7 @@ export function ImageInputNode({ data, selected, id }: NodeProps & { data: Image
       await processAndUpload(pendingFile);
     } else {
       // External error (canvas drop) — clear and let user upload manually
-      dispatchNodeUpdate({ uploadStatus: undefined, uploadError: undefined, uploadProgress: undefined });
+      dispatchNodeUpdate({ uploadStatus: undefined, uploadError: undefined, uploadProgress: undefined, uploadQueuePosition: undefined });
     }
   }
 
@@ -254,7 +230,7 @@ export function ImageInputNode({ data, selected, id }: NodeProps & { data: Image
   // Local state takes precedence over data-driven state from canvas drops.
 
   const activeStage: LocalStage = localStage ?? (data.uploadStatus as LocalStage ?? null);
-  const activeProgress = localStage !== null ? localProgress : (data.uploadProgress ?? 0);
+  const activeProgress = localStage !== null ? localProgress : data.uploadProgress;
   const activeError =
     localStage === 'error'
       ? localError
@@ -263,12 +239,6 @@ export function ImageInputNode({ data, selected, id }: NodeProps & { data: Image
         : null;
 
   const isProcessing = activeStage !== null && activeStage !== 'error';
-
-  const stageLabel: Record<ProcessStage, string> = {
-    validating: 'Validating image…',
-    compressing: 'Compressing image…',
-    uploading: 'Uploading and preparing image…',
-  };
 
   // ── Render ──────────────────────────────────────────────────────────────────
 
@@ -304,10 +274,8 @@ export function ImageInputNode({ data, selected, id }: NodeProps & { data: Image
               className="animate-spin"
               style={{ color: 'var(--color-accent)' }}
             />
-            <p className={glassStyles.dropzoneTitle}>
-              {stageLabel[activeStage as ProcessStage]}
-            </p>
-            {activeStage === 'compressing' && <ProgressBar percent={activeProgress} />}
+            <UploadProgress progress={{ stage: activeStage === 'compressing' ? 'optimizing' : activeStage as ImageUploadStage,
+              percent: activeProgress, queuePosition: localStage !== null ? queuePosition : data.uploadQueuePosition }} />
           </div>
         </div>
       )}
