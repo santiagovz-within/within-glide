@@ -102,6 +102,7 @@ function preview(extra = {}) {
     './useEditorImageReady': { useEditorImageReady: () => extra.imageState ?? { visible: true, ready: true, size: { width: 900, height: 600 } } },
     '../nodes/FalCostEstimate': { __esModule: true, default: 'Cost' }, '../nodes/PromptEditor': { PromptEditor: 'PromptEditor' },
     '@/lib/utils/imageProcessing': { processImageFile: async file => file },
+    '@/lib/utils/download': { downloadFromUrl: extra.downloadFromUrl ?? (async () => {}) },
     './ImageEditorPreview.module.css': { __esModule: true, default: new Proxy({}, { get: (_, key) => String(key) }) },
   });
   const props = { asset: { id: 'asset', title: 'Image', model: 'Any', originalUrl: original.imageUrl, objects: [] },
@@ -391,4 +392,35 @@ test('image decoding completes before reveal, and a late previous image cannot r
     version = 'v1'; url = edited.imageUrl; h.update(); await h.flush(); assert.equal(h.tree.visible, false);
     images[1].onerror(); await h.flush(); assert.match(h.tree.error, /Could not load/); assert.equal(h.tree.ready, false);
   } finally { h.close(); globalThis.window.Image = previous; }
+});
+
+
+test('editor downloads the viewed version and visible layer, independent of the favorite', async () => {
+  const downloads = [];
+  const h = preview({ versions: [original, edited], favoriteId: original.id,
+    downloadFromUrl: async (...args) => { downloads.push(args); } });
+  try {
+    await h.flush(); button(h, 'Download current image').props.onClick(); await h.flush();
+    assert.equal(downloads.at(-1)[0], original.imageUrl);
+    button(h, 'Next version').props.onClick(); await h.flush();
+    button(h, 'Download current image').props.onClick(); await h.flush();
+    assert.equal(downloads.at(-1)[0], edited.imageUrl);
+    button(h, 'Layerize image').props.onClick(); await h.flush();
+    elements(h.tree).find(n => n.type?.name === 'EditorLayerizePanel').props.onPreview({ versionId: edited.id, url: 'https://images/layer', label: 'Bottle' });
+    await h.flush(); button(h, 'Download current image').props.onClick(); await h.flush();
+    assert.equal(downloads.at(-1)[0], 'https://images/layer');
+  } finally { h.close(); }
+});
+
+test('editor prevents duplicate downloads and shows failures without leaving the editor', async () => {
+  const task = deferred(); let calls = 0;
+  const h = preview({ downloadFromUrl: () => { calls++; return task.promise; } });
+  try {
+    await h.flush(); const download = button(h, 'Download current image');
+    download.props.onClick(); download.props.onClick(); await h.flush();
+    assert.equal(calls, 1); assert.equal(button(h, 'Download current image').props.disabled, true);
+    task.reject(new Error('Unavailable')); await h.flush();
+    assert.equal(button(h, 'Download current image').props.disabled, false);
+    assert.match(text(h.tree), /Could not download this image/);
+  } finally { h.close(); }
 });

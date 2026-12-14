@@ -5,11 +5,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { ReactFlowProvider } from '@xyflow/react';
-import { ArrowLeft, ArrowUp, Brush, Check, ChevronRight, Columns2, Heart, History, Layers, LoaderCircle, MoreHorizontal, MousePointer2, Plus, Redo2, RefreshCw, Sparkles, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, ArrowUp, Brush, Check, ChevronRight, Columns2, Download, Heart, History, Layers, LoaderCircle, MoreHorizontal, MousePointer2, Plus, Redo2, RefreshCw, Sparkles, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { PromptTag } from '@/types';
 import { imageTagLabel, labelInputsForTags, missingPromptTags, reconcileMediaPromptTags, syncTagsWithText } from '@/lib/promptTags';
 import { MAX_IMAGE_EDITOR_REFERENCES } from '@/lib/imageEditorReferences';
 import { ORIGINAL_IMAGE_VERSION_ID } from '@/lib/imageEdits';
+import { downloadFromUrl } from '@/lib/utils/download';
 import { processImageFile } from '@/lib/utils/imageProcessing';
 import { EditorImage } from './EditorImage';
 import { blockImageEditorBrowserZoom } from './browserZoom';
@@ -50,6 +51,9 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
   const [menu, setMenu] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState('');
+  const downloadInFlight = useRef(false);
   const [zoom, setZoom] = useState(1);
   const [comparison, setComparison] = useState(50);
   const [references, setReferences] = useState<EditorReference[]>([]);
@@ -256,6 +260,20 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
     }
     finally { preparing.current = false; if (mounted.current) { setBusy(false); setShowRefinement(false); } }
   }
+  async function downloadCurrentImage() {
+    const url = visibleLayer?.url ?? version.imageUrl;
+    if (!url || downloadInFlight.current) return;
+    downloadInFlight.current = true;
+    setDownloading(true); setDownloadError('');
+    try {
+      await downloadFromUrl(url, `image-${version.label}${visibleLayer ? `-${visibleLayer.label}` : ''}`);
+    } catch {
+      if (mounted.current) setDownloadError('Could not download this image. Please try again.');
+    } finally {
+      downloadInFlight.current = false;
+      if (mounted.current) setDownloading(false);
+    }
+  }
   const favorite = version.id === favoriteId;
   const canCompare = versions.length > 1;
 
@@ -284,6 +302,9 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
       </div>
       {previewMode && <span className={styles.previewBadge}>UI preview <i /> No AI calls</span>}
       <div className={styles.actions}>
+        <button className={styles.iconButton} title="Download current image" aria-label="Download current image" disabled={downloading || !(visibleLayer?.url ?? version.imageUrl)} onClick={() => void downloadCurrentImage()}>
+          {downloading ? <LoaderCircle className={styles.spin} size={19} /> : <Download size={19} />}
+        </button>
         <button className={styles.iconButton} title="Previous version" aria-label="Previous version" disabled={index === 0 || editing} onClick={() => setViewId(versions[index - 1].id)}><Undo2 size={19} /></button>
         <button className={styles.iconButton} title="Next version" aria-label="Next version" disabled={index === versions.length - 1 || editing} onClick={() => setViewId(versions[index + 1].id)}><Redo2 size={19} /></button>
         <button className={`${styles.iconButton} ${favorite ? styles.favorited : ''}`} title={favorite ? 'Remove favorite' : 'Favorite this version'} aria-label={favorite ? 'Remove favorite' : 'Favorite this version'} aria-pressed={favorite} disabled={editing}
@@ -307,6 +328,7 @@ export function ImageEditorPreview({ asset, versions, favoriteId, onFavorite, on
     </nav>
 
     <aside className={styles.sidebar}>
+      {downloadError && <p className={styles.errorPanel} role="alert">{downloadError}</p>}
       {recoveryError && <div className={styles.errorPanel} role="alert"><p>{recoveryError}</p>{onRetryRecovery && <button onClick={onRetryRecovery}>Check status</button>}</div>}
       {editing && !previewMode && <p className={styles.finePrint} role="status">{statusMessage || 'Generating your edit…'} {pendingDescription}</p>}
       {imageState.error && <p className={styles.errorPanel} role="alert">{imageState.error}</p>}

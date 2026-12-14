@@ -1,3 +1,5 @@
+import { isGcsRef, resolveMediaUrl } from './mediaUtils';
+
 const MIME_EXTENSIONS: Record<string, string> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
@@ -28,19 +30,22 @@ function downloadBlob(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
+async function fetchDownloadBlob(url: string): Promise<Blob> {
+  // Node data stores canonical references; historical signed URLs can also expire.
+  const resolved = await resolveMediaUrl(url);
+  if (isGcsRef(resolved)) throw new Error('Could not load this file. Please retry the download.');
+  const response = await fetch(resolved);
+  if (!response.ok) throw new Error(`Download failed with status ${response.status}`);
+  return response.blob();
+}
+
 export async function downloadFromUrl(url: string, filename?: string): Promise<void> {
-  try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`Download failed with status ${res.status}`);
-    const blob = await res.blob();
-    const ext = extensionForBlob(blob);
-    const name = filename
-      ? /\.[a-z0-9]+$/i.test(filename) ? filename : `${filename}.${ext}`
-      : `download-${Date.now()}.${ext}`;
-    downloadBlob(blob, name);
-  } catch {
-    window.open(url, '_blank');
-  }
+  const blob = await fetchDownloadBlob(url);
+  const ext = extensionForBlob(blob);
+  const name = filename
+    ? /\.[a-z0-9]+$/i.test(filename) ? filename : `${filename}.${ext}`
+    : `download-${Date.now()}.${ext}`;
+  downloadBlob(blob, name);
 }
 
 export async function downloadAllFromUrls(urls: string[], filenamePrefix: string): Promise<void> {
@@ -50,11 +55,7 @@ export async function downloadAllFromUrls(urls: string[], filenamePrefix: string
     return;
   }
 
-  const responses = await Promise.all(urls.map(async (url) => {
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`Download failed with status ${response.status}`);
-    return response.blob();
-  }));
+  const responses = await Promise.all(urls.map(fetchDownloadBlob));
   const files = responses.map((blob, index) => ({
     name: `${filenamePrefix}-${index + 1}.${extensionForBlob(blob)}`,
     input: blob,
