@@ -177,9 +177,13 @@ export async function prepareObjectMaskImages(source: Buffer, binaryMask: Buffer
   // When downsampling, nearest-neighbor rounding can miss a fraction of the
   // blend support. One working pixel of padding covers that sampling error;
   // the full-resolution blend still strictly limits which pixels can change.
-  const workingMask = prepared.work.contentWidth < (crop?.width ?? width) || prepared.work.contentHeight < (crop?.height ?? height)
-    ? await sharp(prepared.workingMask).convolve({ width: 3, height: 3, kernel: Array(9).fill(1) }).threshold(1).png().toBuffer()
-    : prepared.workingMask;
+  let workingMask = prepared.workingMask;
+  if (prepared.work.contentWidth < (crop?.width ?? width) || prepared.work.contentHeight < (crop?.height ?? height)) {
+    const paddedMask = await sharp(workingMask).convolve({ width: 3, height: 3, kernel: Array(9).fill(1) }).png().toBuffer();
+    // Sharp runs threshold before convolution within one pipeline, regardless
+    // of call order. Binarize the completed padding so no gray pixels reach FAL.
+    workingMask = await sharp(paddedMask).threshold(1).png().toBuffer();
+  }
   return { ...prepared, workingMask, mask: await sharp(blend, { raw }).png().toBuffer() };
 }
 

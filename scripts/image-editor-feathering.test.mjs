@@ -32,6 +32,35 @@ test('object masks expand slightly, blend only a narrow border, and leave cached
  assert.deepEqual([...pixels.subarray((250*512+196)*4,(250*512+196)*4+4)],[255,127,127,255]);
  assert.deepEqual(await rawMask((await processing.prepareObjectMaskImages(source,mask)).mask),weights,'cache reuse never expands twice');
 });
+test('downsampled object masks pass provider validation with binary padding and a separate feathered blend',async()=>{
+ const width=4096,height=3072;
+ const source=await solid(width,height,'white'),mask=await rectangle(width,height,100,100,2500),saved=Buffer.from(mask);
+ const prepared=await processing.prepareObjectMaskImages(source,mask);
+ const policies=load('src/lib/providerImagePolicies.ts',{});
+ const provider=load('src/lib/providerImageProcessing.ts',{'server-only':{}});
+ const validated=await provider.prepareProviderImageBytes(prepared.workingMask,policies.BINARY_MASK_IMAGE_POLICY);
+ assert.strictEqual(validated.bytes,prepared.workingMask,'a valid PNG mask needs no provider-side conversion');
+ assert.equal(validated.lossless,true);
+ assert.deepEqual([validated.width,validated.height],[2048,1536]);
+ const workingSource=await sharp(prepared.workingSource).metadata();
+ assert.deepEqual([workingSource.width,workingSource.height],[validated.width,validated.height]);
+ assert.equal(prepared.work.crop,undefined);
+ const pixels=await rawMask(prepared.workingMask);
+ assert.deepEqual([...new Set(pixels)].sort((a,b)=>a-b),[0,255]);
+ // The selected rectangle begins at source x=100. Its 28px safety margin
+ // begins at x=72, or working x=36; downsampling adds one white pixel at x=35.
+ assert.equal(pixels[300*validated.width+34],0);
+ assert.equal(pixels[300*validated.width+35],255,'one-pixel padding stays fully editable');
+ assert.equal(pixels[300*validated.width+36],255,'the pre-padding white region is retained');
+ assert.equal(pixels[300*validated.width+500],255);
+ const blend=await rawMask(prepared.mask);
+ assert.equal(blend.length,width*height);
+ assert.ok(blend.some(value=>value>0&&value<255),'the final full-resolution blend remains feathered');
+ assert.deepEqual(mask,saved,'the cached selection is not modified');
+ const painted=await processing.prepareBinaryMaskImages(source,mask);
+ const validatedPainted=await provider.prepareProviderImageBytes(painted.workingMask,policies.BINARY_MASK_IMAGE_POLICY);
+ assert.strictEqual(validatedPainted.bytes,painted.workingMask,'painted-mask preparation remains unchanged');
+});
 test('small-object margins stay bounded regardless of canvas size and clip at image edges',async()=>{
  for(const size of [128,1024,2048]){
   const prepared=await processing.prepareObjectMaskImages(await solid(size,size,'white'),await rectangle(size,size,0,0,32));
