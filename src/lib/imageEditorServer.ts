@@ -120,7 +120,18 @@ export async function loadEditorImage(url: string) {
   if ((metadata.pages ?? 1) > 1) throw new FlowClientError('Object editing supports still images. Choose a PNG, JPG, or WebP image.');
   const original = await sharp(bytes, SHARP_OPTIONS).rotate().toColourspace('srgb').ensureAlpha().png().toBuffer();
   const size = await sharp(original).metadata();
-  return { original, width: size.width!, height: size.height! };
+  const formats = {
+    jpeg: { contentType: 'image/jpeg', extension: 'jpg' },
+    png: { contentType: 'image/png', extension: 'png' },
+    webp: { contentType: 'image/webp', extension: 'webp' },
+  } as const;
+  const encodedFormat = formats[metadata.format as keyof typeof formats];
+  // Keep the compact source for queued compositing. Expanding an 8K JPEG to
+  // PNG can add hundreds of MB to storage before any edit has been generated.
+  // Older uncommon static formats retain their existing normalized PNG path.
+  const encoded = encodedFormat ? { bytes, ...encodedFormat }
+    : { bytes: original, contentType: 'image/png', extension: 'png' };
+  return { original, encoded, width: size.width!, height: size.height! };
 }
 
 function selectionSecret() {

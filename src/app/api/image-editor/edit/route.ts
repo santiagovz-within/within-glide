@@ -90,7 +90,7 @@ export async function POST(request: NextRequest) {
     const prefix = `${user.id}/image-editor/edit-${versionId}-${crypto.randomUUID()}`;
     const workingKey = `${prefix}-working.${workingImage.extension}`;
     const [sourceRef, maskRef] = await Promise.all([
-      uploadToGCS(prepared.original, `${prefix}-original.png`, 'image/png'),
+      uploadToGCS(loaded.encoded.bytes, `${prefix}-original.${loaded.encoded.extension}`, loaded.encoded.contentType),
       uploadToGCS(prepared.mask, `${prefix}-mask.png`, 'image/png'),
       uploadToGCS(workingImage.bytes, workingKey, workingImage.mime),
       uploadToGCS(prepared.workingMask, `${prefix}-working-mask.png`, 'image/png'),

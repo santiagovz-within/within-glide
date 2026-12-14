@@ -113,3 +113,23 @@ test('fractional blending handles transparent RGBA without dark halos, while 0 a
  assert.deepEqual([...pixels.subarray(8,12)],[255,0,0,64]);
  assert.ok(pixels[4]>=85&&pixels[4]<=86);assert.equal(pixels[5],0);assert.ok(pixels[6]>=169&&pixels[6]<=170);assert.equal(pixels[7],96);
 });
+
+test('encoded EXIF-oriented sources composite identically to existing normalized PNG snapshots', async () => {
+ const width=6,height=4;
+ const colors=Buffer.alloc(width*height*3);
+ for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+  const i=(y*width+x)*3;colors[i]=x*35;colors[i+1]=y*60;colors[i+2]=90;
+ }
+ const encoded=await sharp(colors,{raw:{width,height,channels:3}}).jpeg({quality:95})
+  .withMetadata({orientation:6}).withIccProfile('p3').toBuffer();
+ const normalized=await sharp(encoded).rotate().toColourspace('srgb').ensureAlpha().png().toBuffer();
+ const size=await sharp(normalized).metadata();
+ assert.deepEqual([size.width,size.height],[height,width]);
+ const mask=await rectangle(size.width,size.height,1,1,2);
+ const generated=await solid(size.width,size.height,'red');
+ const work={width:size.width,height:size.height,left:0,top:0,contentWidth:size.width,contentHeight:size.height};
+ const current=await processing.compositeMaskPixels(encoded,mask,generated,work);
+ const legacy=await processing.compositeMaskPixels(normalized,mask,generated,work);
+ assert.deepEqual([current.width,current.height],[size.width,size.height]);
+ assert.deepEqual(await sharp(current.buffer).raw().toBuffer(),await sharp(legacy.buffer).raw().toBuffer());
+});

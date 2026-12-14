@@ -7,7 +7,8 @@ import { useDropzone } from 'react-dropzone';
 import { NodeWrapper } from './NodeWrapper';
 import { TypedHandle, PORT_COLORS } from './TypedHandle';
 import type { ImageInputNodeData } from '@/types';
-import { ACCEPTED_IMAGE_TYPES, MAX_UPLOAD_SIZE_BYTES } from '@/lib/utils/constants';
+import { ACCEPTED_IMAGE_TYPES } from '@/lib/utils/constants';
+import { IMAGE_UPLOAD_HARD_LIMIT_BYTES } from '@/lib/utils/imageUploadLimits';
 import { createClient } from '@/lib/supabase/client';
 import { processImageFile } from '@/lib/utils/imageProcessing';
 import type { ProcessStage } from '@/lib/utils/imageProcessing';
@@ -204,7 +205,14 @@ export function ImageInputNode({ data, selected, id }: NodeProps & { data: Image
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
     accept: ACCEPTED_IMAGE_TYPES,
-    maxSize: MAX_UPLOAD_SIZE_BYTES,
+    maxSize: IMAGE_UPLOAD_HARD_LIMIT_BYTES,
+    onDropRejected: rejected => {
+      setPendingFile(null);
+      setLocalStage('error');
+      setLocalError(rejected.some(item => item.errors.some(error => error.code === 'file-too-large'))
+        ? 'Image is too large. Maximum allowed is 100 MB.'
+        : 'Choose one JPEG, PNG, or WebP image, up to 100 MB and 8K.');
+    },
     maxFiles: 1,
   });
 
@@ -259,7 +267,7 @@ export function ImageInputNode({ data, selected, id }: NodeProps & { data: Image
   const stageLabel: Record<ProcessStage, string> = {
     validating: 'Validating image…',
     compressing: 'Compressing image…',
-    uploading: 'Uploading…',
+    uploading: 'Uploading and preparing image…',
   };
 
   // ── Render ──────────────────────────────────────────────────────────────────
@@ -340,6 +348,7 @@ export function ImageInputNode({ data, selected, id }: NodeProps & { data: Image
             <p className={glassStyles.dropzoneTitle}>
               {isDragActive ? 'Drop image here' : 'Drop or click to upload'}
             </p>
+            <p className={glassStyles.dropzoneHint}>JPEG, PNG, WebP · max 100 MB · up to 8K</p>
           </div>
 
           <button

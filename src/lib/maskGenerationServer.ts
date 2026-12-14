@@ -2,7 +2,9 @@ import sharp from 'sharp';
 import { maskWorkingSize, validateMaskDrawing, type MaskDrawing } from './maskGeneration';
 import { signGcsRef } from './gcs';
 
-const MAX_BYTES = 128 * 1024 * 1024;
+// Internal generated/composite images can exceed the 100 MB original-upload
+// cap. Bound fetches separately to accommodate an 80 MP RGBA PNG plus overhead.
+const MAX_BYTES = 384 * 1024 * 1024;
 const sharpOptions = { limitInputPixels: 80_000_000 };
 
 interface MaskCrop { left: number; top: number; width: number; height: number }
@@ -47,7 +49,7 @@ export function validateMaskSourceUrl(value: unknown): asserts value is string {
 export async function fetchMaskImage(url: string): Promise<Buffer> {
   const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(60_000) });
   if (!response.ok) throw new Error(`Could not load mask source (${response.status}).`);
-  if (Number(response.headers.get('content-length')) > MAX_BYTES) throw new Error('Image exceeds the 128 MB limit.');
+  if (Number(response.headers.get('content-length')) > MAX_BYTES) throw new Error('Image exceeds the 384 MB processing limit.');
   if (!response.body) throw new Error('Image download was empty.');
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -56,7 +58,7 @@ export async function fetchMaskImage(url: string): Promise<Buffer> {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.length;
-    if (size > MAX_BYTES) { await reader.cancel(); throw new Error('Image exceeds the 128 MB limit.'); }
+    if (size > MAX_BYTES) { await reader.cancel(); throw new Error('Image exceeds the 384 MB processing limit.'); }
     chunks.push(value);
   }
   return Buffer.concat(chunks);
@@ -191,7 +193,10 @@ export interface MaskCompositeSource {
 /** Binary masks retain the original byte-copy behavior. Object edits additionally
  * support a narrow grayscale blend, with exact RGBA preservation at weight zero. */
 export async function compositeMaskPixels(source: Buffer, mask: Buffer, generated: Buffer, work: MaskCompositeSource['work']) {
-  const original = await sharp(source, sharpOptions).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  // New jobs retain the original encoded JPEG/WebP; older jobs store an
+  // already-normalized PNG. Both must use the same orientation and color space
+  // as the image used to prepare the mask and its full-resolution coordinates.
+  const original = await sharp(source, sharpOptions).rotate().toColourspace('srgb').ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const { width, height } = original.info;
   const region = work.crop ?? { left: 0, top: 0, width, height };
   validateMaskCrop(region, width, height);

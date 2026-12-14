@@ -25,7 +25,7 @@ export async function createMediaVariants(input: Buffer, paths: MediaDerivativeP
   for (const width of MEDIA_VARIANT_WIDTHS) {
     const [exists] = await getGcsBucket().file(paths.variantPaths[width]).exists();
     if (exists) continue;
-    const variant = await sharp(input, { animated: false, limitInputPixels: 64_000_000 })
+    const variant = await sharp(input, { animated: false, limitInputPixels: 80_000_000 })
       .rotate()
       .resize({ width, withoutEnlargement: true })
       .webp({ quality: 75 })

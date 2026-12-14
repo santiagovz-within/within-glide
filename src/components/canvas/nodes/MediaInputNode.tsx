@@ -474,7 +474,7 @@ export function MediaInputNode({ data, selected, id }: NodeProps & { data: Media
   const stageLabel: Record<string, string> = {
     validating:  'Validating…',
     compressing: `Compressing… ${activeProgress}%`,
-    uploading:   'Uploading…',
+    uploading:   data.mediaType === 'image' ? 'Uploading and preparing image…' : 'Uploading…',
   };
 
   // ── Render ──────────────────────────────────────────────────────────────────
@@ -576,7 +576,7 @@ export function MediaInputNode({ data, selected, id }: NodeProps & { data: Media
               {isDragActive ? 'Drop file here' : 'Drop or click to upload'}
             </p>
             <p className={glassStyles.dropzoneHint}>
-              Image (JPEG, PNG, WebP) · Video (MP4, WebM, MOV, max 150 MB)
+              Image (JPEG, PNG, WebP, max 100 MB, up to 8K) · Video (MP4, WebM, MOV, max 150 MB)
             </p>
           </div>
 

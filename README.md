@@ -189,3 +189,19 @@ for rollback. A push to `main` still triggers a Vercel deployment, but the
 project-level redirect stays in effect. Cloud Run releases are deployed separately.
 
 Repository: [github.com/santiagovz-within/within-glide](https://github.com/santiagovz-within/within-glide)
+
+
+### Full-resolution image uploads
+
+Canvas and Image & Video accept still JPEG, PNG, and WebP originals up to 100 MiB
+(shown as 100 MB in the UI), with neither dimension above 8192 pixels. Oversized
+originals are rejected before signing or uploading, rather than resized to fit.
+The signed storage request binds the approved byte length.
+
+Images upload directly to temporary GCS objects, then server-side finalization
+serially creates lossless WebP at the original dimensions. Conversion replaces
+the original only when smaller and verified to retain decoded pixels, orientation,
+and color profile; otherwise the original encoding is retained. Temporary copies
+are removed after finalization, and client retries reuse the same uploaded object.
+Smaller thumbnails remain separate. The Image Editor's 2K provider working crops
+are independent of the resolution of the stored original and final composite.

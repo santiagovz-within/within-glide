@@ -1,9 +1,7 @@
-import imageCompression from 'browser-image-compression';
 import {
-  IMAGE_UPLOAD_COMPRESSION_THRESHOLD_BYTES,
   IMAGE_UPLOAD_HARD_LIMIT_BYTES,
-  IMAGE_UPLOAD_TARGET_BYTES,
   IMAGE_UPLOAD_MAX_DIMENSION,
+  IMAGE_UPLOAD_MAX_PIXELS,
 } from './imageUploadLimits';
 
 // Accepted MIME types (must match the server's allowedTypes in /api/upload)
@@ -24,7 +22,13 @@ export type ProgressCallback = (stage: ProcessStage, percent?: number) => void;
 
 // --- Validation ---
 
+const validatedImages = new WeakSet<File>();
+let validationTail: Promise<void> = Promise.resolve();
+
 async function validateImage(file: File): Promise<void> {
+  // Check the original before decoding or obtaining any storage upload URL.
+  if (file.size > IMAGE_UPLOAD_HARD_LIMIT_BYTES) throw new Error('Image is too large. Maximum file size is 100 MB.');
+  if (!file.size) throw new Error('Image is empty.');
   // 1. MIME type must be one of our accepted types
   if (!(ACCEPTED_TYPES as readonly string[]).includes(file.type)) {
     const label = file.type || 'unknown';
@@ -58,6 +62,9 @@ async function validateImage(file: File): Promise<void> {
   }
   const { width, height } = bitmap;
   bitmap.close();
+  if (width > IMAGE_UPLOAD_MAX_DIMENSION || height > IMAGE_UPLOAD_MAX_DIMENSION || width * height > IMAGE_UPLOAD_MAX_PIXELS) {
+    throw new Error('Image is too large. Maximum dimensions are 8192 × 8192 pixels (8K).');
+  }
   if (width === 0 || height === 0) {
     throw new Error('Image has zero dimensions and cannot be used.');
   }
@@ -65,54 +72,22 @@ async function validateImage(file: File): Promise<void> {
 
 // --- Main pipeline ---
 
-/**
- * Validates an image file (MIME type, magic header, decodability) and compresses
- * it if it is larger than 500 KB, targeting 2 MB and 2048px. The hard upload
- * limit is 20 MB.
- *
- * Uploads go browser-to-GCS directly (see uploadImage.ts), bypassing the
- * application server's request-body limit.
- *
- * `onProgress` receives stage changes and, during compression, 0-100 percent.
- * Returns the file that should be uploaded — either the original or the compressed version.
+/** Validate the original without resizing or lossy re-encoding.
+ * The direct upload finalizer creates lossless WebP only when it is smaller.
  */
-export async function processImageFile(
-  file: File,
-  onProgress: ProgressCallback,
-): Promise<File> {
-  // --- Validate ---
+export async function processImageFile(file: File, onProgress: ProgressCallback): Promise<File> {
   onProgress('validating');
-  await validateImage(file);
-
-  // Small files that are already compact: skip re-encoding
-  if (file.size <= IMAGE_UPLOAD_COMPRESSION_THRESHOLD_BYTES) {
-    return file;
-  }
-
-  // --- Compress: target ≤ 2 MB, ≤ 2048 px (good quality for AI model reference images) ---
-  onProgress('compressing', 0);
-
-  let result: File;
-  try {
-    result = await imageCompression(file, {
-      maxSizeMB: IMAGE_UPLOAD_TARGET_BYTES / (1024 * 1024),
-      maxWidthOrHeight: IMAGE_UPLOAD_MAX_DIMENSION,
-      useWebWorker: true,
-      onProgress: (p) => onProgress('compressing', p),
+  if (!validatedImages.has(file)) {
+    // Multi-image drops must not decode several 8K bitmaps at the same time.
+    const validation = validationTail.then(async () => {
+      if (validatedImages.has(file)) return;
+      await validateImage(file);
+      validatedImages.add(file);
     });
-  } catch (err) {
-    throw new Error(
-      `Compression failed: ${err instanceof Error ? err.message : 'unknown error'}.`,
-    );
+    validationTail = validation.catch(() => {});
+    await validation;
   }
-
-  if (result.size > IMAGE_UPLOAD_HARD_LIMIT_BYTES) {
-    throw new Error(
-      'Image is too large even after compression. Please use a smaller source image.',
-    );
-  }
-
-  return result;
+  return file;
 }
 
 /**

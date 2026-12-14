@@ -23,7 +23,7 @@ const POSTER_EDGE = 2048;
 async function makeThumbnail(input: Buffer): Promise<Buffer> {
   const qualities = [72, 56, 40, 28, 18, 10];
   let output: Buffer | undefined;
-  const { data, info } = await sharp(input, { animated: false, limitInputPixels: 64_000_000 })
+  const { data, info } = await sharp(input, { animated: false, limitInputPixels: 80_000_000 })
     .rotate().resize({ width: THUMBNAIL_EDGE, withoutEnlargement: true })
     .raw().toBuffer({ resolveWithObject: true });
 

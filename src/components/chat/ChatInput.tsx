@@ -9,6 +9,7 @@ import { useChatStore } from '@/lib/stores/chatStore';
 import { FAL_MODELS, IMAGE_MODELS, VIDEO_MODELS, MODELS } from '@/lib/api/models';
 import { ACCEPTED_IMAGE_TYPES } from '@/lib/utils/constants';
 import { processImageFile } from '@/lib/utils/imageProcessing';
+import { uploadImageToStorage } from '@/lib/utils/uploadImage';
 import { getVideoGenerationSettings } from '@/lib/videoGenerationSettings';
 import { useFalCostEstimateValue } from '@/lib/useFalCostEstimate';
 import { formatFalCostEstimate } from '@/lib/falPricing';
@@ -65,15 +66,10 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
   const inputWarning = mode === 'video' && video.supportsEndFrame && referenceImages[1] && !referenceImages[0]
     ? 'Add a start frame to use an end frame.' : undefined;
 
-  // ── Shared upload pipeline: validate → compress → POST ──────────────────────
+  // ── Shared upload pipeline: validate → direct upload → lossless preparation ──
   async function uploadFile(file: File): Promise<string | null> {
     const processed = await processImageFile(file, () => {});
-    const formData = new FormData();
-    formData.append('file', processed);
-    const res = await fetch('/api/upload', { method: 'POST', body: formData });
-    if (!res.ok) throw new Error('Upload failed');
-    const { url } = await res.json();
-    return url ?? null;
+    return uploadImageToStorage(processed);
   }
 
   // ── Image mode: multi-file reference images ──────────────────────────────────
@@ -228,14 +224,14 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
       {isDraggingFiles && <div className={styles.dropOverlay} role="status">
         <ImagePlus size={24} aria-hidden="true" />
         <strong>{dropMessage}</strong>
-        {canDropFiles && <span>JPEG, PNG or WebP · compressed automatically</span>}
+        {canDropFiles && <span>JPEG, PNG or WebP · up to 100 MB and 8K · full resolution</span>}
       </div>}
       <div className={styles.promptRow}>
         <button
           className={cn(glass.glassSurface, styles.iconButton)}
           onClick={() => mode === 'image' ? fileImageRef.current?.click() : fileStartRef.current?.click()}
           disabled={isUploading}
-          title={mode === 'image' ? 'Add images' : 'Add start frame'}
+          title={mode === 'image' ? 'Add images (up to 100 MB and 8K each)' : 'Add start frame (up to 100 MB and 8K)'}
           aria-label={mode === 'image' ? 'Add images' : 'Add start frame'}
         >
           {isUploading ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}

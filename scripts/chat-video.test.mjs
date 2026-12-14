@@ -128,11 +128,10 @@ function composer(model, { draftMode = false, cost = 1, references = [], mode = 
     '@/lib/api/models': models,
     '@/lib/videoGenerationSettings': videoTools,
     '@/lib/utils/imageProcessing': { processImageFile: processImage },
-    '@/lib/budgetClient': { budgetFetch: async (url, options) => {
-      assert.equal(url, '/api/upload');
-      const file = options.body.get('file'); uploads.push(file);
-      return Response.json({ url: `stored:${file.name}` });
+    '@/lib/utils/uploadImage': { uploadImageToStorage: async file => {
+      uploads.push(file); return `stored:${file.name}`;
     } },
+    '@/lib/budgetClient': { budgetFetch: async () => { throw new Error('Uploads must use the direct storage helper'); } },
     '@/lib/useFalCostEstimate': { useFalCostEstimateValue: input => { estimates.push(input); return input ? cost : null; } },
     '@/lib/utils/cn': { cn: (...values) => values.filter(Boolean).join(' ') },
     '@/components/canvas/nodes/ModelSelect': { ModelSelect: 'ModelSelect' },
@@ -156,7 +155,7 @@ test('dropping multiple images uses the same processed files and upload path as 
   const processed = [];
   const c = composer('nano-banana-3', { mode: 'image', processImage: async file => {
     processed.push(file.name);
-    return new File(['compressed'], `small-${file.name}`, { type: 'image/png' });
+    return file;
   } });
   const event = fileDrop([new File(['a'], 'first.png'), new File(['b'], 'second.png')]);
   await c.tree.props.onDrop(event);
@@ -166,8 +165,8 @@ test('dropping multiple images uses the same processed files and upload path as 
   await picker.props.onChange({ target });
   assert.equal(target.value, '');
   assert.deepEqual(processed, ['first.png', 'second.png', 'third.png']);
-  assert.deepEqual(c.uploads.map(file => file.name), ['small-first.png', 'small-second.png', 'small-third.png']);
-  assert.deepEqual(c.state.referenceImages, ['stored:small-first.png', 'stored:small-second.png', 'stored:small-third.png']);
+  assert.deepEqual(c.uploads.map(file => file.name), ['first.png', 'second.png', 'third.png']);
+  assert.deepEqual(c.state.referenceImages, ['stored:first.png', 'stored:second.png', 'stored:third.png']);
 });
 
 test('unsupported dropped files show validation errors while valid images still upload', async () => {

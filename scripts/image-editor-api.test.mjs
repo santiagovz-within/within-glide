@@ -574,3 +574,43 @@ test('media asset edits use the saved chat scope, track costs, preserve masks an
     assert.equal(foreign.submitted.length,0);
   }finally{globalThis.fetch=before;}
 });
+
+test('queued edits retain the encoded source instead of storing an expanded PNG copy', async () => {
+  const source = await sharp(await solid(32, 24, 'blue')).jpeg({ quality: 90 }).toBuffer();
+  const before = globalThis.fetch;
+  globalThis.fetch = async () => new Response(source);
+  try {
+    const loaded = await helper.loadEditorImage(signed(original));
+    assert.deepEqual(loaded.encoded.bytes, source);
+    assert.equal(loaded.encoded.contentType, 'image/jpeg');
+    assert.equal(loaded.encoded.extension, 'jpg');
+    assert.equal((await sharp(loaded.original).metadata()).format, 'png');
+    const h = dbHarness(), setup = routes(h);
+    const response = await setup.route.POST({ json: async () => ({ sourceId, nodeId, versionId,
+      imageUrl: original, originalImageUrl: original, prompt: 'Make it red', drawing: paintedDrawing }) });
+    assert.equal(response.status, 200, await response.clone().text());
+    const snapshot = setup.uploads.find(item => item.key.includes('-original.'));
+    assert.equal(snapshot.mime, 'image/jpeg');
+    assert.ok(snapshot.key.endsWith('-original.jpg'));
+    assert.deepEqual(snapshot.bytes, source);
+    assert.equal(h.inserts[0].parameters.maskComposite.sourceRef, `gcs:${snapshot.key}`);
+  } finally { globalThis.fetch = before; }
+});
+
+test('internal editor image reads admit expanded 8K results while enforcing their separate processing cap', async () => {
+  const before = globalThis.fetch;
+  const limit = 384 * 1024 * 1024;
+  try {
+    globalThis.fetch = async () => new Response('image bytes', { headers: { 'content-length': String(222_542_346) } });
+    assert.equal((await processing.fetchMaskImage('https://images/generated')).toString(), 'image bytes');
+    globalThis.fetch = async () => new Response(null, { headers: { 'content-length': String(limit + 1) } });
+    await assert.rejects(processing.fetchMaskImage('https://images/too-large'), /384 MB processing limit/);
+    let cancelled = false;
+    globalThis.fetch = async () => ({ ok: true, headers: new Headers(), body: { getReader: () => ({
+      read: async () => ({ done: false, value: { length: limit + 1 } }),
+      cancel: async () => { cancelled = true; },
+    }) } });
+    await assert.rejects(processing.fetchMaskImage('https://images/too-large'), /384 MB processing limit/);
+    assert.equal(cancelled, true, 'Chunked responses must stop reading beyond the internal cap');
+  } finally { globalThis.fetch = before; }
+});

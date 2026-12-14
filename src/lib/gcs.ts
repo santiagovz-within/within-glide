@@ -160,7 +160,17 @@ export async function getSignedUploadUrl(
   objectPath: string,
   contentType: string,
   cacheControl?: string,
+  contentLength?: number,
 ): Promise<string> {
+  if (contentLength !== undefined && (!Number.isSafeInteger(contentLength) || contentLength < 1)) {
+    throw new Error('Upload size must be a positive whole number of bytes.');
+  }
+  const extensionHeaders: Record<string, string> = {
+    ...(cacheControl ? { 'cache-control': cacheControl } : {}),
+    // File/Blob uploads set Content-Length automatically. Signing it prevents a
+    // client from obtaining approval for a small image and uploading more bytes.
+    ...(contentLength !== undefined ? { 'content-length': String(contentLength) } : {}),
+  };
   const [url] = await getGcsBucket()
     .file(objectPath)
     .getSignedUrl({
@@ -168,9 +178,7 @@ export async function getSignedUploadUrl(
       version: 'v4',
       contentType,
       expires: Date.now() + UPLOAD_TTL_MS,
-      ...(cacheControl
-        ? { extensionHeaders: { 'cache-control': cacheControl } }
-        : {}),
+      ...(Object.keys(extensionHeaders).length ? { extensionHeaders } : {}),
     });
   return url;
 }

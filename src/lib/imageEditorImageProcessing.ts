@@ -2,7 +2,9 @@ import 'server-only';
 
 import sharp from 'sharp';
 import { FlowClientError } from '@/lib/flowClients';
-import { IMAGE_UPLOAD_MAX_DIMENSION, IMAGE_UPLOAD_TARGET_BYTES } from '@/lib/utils/imageUploadLimits';
+// Provider working copies have a separate budget from full-resolution stored originals.
+const IMAGE_UPLOAD_MAX_DIMENSION = 2048;
+const IMAGE_UPLOAD_TARGET_BYTES = 2 * 1024 * 1024;
 
 const SHARP_OPTIONS = { limitInputPixels: 80_000_000 };
 const FORMATS = {
@@ -12,8 +14,8 @@ const FORMATS = {
 } as const;
 
 /**
- * Apply Canvas Flow's upload budget again at the provider boundary. References
- * must not expand back into full-size PNGs after browser upload compression.
+ * Prepare disposable provider working copies; stored originals stay full resolution.
+ * Binary-mask model requests are limited to 2K independently of upload limits.
  * Working sources retain their exact dimensions so the mask stays aligned.
  */
 export async function prepareEditorProviderImage(bytes: Buffer, preserveDimensions = false) {
