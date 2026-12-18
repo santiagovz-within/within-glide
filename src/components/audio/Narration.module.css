@@ -98,3 +98,39 @@
   .copy textarea { font-size: 14px; }
   .meta { gap: 1px 5px; }
 }
+
+/* Keep the inline control the same size as the adjacent pace and model pickers. */
+.voicePicker { display: inline-flex; min-width: 0; }
+.voicePicker .picker:disabled { cursor: default; opacity: 1; }
+.voicePicker .picker[aria-expanded="true"] { background: var(--select-bg); color: var(--color-white); }
+.voiceMenu {
+  position: fixed; inset: auto; margin: 0; padding: 0; width: min(248px, calc(100vw - 16px));
+  max-height: 356px; overflow: hidden; border: var(--border-default); border-radius: 14px;
+  background: var(--color-bg-elevated); color: var(--color-white); box-shadow: var(--shadow-node);
+  font-size: 13px; font-weight: 500; line-height: 1.4; text-align: left; letter-spacing: normal;
+}
+.voiceMenu:empty { visibility: hidden; }
+.voiceContent { display: flex; flex-direction: column; max-height: inherit; }
+.voiceSearch, .voiceRow, .voicePlay, .voiceName, .voiceSearch button { display: flex; align-items: center; }
+.voiceSearch { gap: 9px; min-height: 43px; padding: 0 14px; border-bottom: var(--border-default); color: var(--color-white-muted); }
+.voiceSearch input { flex: 1; width: 0; color: var(--color-white); outline: none; font-size: 13px; }
+.voiceSearch input::placeholder { color: var(--color-white-muted); }
+.voiceSearch button, .voiceName, .voicePlay { cursor: pointer; }
+.voiceList { display: block; overflow-y: auto; padding: 5px; overscroll-behavior: contain; scrollbar-width: thin; }
+.voiceRow { gap: 6px; padding: 0 6px 0 10px; min-height: 38px; border-radius: 9px; }
+.voiceRow:hover, .voiceRow:focus-within, .voiceRow:has([aria-pressed="true"]) { background: var(--select-bg); }
+.voiceRow[data-active="true"] { background: color-mix(in srgb, var(--color-success) 9%, transparent); }
+.voiceName { flex: 1; gap: 6px; height: 38px; }
+.voiceName small { margin-left: auto; color: var(--color-white-muted); font-size: 11px; padding-right: 5px; }
+.voicePlay { justify-content: center; width: 27px; height: 27px; border-radius: 50%; background: var(--select-bg); }
+.voicePlay:hover { background: var(--color-white-subtle); }
+.voiceRow[data-active="true"] .voicePlay { color: var(--color-bg-darkest); background: var(--color-success); }
+.voiceMenu button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+.voiceMessage, .noVoices { display: block; padding: 10px 14px; font-size: 12px; color: var(--color-white-muted); }
+.voiceMessage { border-top: var(--border-default); }
+.voiceMessage[role="alert"] { color: var(--color-error); }
+@media (pointer: coarse) {
+  .voicePlay { width: 34px; height: 34px; }
+  .voiceName { height: 44px; }
+  .voiceSearch input { font-size: 16px; }
+}

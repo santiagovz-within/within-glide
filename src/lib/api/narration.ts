@@ -57,11 +57,11 @@ export const NARRATION_MODELS: readonly NarrationModel[] = [
 ];
 
 // Use the named voices published in the partner schemas across all five models.
-export const NARRATION_VOICES: readonly string[] = [
+export const NARRATION_VOICES = [
   'Rachel', 'Alice', 'Aria', 'Bill', 'Brian', 'Callum', 'Charlie', 'Charlotte', 'Chris',
   'Daniel', 'Eric', 'George', 'Jessica', 'Laura', 'Liam', 'Lily', 'Matilda', 'River',
   'Roger', 'Sarah', 'Will',
-];
+] as const;
 
 // Only offer explicit languages common to the models. Auto-detection also
 // accepts the additional languages available on the newer models.
@@ -109,7 +109,7 @@ export function normalizeNarrationSettings(value: unknown): NarrationSettings {
   const stability = inRange(fields.stability) ? fields.stability : defaults.stability;
   return {
     model: model.id,
-    voice: typeof fields.voice === 'string' && NARRATION_VOICES.includes(fields.voice) ? fields.voice : defaults.voice,
+    voice: typeof fields.voice === 'string' && NARRATION_VOICES.some(voice => voice === fields.voice) ? fields.voice : defaults.voice,
     speed: model.supportsSpeed && inRange(fields.speed, 0.7, 1.2) ? fields.speed : defaults.speed,
     stability: model.id === 'elevenlabs-eleven-v3' ? Math.round(stability * 2) / 2 : stability,
     similarityBoost: model.supportsSimilarity && inRange(fields.similarityBoost) ? fields.similarityBoost : defaults.similarityBoost,

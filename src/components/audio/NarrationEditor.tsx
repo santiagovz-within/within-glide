@@ -8,16 +8,16 @@ import {
 import type { NarrationController } from '@/lib/useNarration';
 import { MAX_PARAGRAPHS, needsSpeech, paragraphError, selectedTake, type NarrationParagraph } from '@/lib/narration';
 import {
-  estimateNarrationCost, getNarrationModel, NARRATION_LANGUAGES, NARRATION_MODELS, NARRATION_VOICES,
+  estimateNarrationCost, getNarrationModel, NARRATION_LANGUAGES, NARRATION_MODELS,
   normalizeNarrationSettings, type NarrationSettings,
 } from '@/lib/api/narration';
+import { NarrationVoicePicker } from './NarrationVoicePicker';
 import { NarrationWaveform } from './NarrationWaveform';
 import s from './Narration.module.css';
 
 type Props = { controller: NarrationController; compact?: boolean };
 const costLabel = (cost: number) => cost > 0 && cost < 0.0001 ? '< $0.0001' : '≈ $' + cost.toFixed(4);
 const models = NARRATION_MODELS.map(m => ({ value: m.id, label: m.name.replace('ElevenLabs ', '') }));
-const voices = NARRATION_VOICES.map(value => ({ value, label: value }));
 const speeds = Array.from({ length: 11 }, (_, i) => {
   const speed = (14 + i) / 20;
   return { value: String(speed), label: speed.toFixed(i % 2 ? 2 : 1) + '×' };
@@ -84,7 +84,7 @@ export function NarrationDefaults({ controller: c, compact }: Props) {
           onChange={model => c.updateDefaults({ model })} />
       </span>
       <span className={s.defaultVoice}>{!compact && <span>Voice</span>}
-        <Picker label="Default voice" value={defaults.voice} options={voices} disabled={disabled}
+        <NarrationVoicePicker label="Default voice" value={defaults.voice} disabled={disabled} stopPlayback={c.playback.stop}
           onChange={voice => c.updateDefaults({ voice })} />
       </span>
       {!compact && <button className={s.icon} title="Voice settings for all unlocked paragraphs" aria-label="Default voice settings"
@@ -144,7 +144,8 @@ function Paragraph({ controller: c, row, index }: Props & { row: NarrationParagr
         placeholder={index === 0 ? 'Write or paste your script. Use a blank line between paragraphs.' : 'Write the next paragraph…'}
         readOnly={disabled || c.connected} value={row.text} onChange={e => c.changeParagraph(row.id, e.currentTarget.value)} />
       <div className={s.meta}>
-        <Picker label={label + ' voice'} value={row.settings.voice} disabled={disabled} options={voices} onChange={voice => change({ voice })} />
+        <NarrationVoicePicker label={label + ' voice'} value={row.settings.voice} disabled={disabled} stopPlayback={c.playback.stop}
+          onChange={voice => change({ voice })} />
         {style.supportsSpeed && <Picker label={label + ' pace'} value={String(row.settings.speed)} disabled={disabled} options={speeds} onChange={v => change({ speed: Number(v) })} />}
         {row.settings.model !== c.script.defaults.model && <span>{style.name.replace('ElevenLabs ', '')}</span>}
         {selected && <Picker label={label + ' take'} value={selected.id} disabled={disabled || row.takes.length < 2}
