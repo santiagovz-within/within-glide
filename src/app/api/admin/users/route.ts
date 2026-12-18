@@ -7,10 +7,10 @@ async function requireAdmin() {
   if (!user) return null;
   const { data: profile } = await supabase
     .from('profiles')
-    .select('is_admin')
+    .select('is_admin, approved')
     .eq('id', user.id)
     .single();
-  return profile?.is_admin ? user : null;
+  return profile?.is_admin && profile.approved ? user : null;
 }
 
 // GET /api/admin/users — list all users with profiles

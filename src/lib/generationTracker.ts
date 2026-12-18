@@ -28,7 +28,8 @@ import {
 
 interface ImageGenerationResponse {
   mediaUrls?: string[];
-  requests?: Array<{ requestId: string; endpoint: string }>;
+  requests?: Array<{ requestId: string; endpoint: string; pollAfter?: number }>;
+  pollAfter?: number;
   error?: string;
   details?: string;
 }
@@ -38,6 +39,7 @@ interface VideoGenerationResponse {
   videoMetadata?: VideoGenerationMetadata;
   requestId?: string;
   endpoint?: string;
+  pollAfter?: number;
   error?: string;
   details?: string;
 }
@@ -64,7 +66,7 @@ interface RecoveredGeneration {
 const inFlightRequests = new Set<string>();
 const inFlightSaves = new Set<string>();
 const inFlightSubmissions = new Set<string>();
-let isRecovering = false;
+let activeRecovery: Promise<void> | undefined;
 let activePollCount = 0;
 const MAX_CONCURRENT_REQUESTS = 4;
 const ORPHANED_SUBMISSION_TIMEOUT_MS = 10 * 60 * 1000;
@@ -123,7 +125,7 @@ async function readJsonResponse<T>(response: Response): Promise<T> {
     throw new Error(
       response.ok
         ? 'The server returned an invalid response.'
-        : `Server error ${response.status}. The generation may still be running on FAL.`,
+        : `Server error ${response.status}. The generation may still be running.`,
     );
   }
 }
@@ -218,9 +220,8 @@ export function syncJobToCurrentFlow(job: BackgroundGenerationJob | undefined) {
   });
 }
 
-// Requests we invented locally (submission errors, unrecoverable jobs) have no
-// counterpart in FAL, so their IDs must not be shown as traceable request IDs.
-function falRequestId(request: BackgroundGenerationRequest): string | undefined {
+// Only real requests have a durable ID (Fal request ID or Higgsfield generation UUID).
+function persistentRequestId(request: BackgroundGenerationRequest): string | undefined {
   const { requestId } = request;
   if (!requestId || requestId.startsWith('submission-') || requestId.startsWith('cached-')) return undefined;
   if (requestId === 'orphaned-submission' || requestId === 'incomplete-recovery') return undefined;
@@ -239,7 +240,7 @@ function failuresBySlot(job: BackgroundGenerationJob): Array<GenerationFailure |
     if (request.slotIndex < 0 || failures[request.slotIndex]) continue;
     failures[request.slotIndex] = {
       message: request.errorMessage,
-      requestId: falRequestId(request),
+      requestId: persistentRequestId(request),
     };
   }
   return failures;
@@ -254,7 +255,7 @@ function errorMessageForJob(job: BackgroundGenerationJob): string {
   if (messages.length > 0) return messages.join(' · ');
   return job.kind === 'image-generation'
     ? 'One or more images could not be generated.'
-    : 'FAL reported that the generation failed.';
+    : 'The generation failed.';
 }
 
 function buildFinalData(job: BackgroundGenerationJob): Partial<NodeData> | null {
@@ -355,7 +356,7 @@ async function saveFinalJob(job: BackgroundGenerationJob) {
       body: JSON.stringify({
         generationRunId: job.runId,
         previousIdentity: job.previousIdentity,
-        requestIds: job.requests.map(falRequestId).filter(Boolean),
+        requestIds: job.requests.map(persistentRequestId).filter(Boolean),
         data: Object.fromEntries(
           Object.entries(job.finalData).filter(([, value]) => value !== undefined),
         ),
@@ -407,7 +408,7 @@ async function finalizeReadyJobs() {
     useGenerationStore.getState().patchJob(job.id, { phase: 'saving', finalData: {
       ...finalData,
       ...(job.runId ? { generationRunId: job.runId } : {}),
-      resolvedRequestIds: job.requests.map(falRequestId).filter(Boolean),
+      resolvedRequestIds: job.requests.map(persistentRequestId).filter(Boolean),
     } });
   }
   const ready = Object.values(useGenerationStore.getState().jobs)
@@ -416,7 +417,15 @@ async function finalizeReadyJobs() {
   await Promise.all(ready.map(saveFinalJob));
 }
 
+function higgsfieldNextPoll(endpoint: string, seconds?: number) {
+  if (!endpoint.startsWith('higgsfield/') || !seconds || !Number.isFinite(seconds) || seconds <= 0) return undefined;
+  return Date.now() + Math.max(1000, seconds * 1000);
+}
+
 function requestStatusUrl(request: BackgroundGenerationRequest): string {
+  if (request.endpoint.startsWith('higgsfield/')) {
+    return `/api/higgsfield/status/${encodeURIComponent(request.requestId)}`;
+  }
   return `/api/fal/status/${request.requestId}?endpoint=${encodeURIComponent(request.endpoint)}&mediaType=${request.mediaType}`;
 }
 
@@ -425,8 +434,8 @@ function recordPollError(jobId: string, requestId: string, message: string) {
   const request = job?.requests.find((candidate) => candidate.requestId === requestId);
   if (!request || request.status !== 'pending') return;
   const pollErrorCount = (request.pollErrorCount ?? 0) + 1;
-  // A polling/network failure says nothing about the Fal job itself. Keep the
-  // request pending until Fal returns an explicit terminal status so a slow or
+  // A polling/network failure says nothing about the job itself. Keep the
+  // request pending until the provider returns an explicit terminal status so a slow or
   // temporarily unreachable generation is never surfaced as failed.
   useGenerationStore.getState().patchRequest(jobId, requestId, {
     pollErrorCount, lastVerifiedAt: undefined,
@@ -449,7 +458,7 @@ function failOrphanedJobs() {
       && now - job.startedAt >= ORPHANED_SUBMISSION_TIMEOUT_MS
     ) {
       // Closing/reloading loses submission callbacks, even for a partial batch.
-      // Keep every known Fal request pending; only unsubmitted slots can fail.
+      // Only unsubmitted slots can fail here. Keep every known request pending.
       useGenerationStore.getState().patchJob(job.id, { submissionsComplete: true });
       job = useGenerationStore.getState().jobs[job.id];
     }
@@ -495,12 +504,14 @@ async function pollRequest(jobId: string, request: BackgroundGenerationRequest) 
     }
     const result = await readJsonResponse<{
       status: string;
+      pollAfter?: number;
       mediaUrls?: string[];
       videoMetadata?: VideoGenerationMetadata;
       error?: string;
       detail?: string;
     }>(response);
     if (!isCurrentJob(job)) return;
+    const provider = request.endpoint.startsWith('higgsfield/') ? 'Higgsfield' : 'FAL';
     if (result.status === 'completed' && result.mediaUrls?.[0]) {
       useGenerationStore.getState().patchRequest(jobId, request.requestId, {
         status: 'completed',
@@ -511,18 +522,19 @@ async function pollRequest(jobId: string, request: BackgroundGenerationRequest) 
     } else if (result.status === 'failed') {
       useGenerationStore.getState().patchRequest(jobId, request.requestId, {
         status: 'failed',
-        errorMessage: result.error ?? result.detail ?? 'FAL reported that the generation failed.',
+        errorMessage: result.error ?? result.detail ?? `${provider} reported that the generation failed.`,
       });
       markSlotFailed(jobId, request.slotIndex);
     } else if (result.status === 'error') {
       recordPollError(
         jobId,
         request.requestId,
-        result.error ?? result.detail ?? 'FAL status is unavailable.',
+        result.error ?? result.detail ?? `${provider} status is unavailable.`,
       );
     } else if (result.status === 'pending') {
       useGenerationStore.getState().patchRequest(jobId, request.requestId, {
-        pollErrorCount: 0, lastVerifiedAt: Date.now(), nextPollAt: Date.now() + 3_000,
+        pollErrorCount: 0, lastVerifiedAt: Date.now(),
+        nextPollAt: higgsfieldNextPoll(request.endpoint, result.pollAfter) ?? Date.now() + 3_000,
       });
       const latest = useGenerationStore.getState().jobs[jobId];
       const verified = latest.requests.filter((candidate) => candidate.status === 'pending')
@@ -544,7 +556,8 @@ export async function progressBackgroundGenerations() {
   const jobs = Object.values(useGenerationStore.getState().jobs);
   for (const job of jobs) {
     if (job.phase === 'processing' && job.requests.some((request) => request.status === 'pending'
-      && (!request.lastVerifiedAt || Date.now() - request.lastVerifiedAt > 60_000))) {
+      && (!request.lastVerifiedAt || (Date.now() - request.lastVerifiedAt > 60_000
+        && (request.nextPollAt ?? 0) <= Date.now())))) {
       useGenerationStore.getState().patchJob(job.id, { phase: 'checking' });
     }
   }
@@ -558,7 +571,7 @@ export async function progressBackgroundGenerations() {
     await pollRequest(job.id, request);
     await finalizeReadyJobs();
   }));
-  if (!isRecovering) failOrphanedJobs();
+  if (!activeRecovery) failOrphanedJobs();
   await finalizeReadyJobs();
 }
 
@@ -569,15 +582,18 @@ function recoveredKind(nodeType: NodeType): BackgroundGenerationKind | null {
   return null;
 }
 
-export async function recoverBackgroundGenerations() {
-  if (isRecovering) return;
-  isRecovering = true;
+export function recoverBackgroundGenerations() {
+  activeRecovery ??= recoverGenerations().finally(() => { activeRecovery = undefined; });
+  return activeRecovery;
+}
+
+async function recoverGenerations() {
   try {
     const snapshot = Object.values(useGenerationStore.getState().jobs);
     const response = await fetch('/api/generations/pending', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jobs: snapshot.map(({ id, flowId, nodeId, runId, previousIdentity, requests }) => ({ id, flowId, nodeId, runId, previousIdentity, requestIds: requests.map(falRequestId).filter(Boolean) })) }),
+      body: JSON.stringify({ jobs: snapshot.map(({ id, flowId, nodeId, runId, previousIdentity, requests }) => ({ id, flowId, nodeId, runId, previousIdentity, requestIds: requests.map(persistentRequestId).filter(Boolean) })) }),
       signal: AbortSignal.timeout(60_000),
     });
     if (!response.ok) return;
@@ -680,7 +696,15 @@ export async function recoverBackgroundGenerations() {
         if (!known && existing?.submissionsComplete && (!existing.runId || existing.runId !== generation.runId)) return;
         const status = generation.status === 'completed' && generation.mediaUrl ? 'completed'
           : generation.status === 'failed' ? 'failed' : 'pending';
-        if (known && status === 'pending') return;
+        if (known && status === 'pending') {
+          // Repair stale routing without resetting poll deadlines or retry counts.
+          if (generation.endpoint.startsWith('higgsfield/') && known.endpoint !== generation.endpoint) {
+            useGenerationStore.getState().patchRequest(jobId, generation.requestId, {
+              endpoint: generation.endpoint, mediaType: generation.mediaType,
+            });
+          }
+          return;
+        }
         useGenerationStore.getState().addRequest(jobId, {
           requestId: generation.requestId,
           endpoint: generation.endpoint,
@@ -709,9 +733,16 @@ export async function recoverBackgroundGenerations() {
     await finalizeReadyJobs();
   } catch (error) {
     console.error('[BackgroundGeneration] Recovery failed:', error);
-  } finally {
-    isRecovering = false;
   }
+}
+
+// The server reserves a Higgsfield generation before calling the paid tool.
+// Losing the HTTP response must not overwrite that row with a local failure.
+async function recoverHiggsfieldSlot(job: BackgroundGenerationJob, slotIndex: number) {
+  const restored = () => !isCurrentJob(job) || useGenerationStore.getState().jobs[job.id].requests
+    .some(request => request.slotIndex === slotIndex && request.endpoint.startsWith('higgsfield/'));
+  if (!restored()) await recoverBackgroundGenerations();
+  return restored();
 }
 
 async function startTrackedBatchGeneration(input: {
@@ -769,6 +800,7 @@ async function startTrackedBatchGeneration(input: {
           mediaType: input.kind === 'music-generation' ? 'audio' : 'image',
           slotIndex,
           status: 'pending', lastVerifiedAt: Date.now(),
+          nextPollAt: higgsfieldNextPoll(pending.endpoint, pending.pollAfter ?? result.pollAfter),
         });
         syncJobToCurrentFlow(useGenerationStore.getState().jobs[job.id]);
       } else {
@@ -776,6 +808,7 @@ async function startTrackedBatchGeneration(input: {
       }
     } catch (error) {
       if (!isCurrentJob(job)) return;
+      if (input.endpoint === '/api/higgsfield/generate' && await recoverHiggsfieldSlot(job, slotIndex)) return;
       markSlotFailed(job.id, slotIndex);
       const current = useGenerationStore.getState().jobs[job.id];
       if (current) {
@@ -864,6 +897,7 @@ export async function startTrackedVideoGeneration(input: {
         mediaType: 'video',
         slotIndex: 0,
         status: 'pending', lastVerifiedAt: Date.now(),
+        nextPollAt: higgsfieldNextPoll(result.endpoint ?? input.endpoint, result.pollAfter),
       });
       syncJobToCurrentFlow(useGenerationStore.getState().jobs[job.id]);
     } else {
@@ -871,17 +905,19 @@ export async function startTrackedVideoGeneration(input: {
     }
   } catch (error) {
     if (!isCurrentJob(job)) return;
-    markSlotFailed(job.id, 0);
-    useGenerationStore.getState().patchJob(job.id, {
-      requests: [{
-        requestId: 'submission-0',
-        endpoint: input.endpoint,
-        mediaType: 'video',
-        slotIndex: 0,
-        status: 'failed',
-        errorMessage: error instanceof Error ? error.message : 'Video generation failed.',
-      }],
-    });
+    if (input.submissionUrl !== '/api/higgsfield/generate' || !await recoverHiggsfieldSlot(job, 0)) {
+      markSlotFailed(job.id, 0);
+      useGenerationStore.getState().patchJob(job.id, {
+        requests: [{
+          requestId: 'submission-0',
+          endpoint: input.endpoint,
+          mediaType: 'video',
+          slotIndex: 0,
+          status: 'failed',
+          errorMessage: error instanceof Error ? error.message : 'Video generation failed.',
+        }],
+      });
+    }
   } finally {
     inFlightSubmissions.delete(submissionKey(job));
   }

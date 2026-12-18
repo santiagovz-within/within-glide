@@ -40,7 +40,8 @@ export default function GalleryPage() {
         .select('*', { count: 'exact' })
         .eq('user_id', user.id)
         .eq('status', 'completed')
-        .neq('media_type', 'prompt').is('parameters->>imageEditorHidden', null);
+        .neq('media_type', 'prompt').is('parameters->>imageEditorHidden', null)
+        .or('parameters->>operation.is.null,parameters->>operation.neq.narration-take');
 
       if (filter !== 'all') query = query.eq('media_type', filter);
 
@@ -255,7 +256,7 @@ function GalleryThumbnail({ generation, onClick }: { generation: Generation; onC
         className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col justify-end p-2"
         style={{ background: 'linear-gradient(to top, rgba(0,0,0,0.7) 0%, transparent 50%)' }}
       >
-        <p className="text-xs truncate" style={{ color: '#fff' }}>{generation.model}</p>
+        <p className="text-xs truncate" style={{ color: '#fff' }}>{generation.model === 'elevenlabs-narration' ? 'ElevenLabs Narration' : generation.model}</p>
         <p className="text-xs opacity-60" style={{ color: '#fff' }}>{formatDate(generation.created_at)}</p>
       </div>
       {edited && <Star className={editorStyles.editedStar} size={24} fill="currentColor" strokeWidth={0} aria-label="Edited image"/>}

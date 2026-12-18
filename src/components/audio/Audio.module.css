@@ -3,3 +3,13 @@
 .cost { margin-left: 3px; font-size: 11px; opacity: 0.65; font-variant-numeric: tabular-nums; }
 .notice { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; gap: 12px; padding: 14px; color: var(--color-white-muted); font-size: 12px; }
 .notice button { text-decoration: underline; cursor: pointer; }
+.feed { display: flex; flex-direction: column; }
+.header, .identity, .switcher, .switcher button { display: flex; align-items: center; }
+.header { justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 20px clamp(16px, 3.5cqw, 44px); border-bottom: var(--border-default); }
+.identity { gap: 12px; min-width: 0; flex: 1 1 180px; }
+.thumbnail { width: 38px; height: 38px; flex-shrink: 0; border-radius: 11px; }
+.identity h1 { color: var(--color-white); font-size: 19px; font-weight: 650; letter-spacing: -.03em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.switcher { background: var(--color-bg-elevated); border: var(--border-default); padding: 4px; border-radius: 12px; gap: 2px; }
+.switcher button { justify-content: center; padding: 0 14px; height: 31px; gap: 7px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer; color: var(--color-white-muted); }
+.switcher button[aria-pressed=true] { background: var(--color-bg-hover); color: var(--color-white); }
+.narrationScroll { min-height: 0; overflow-y: auto; flex: 1; }

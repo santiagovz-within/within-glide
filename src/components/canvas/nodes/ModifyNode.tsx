@@ -18,8 +18,7 @@ import { SourceThumbnails } from './SourceThumbnails';
 import { useFlowStore } from '@/lib/stores/flowStore';
 import { cssAspectRatio, nearestAspectRatio } from '@/lib/utils/aspectRatio';
 import type {
-  ModifyNodeData, ImageGenNodeData, ImageInputNodeData, UpscaleNodeData, MediaInputNodeData,
-  VideoGenNodeData, VideoInputNodeData, VideoUpscaleNodeData, UpscaleMediaNodeData,
+  ModifyNodeData, ImageGenNodeData, ImageInputNodeData, MediaInputNodeData,
 } from '@/types';
 import { getNodeMediaUrls, getSourceMediaType } from '../mediaOutputs';
 import { CanvasImage, CanvasVideo } from '@/components/canvas/CanvasMedia';
@@ -485,32 +484,22 @@ export function ModifyNode({ data, selected, id }: NodeProps & { data: ModifyNod
 
   // ── Image source resolution ────────────────────────────────────────────────
 
-  let availableImages: string[] = [];
+  const availableImages = inputMediaType === 'image' && sourceNode
+    ? getNodeMediaUrls(sourceNode, 'image', sourceHandle)
+    : [];
   let sourceAspectRatio = '1:1';
   let sourceResolution  = '1K';
 
   if (inputMediaType === 'image') {
     if (sourceNode?.type === 'imageGenNode') {
       const nd = sourceNode.data as ImageGenNodeData;
-      availableImages   = getNodeMediaUrls(sourceNode, 'image', incomingEdge?.sourceHandle);
       sourceAspectRatio = nd.aspectRatio ?? '1:1';
       sourceResolution  = nd.resolution  ?? '1K';
     } else if (sourceNode?.type === 'imageInputNode') {
       const nd = sourceNode.data as ImageInputNodeData;
-      availableImages = getNodeMediaUrls(sourceNode, 'image', incomingEdge?.sourceHandle);
       if (nd.naturalWidth && nd.naturalHeight) sourceAspectRatio = nearestAspectRatio(nd.naturalWidth, nd.naturalHeight);
-    } else if (sourceNode?.type === 'upscaleNode') {
-      const nd = sourceNode.data as UpscaleNodeData;
-      if (nd.outputImageUrl) availableImages = [nd.outputImageUrl];
-    } else if (sourceNode?.type === 'modifyNode') {
-      const nd = sourceNode.data as ModifyNodeData;
-      if (nd.outputImageUrl) availableImages = [nd.outputImageUrl];
-    } else if (sourceNode?.type === 'selectNode') {
-      const url = (sourceNode.data as { selectedImageUrl?: string }).selectedImageUrl;
-      if (url) availableImages = [url];
     } else if (sourceNode?.type === 'mediaInputNode') {
       const nd = sourceNode.data as MediaInputNodeData;
-      availableImages = getNodeMediaUrls(sourceNode, 'image', incomingEdge?.sourceHandle);
       if (nd.naturalWidth && nd.naturalHeight) sourceAspectRatio = nearestAspectRatio(nd.naturalWidth, nd.naturalHeight);
     }
   }
@@ -520,35 +509,9 @@ export function ModifyNode({ data, selected, id }: NodeProps & { data: ModifyNod
 
   // ── Video source resolution ────────────────────────────────────────────────
 
-  let inputVideoUrl: string | undefined;
-  let sourceVideoAspect = '16:9';
-
-  if (inputMediaType === 'video' && sourceNode) {
-    switch (sourceNode.type) {
-      case 'referenceVideoNode':
-      case 'videoGenNode': {
-        const nd = sourceNode.data as VideoGenNodeData;
-        inputVideoUrl = nd.videoUrl;
-        sourceVideoAspect = nd.aspectRatio ?? '16:9';
-        break;
-      }
-      case 'videoInputNode':
-        inputVideoUrl = (sourceNode.data as VideoInputNodeData).videoUrl;
-        break;
-      case 'mediaInputNode': {
-        const nd = sourceNode.data as MediaInputNodeData;
-        inputVideoUrl = nd.videoUrl;
-        if (nd.naturalWidth && nd.naturalHeight) sourceVideoAspect = nearestAspectRatio(nd.naturalWidth, nd.naturalHeight);
-        break;
-      }
-      case 'upscaleMediaNode':
-        inputVideoUrl = (sourceNode.data as UpscaleMediaNodeData).outputVideoUrl;
-        break;
-      case 'videoUpscaleNode':
-        inputVideoUrl = (sourceNode.data as VideoUpscaleNodeData).videoUrl;
-        break;
-    }
-  }
+  const inputVideoUrl = inputMediaType === 'video' && sourceNode
+    ? getNodeMediaUrls(sourceNode, 'video', sourceHandle)[0]
+    : undefined;
 
   // ── Clear stale output when media type switches ────────────────────────────
 
@@ -569,7 +532,6 @@ export function ModifyNode({ data, selected, id }: NodeProps & { data: ModifyNod
       }));
     }
     prevInputMediaTypeRef.current = inputMediaType;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inputMediaType, id]);
 
   const sourceVideoMetadata = videoMetadata?.url === inputVideoUrl ? videoMetadata : null;

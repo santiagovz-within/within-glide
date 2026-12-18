@@ -3,6 +3,7 @@
 import { useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { ReactFlowProvider } from '@xyflow/react';
+import { CanvasSaveContext, waitForCanvasSave } from '@/components/canvas/canvasSave';
 import { FlowCanvas } from '@/components/canvas/FlowCanvas';
 import { ClientPickerDialog } from '@/components/clients/ClientPickerDialog';
 import { FlowClientGate } from '@/components/clients/FlowClientGate';
@@ -11,7 +12,7 @@ import { useFlowStore } from '@/lib/stores/flowStore';
 import { createClient } from '@/lib/supabase/client';
 import { AUTOSAVE_DEBOUNCE_MS } from '@/lib/utils/constants';
 import { createFlowThumbnail, extractFlowThumbnailSource } from '@/lib/utils/flowThumbnail';
-import { mergeGenerationNodes } from '@/lib/generationReconciliation';
+import { mergeGenerationNodes, mcpGraphRevision } from '@/lib/generationReconciliation';
 import type { FlowData } from '@/types';
 import { canonicalizeGcsValue } from '@/lib/utils/mediaUtils';
 import {
@@ -41,6 +42,7 @@ export default function FlowEditorPage() {
   const [isShared, setIsShared] = useState(false);
   const [choosingForkClient, setChoosingForkClient] = useState(false);
   const [isForking, setIsForking] = useState(false);
+  const [connectorConflict, setConnectorConflict] = useState(false);
 
   const loadFlow = useCallback(async () => {
     const res = await fetch(`/api/flows/${flowId}`);
@@ -53,6 +55,7 @@ export default function FlowEditorPage() {
       hasLoadedFlow.current = true;
       isDraftFlow.current = data.lifecycle_state === 'draft';
       setCurrentFlow(data);
+      setConnectorConflict(false);
       setIsOwner(owner ?? true);
       setIsShared(data.is_shared ?? false);
       const loadedNodes = data.flow_data?.nodes ?? [];
@@ -125,7 +128,7 @@ export default function FlowEditorPage() {
 
   const saveFlow = useCallback(async (): Promise<boolean> => {
     const snapshot = useFlowStore.getState();
-    if (!snapshot.currentFlow || !snapshot.isDirty || snapshot.isSaving || !isOwner) return false;
+    if (!snapshot.currentFlow || !snapshot.isDirty || snapshot.isSaving || !isOwner || connectorConflict) return false;
 
     const snapshotNodes = snapshot.nodes;
     const snapshotEdges = snapshot.edges;
@@ -154,6 +157,7 @@ export default function FlowEditorPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           baseNodes: snapshot.currentFlow.flow_data.nodes.map(({ id, data }) => ({ id, data })),
+          baseMcpRevision: mcpGraphRevision(snapshot.currentFlow.flow_data),
           flowData: {
             nodes: snapshotNodes.map((node) => ({
               id: node.id, type: node.type, position: node.position,
@@ -164,7 +168,16 @@ export default function FlowEditorPage() {
           ...(!thumbnailSource ? { thumbnailUrl: null } : thumbnailRef ? { thumbnailUrl: thumbnailRef } : {}),
         }),
       });
-      if (!response.ok) throw new Error(`Could not save canvas (${response.status})`);
+      if (!response.ok) {
+        if (response.status === 409) {
+          const conflict = await response.json().catch(() => null);
+          if (conflict?.code === 'mcp_revision_conflict') {
+            setConnectorConflict(true);
+            return false;
+          }
+        }
+        throw new Error(`Could not save canvas (${response.status})`);
+      }
       const saved = await response.json() as { flowData: FlowData; updatedAt: string; lifecycle: 'active' | 'draft' };
       const beforeMerge = useFlowStore.getState();
       const snapshotIsCurrent = beforeMerge.nodes === snapshotNodes && beforeMerge.edges === snapshotEdges;
@@ -204,7 +217,7 @@ export default function FlowEditorPage() {
     } finally {
       setSaving(false);
     }
-  }, [flowId, isOwner, setDirty, setLastSaved, setSaving]);
+  }, [connectorConflict, flowId, isOwner, setDirty, setLastSaved, setSaving]);
 
   // Promote a draft as soon as it gains meaningful content, a media upload, or
   // its first node. The state changes in the same database update as flow_data.
@@ -263,23 +276,13 @@ export default function FlowEditorPage() {
     }
   }, [flowId]);
 
-  const prepareToExit = useCallback(async (): Promise<boolean> => {
-    if (useFlowStore.getState().isSaving) {
-      await new Promise<void>((resolve) => {
-        let unsubscribe = () => {};
-        const timeoutId = window.setTimeout(() => {
-          unsubscribe();
-          resolve();
-        }, 30_000);
-        unsubscribe = useFlowStore.subscribe((state) => {
-          if (state.isSaving) return;
-          window.clearTimeout(timeoutId);
-          unsubscribe();
-          resolve();
-        });
-      });
-    }
+  const saveNow = useCallback(async () => {
+    await waitForCanvasSave();
+    if (useFlowStore.getState().currentFlow?.id === flowId) await saveFlow();
+  }, [flowId, saveFlow]);
 
+  const prepareToExit = useCallback(async (): Promise<boolean> => {
+    await waitForCanvasSave();
     const discardResult = await discardAbandonedFlow();
     if (discardResult === 'discarded') return true;
     if (discardResult === 'failed') return false;
@@ -359,6 +362,18 @@ export default function FlowEditorPage() {
           onExit={prepareToExit}
         />
 
+        {connectorConflict && (
+          <div role="alert" className="absolute top-20 left-1/2 -translate-x-1/2 z-20 max-w-xl w-[calc(100%-2rem)] flex items-center gap-4 px-4 py-3 rounded-xl text-sm"
+            style={{ background: 'var(--color-bg-elevated)', border: 'var(--border-default)', boxShadow: 'var(--shadow-node)', color: 'var(--color-white)' }}>
+            <p className="flex-1">Claude updated this flow. Saving is paused to protect those changes. Your unsaved edits are still in this tab.</p>
+            <button type="button" className="shrink-0 px-3 py-2 rounded-lg text-xs font-medium"
+              style={{ background: 'var(--color-accent)', color: '#fff' }}
+              onClick={() => {
+                if (window.confirm('Reload the saved flow? Unsaved edits in this tab will be discarded.')) void loadFlow();
+              }}>Reload saved flow</button>
+          </div>
+        )}
+
         {/* Banner shown to non-owners viewing a shared flow */}
         {!isOwner && (
           <div
@@ -388,7 +403,9 @@ export default function FlowEditorPage() {
           description="The copied flow and its new generations will belong to this client."
           submitLabel="Fork flow" onCancel={() => setChoosingForkClient(false)}
           onSubmit={client => handleFork(client.id)} />}
-        <FlowCanvas isTestUser={isTestUser} readOnly={!isOwner} focusNodeId={focusNodeId} />
+        <CanvasSaveContext.Provider value={saveNow}>
+          <FlowCanvas isTestUser={isTestUser} readOnly={!isOwner} focusNodeId={focusNodeId} />
+        </CanvasSaveContext.Provider>
       </div>
     </ReactFlowProvider>
     </FlowClientGate>

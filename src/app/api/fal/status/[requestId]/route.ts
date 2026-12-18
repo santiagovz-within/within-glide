@@ -8,7 +8,7 @@ import { getSignedReadUrl, isGcsRef, signGcsRef } from '@/lib/gcs';
 import { uploadMediaToGCS } from '@/lib/mediaDerivatives';
 import { describeFalError, isTerminalFalError } from '@/lib/falErrors';
 import { failGeneration } from '@/lib/generationFailures';
-import { expireUnverifiedGeneration, rememberActiveGeneration } from '@/lib/falRecovery';
+import { expireUnverifiedGeneration, isHiggsfieldPoll, rememberActiveGeneration } from '@/lib/falRecovery';
 import { saveVideoResultParameters, videoGenerationMetadata } from '@/lib/seedanceDraft';
 import { NANO_BANANA_SVG_ENDPOINT } from '@/lib/imageOutputFormats';
 import { LAYERIZE_ENDPOINT, LEGACY_LAYERIZE_ENDPOINT } from '@/lib/layerize';
@@ -53,7 +53,14 @@ export async function GET(
     // Audio requests must belong to the signed-in user; use the stored kind.
     if (existingGeneration?.media_type === 'audio') mediaType = 'audio';
     if (mediaType === 'audio' && !existingGeneration) {
-      return NextResponse.json({ error: 'Music generation not found' }, { status: 404 });
+      return NextResponse.json({ error: 'Audio generation not found' }, { status: 404 });
+    }
+    if (!existingGeneration && await isHiggsfieldPoll(supabase, user.id, requestId, requestedEndpoint)) {
+      // Keep the normal Higgsfield authorization, ownership and billing checks.
+      return new Response(null, { status: 307, headers: {
+        Location: `/api/higgsfield/status/${encodeURIComponent(requestId)}`,
+        'Cache-Control': 'private, no-store',
+      } });
     }
     const expireRecovery = async () => {
       if (!existingGeneration) return null;
@@ -146,7 +153,7 @@ export async function GET(
             const expired = await expireRecovery();
             if (expired) return expired;
           }
-          throw new Error(`Could not download completed music (${response.status}).`);
+          throw new Error(`Could not download completed audio (${response.status}).`);
         }
         const format = String((storedParameters as Record<string, unknown>)?.outputFormat ?? 'mp3_44100_128');
         const { extension, contentType } = musicFileType(format);
@@ -159,9 +166,9 @@ export async function GET(
           ...(typeof audioResult.duration === 'number' && Number.isFinite(audioResult.duration) && audioResult.duration > 0
             ? { duration_seconds: audioResult.duration } : {}),
         }).eq('id', existingGeneration.id).eq('user_id', user.id);
-        if (error) throw new Error(`Could not save completed music: ${error.message}`);
+        if (error) throw new Error(`Could not save completed audio: ${error.message}`);
         await persistFalBillingBestEffort(billing, columns => supabase.from('generations')
-          .update(columns).eq('id', existingGeneration.id).eq('user_id', user.id), `music ${existingGeneration.id}`);
+          .update(columns).eq('id', existingGeneration.id).eq('user_id', user.id), `audio ${existingGeneration.id}`);
         return NextResponse.json({ status: 'completed', mediaUrls: [signedUrl], generationId: existingGeneration.id });
       }
 

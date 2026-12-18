@@ -94,7 +94,7 @@ export function GalleryOutputNode({ selected, id }: NodeProps & { data: GalleryO
       {mediaItems.length === 0 ? (
         <div className={glassStyles.emptyState} style={{ minHeight: 120 }}>
           <Grid size={24} style={{ color: '#f59e0b', opacity: 0.3 }} />
-          Connect image, video or music nodes to populate the gallery
+          Connect image, video or audio nodes to populate the gallery
         </div>
       ) : (
         <>
@@ -109,7 +109,7 @@ export function GalleryOutputNode({ selected, id }: NodeProps & { data: GalleryO
                 key={`${item.sourceNodeId}-${i}`}
                 className="relative overflow-hidden cursor-pointer group"
                 style={{ gridColumn: item.type === 'audio' ? '1 / -1' : undefined, aspectRatio: item.type === 'audio' ? undefined : '1 / 1', borderRadius: 6, background: 'rgba(255,255,255,0.06)' }}
-                title="View generation details"
+                title={item.type === 'audio' ? undefined : 'View generation details'}
               >
                 {item.type === 'audio' ? <AudioTrack url={item.url} label={`Track ${i + 1}`} /> : item.type === 'video' ? (
                   <CanvasVideo
@@ -132,7 +132,7 @@ export function GalleryOutputNode({ selected, id }: NodeProps & { data: GalleryO
                   />
                 )}
                 {/* Hover overlay */}
-                <div
+                {item.type !== 'audio' && <div
                   className="absolute inset-0 pointer-events-none flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
                   style={{ background: 'rgba(0,0,0,0.5)' }}
                 >
@@ -140,7 +140,7 @@ export function GalleryOutputNode({ selected, id }: NodeProps & { data: GalleryO
                     ? <Film size={14} style={{ color: '#fff' }} />
                     : <ImageIcon size={14} style={{ color: '#fff' }} />
                   }
-                </div>
+                </div>}
               </div>
             ))}
           </div>

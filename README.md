@@ -30,6 +30,9 @@ Workflows are saved automatically as flows, each with a thumbnail preview, and c
 | **Media Input** | Upload either an image or video from a single node |
 | **Image Generation** | Generate images from a text prompt using a selected model |
 | **Video Generation** | Generate videos from a text prompt or start/end frame images |
+| **Reference to Video** | Guide a video with connected images and clips, including Genjutsu motion transfer, object swap and restyling |
+| **Music Generation** | Generate music from a prompt and send tracks to Gallery Output |
+| **Narration** | Type a script or connect a Prompt, record individual paragraphs and send the assembled voiceover to Gallery Output |
 | **Modify** | Edit an existing image with a prompt (inpaint/restyle) or expand its canvas (outpaint) |
 | **Upscale** | Upscale an image with AI (SeedVR2 or Topaz) |
 | **Upscale Media** | Upscale either an image or video through a single node |
@@ -44,10 +47,33 @@ Workflows are saved automatically as flows, each with a thumbnail preview, and c
 
 ### AI Models
 
-All generation runs through the [FAL AI](https://fal.ai) platform.
+Most models run through [Fal](https://fal.ai). After the
+[one-time server setup](docs/cloud-run.md#enable-higgsfield-mcp-connections),
+an approved Glide admin connects one shared Higgsfield account in
+**Settings → Higgsfield**. All approved users can then use it. Glide ignores
+existing personal grants. [Higgsfield MCP](https://higgsfield.ai/creator-hub/help-center/integrations/what-is-higgsfield-mcp)
+spends workspace credits even on Ultra.
+
+**Shared library privacy.** Higgsfield retains submitted media, training photos
+and results in the shared account’s library. People with access to that library
+may see them. Glide saves results to GCS and disables Higgsfield on GCS-only
+canvases.
+
+Choose **Create character** in the Soul 2 picker or add **Create Character**
+from the canvas toolbar. Name the character and add 5–20 distinct photos of
+one person. Confirm permission and the estimated credit charge, then click
+**Train character**. You can leave and return while training runs. The Soul 2
+picker shows only characters you finished training in Glide. For Genjutsu,
+use a generated Soul 2 image as a reference in a mode that accepts one.
+Shared previews and forks omit the training card's private data. Photos on
+separate media nodes remain visible to people you share the canvas with.
+Run `npm run test:higgsfield` for offline checks.
 
 | Model | Type |
 |-------|------|
+| Higgsfield Soul 2 | Image Generation and Image & Video chat, with saved characters, style presets or a single image reference |
+| Higgsfield Genjutsu | Reference to Video using one 4–30 second clip at 480p, 720p or 1080p |
+| ElevenLabs Multilingual v2, Turbo v2.5, v3, v4 and v4 Turbo | Speech generation through Fal in Audio and the Narration node |
 | GPT Image 2.5 (OpenAI) | Image generation and editing |
 | Nano Banana 2.1 (Google) | Image generation and editing (up to 4K) |
 | Nano Banana 2 | Image generation |
@@ -74,6 +100,14 @@ All generated media is stored in **Google Cloud Storage**. Files are never serve
 
 A companion Figma plugin can receive GIFs sent directly from the canvas. Users generate a link token in Settings, paste it into the plugin once, and any GIF exported from the canvas is pushed to their Figma clipboard automatically.
 
+### Claude Connector
+
+The MCP connector lets approved WITHIN users create flows and process media from
+their own Claude accounts. It uses individual Glide sign-in, preserves client
+attribution and daily budgets, and requires no Anthropic API key. See
+[Claude connector setup](docs/claude-connector.md) for migrations, worker setup,
+employee connection instructions and supported operations.
+
 ---
 
 ## Tech Stack
@@ -86,9 +120,10 @@ A companion Figma plugin can receive GIFs sent directly from the canvas. Users g
 | State | Zustand |
 | Auth & Database | Supabase (Postgres + Row Level Security) |
 | Storage | Google Cloud Storage |
-| AI inference | FAL AI |
+| AI inference | FAL AI and optional Higgsfield MCP |
 | Image processing | Sharp (server), browser-image-compression (client) |
 | Video processing | FFmpeg (WASM) |
+| Narration assembly | Server-side FFmpeg with libmp3lame |
 | Deployment | Google Cloud Run; old Vercel address redirects to Cloud Run |
 
 ---
@@ -96,17 +131,17 @@ A companion Figma plugin can receive GIFs sent directly from the canvas. Users g
 ## Dashboard Pages
 
 - **Canvas Flow** — Create and open node-based AI workflows
-- **Gallery** — Browse all generated images and videos with filtering and pagination
+- **Gallery** — Browse generated images, videos, music and finished voiceovers with filtering and pagination
 - **Image & Video** — Lightweight prompt-to-image/video interface without the canvas
-- **Audio** — Recording sessions with ElevenLabs Music v2.5, Sonilo v1.1, Google Lyria 3.5, MiniMax Music 3, and Stable Audio 2.5. The same models are available in the canvas Music Generation node. Lyria takes length hints in the prompt; MiniMax requires lyrics and accepts a maximum length; Stable Audio supports up to 190 seconds.
-- **Settings** — Profile (username), appearance, Figma integration token
+- **Audio** — Switch between Music and Narration in each recording session. Music includes ElevenLabs Music v2.5, Sonilo v1.1, Google Lyria 3.5, MiniMax Music 3 and Stable Audio 2.5. The same models are available in the canvas Music Generation node. Lyria takes length hints in the prompt. MiniMax requires lyrics and accepts a maximum length. Stable Audio supports up to 190 seconds.
+- **Settings** — Profile (username), appearance, Figma integration token and Higgsfield usage
 - **Admin → All Usage** — Generation counts, model usage, user activity, and hourly traffic charts (admin only)
 - **Admin → Users** — User management and approval (admin only)
 - **Admin → Clients** — Add and rename clients used for mandatory flow tagging (admin only)
 
 New flows require a client. Existing flows prompt for a client when reopened. See [Flow client tagging](docs/flow-clients.md) for the required database migration, historical cost attribution, and client spending reports.
 
-Generation costs and estimates fetch pricing only for the selected FAL endpoint.
+Fal costs and estimates fetch pricing only for the selected FAL endpoint.
 Missing prices stay unknown; they are never recorded as zero. To reconcile missing
 costs with FAL's original billing events, run `scripts/reconcile-fal-billing.py`
 with explicit `--start`, `--end`, and a private `.context/` `--output` path. It
@@ -116,6 +151,20 @@ and `FAL_ADMIN_KEY` through the environment. Recent billing events may be delaye
 rerunning the same interval is safe. Run `npm run test:billing` for regression checks.
 
 Before deploying Audio, apply `supabase/migrations/018_audio_generations.sql` and `supabase/migrations/019_recording_sessions.sql` if they have not already been applied. Existing sessions remain in Image & Video; recording sessions are separated by session kind. Run `npm run test:music` to check model payloads, audio storage, session isolation, and generation recovery.
+
+### Narration
+
+Open **Audio → Narration** or add a **Narration** node on the canvas. Separate
+paragraphs with a blank line. Choose a default voice and model, then adjust
+individual paragraphs as needed. Lock a take to protect it from global changes.
+**Generate changed** shows the estimated Fal cost and records only the changed
+paragraphs. Use the take picker to compare earlier readings. **Assemble track**
+combines the selected takes in script order and saves one MP3 to Gallery
+without another speech request.
+
+For setup, see [ElevenLabs narration](docs/cloud-run.md#elevenlabs-narration).
+Run `npm run test:narration` to check the editor, migrations, Fal requests,
+assembly and audio history locally.
 
 ---
 
@@ -127,6 +176,13 @@ a reason; admins approve an extra amount or deny the request through an emailed
 review link. Budgets reset at midnight in Mexico City. Apply migration 020 before
 releasing this feature. See [Daily budgets](docs/daily-budgets.md) for accounting,
 email delivery, rollout, and tests.
+
+Glide tracks **Higgsfield credits** separately for each user. By default,
+**Track only** applies no cap. In **Settings → Higgsfield**, admins can review
+team usage and set one daily limit that applies to each person individually.
+Zero pauses new paid requests for everyone. Totals include reservations and
+estimated charges. With a cap, every request needs a price estimate.
+The day resets at midnight in Mexico City.
 
 ---
 
@@ -152,9 +208,10 @@ GCS_CREDENTIALS_JSON=      # full service account JSON, paste as a single line
 FAL_KEY=
 FAL_ADMIN_KEY=             # FAL balance/admin reporting
 GOOGLE_AI_API_KEY=         # Google AI features
+HIGGSFIELD_TOKEN_ENCRYPTION_KEY=  # optional — server-only key for the shared OAuth grant
 GMAIL_USER=                # optional — Google account that sends access-request emails
 GMAIL_APP_PASSWORD=        # app password for that account (not the normal password)
-NEXT_PUBLIC_APP_URL=       # optional — public URL used for links in emails
+NEXT_PUBLIC_APP_URL=       # public email links and canonical HTTPS origin for Higgsfield OAuth
 ```
 
 ### Running

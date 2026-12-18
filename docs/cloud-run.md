@@ -2,8 +2,9 @@
 
 The existing Next.js application runs on Cloud Run. The public Vercel address
 redirects to Cloud Run; its previous deployment remains available for rollback.
-Supabase Auth, Postgres, RLS, users and old asset URLs remain in place. No schema
-or original-media migration is required.
+Supabase Auth, Postgres, RLS, users and old asset URLs remain in place. The
+hosting change itself requires no schema or original-media migration. Individual
+features can require their own migrations, including Higgsfield below.
 
 ## Resources
 
@@ -58,6 +59,121 @@ Store local environment/flags files under gitignored `.context/` with mode 0600.
 `.gcloudignore` and `.dockerignore` exclude local secrets, Git metadata and
 dependencies. Check upload contents before building. Never put server secrets
 in Docker build arguments, source code, command-line values or build logs.
+
+## ElevenLabs narration
+
+1. Apply [029](../supabase/migrations/029_audio_narration.sql) and
+   [030](../supabase/migrations/030_narration_template_privacy.sql) after the
+   existing migrations. Recording sessions store their script and take
+   selections in an optional JSON column. Shared narration templates go
+   through the sanitized flow routes so other users cannot read take history.
+2. Use the existing `FAL_KEY`, budget checks and private GCS bucket. Users can
+   generate narration without connecting an ElevenLabs account. Fal receives
+   the requested text and voice settings. Models that support context can
+   also receive up to 500 characters on each side of the paragraph.
+3. Deploy the full container. The runtime stage installs FFmpeg and checks
+   that it can encode MP3 with libmp3lame. For local development, install
+   FFmpeg with this encoder on the server's `PATH`. Run `npm run test:narration`
+   for offline checks with sample audio.
+4. To verify a release with paid generation enabled, record two short
+   paragraphs in **Audio → Narration**, lock the first and edit the second.
+   **Generate changed** should request one new take. Assemble and download the
+   MP3, then reopen the session and check its take selections. On the canvas,
+   connect **Prompt → Narration → Gallery Output** and check that only the
+   assembled track appears in the output.
+
+Assembly reads up to 64 selected takes from private storage, with a combined
+input limit of 40 MiB and an output limit of 30 minutes. It produces a mono
+44.1 kHz MP3 at 128 kbps. Repeating the same selection in the same order
+reuses the saved track. Assembly makes no paid calls to Fal.
+
+## Enable Higgsfield MCP connections
+
+Higgsfield is optional. An approved Glide admin connects one shared workspace
+in **Settings → Higgsfield**. All approved users can spend its credits. Glide
+uses [Higgsfield's client metadata flow](https://higgsfield.ai/blog/higgsfield-mcp-moves-to-cimd)
+with PKCE, without an API key or OAuth client secret.
+
+Higgsfield retains inputs, including training photos, and results in its
+library. Anyone with access to that library may see them. Glide disables
+Higgsfield on GCS-only canvases.
+
+1. Apply any missing Supabase migrations once, in order.
+   [023](../supabase/migrations/023_higgsfield_connections.sql) holds legacy
+   personal grants and [024](../supabase/migrations/024_higgsfield_characters.sql)
+   stores training records. [025](../supabase/migrations/025_higgsfield_shared_connection.sql)
+   creates an empty shared connection and [026](../supabase/migrations/026_higgsfield_usage.sql)
+   adds credit tracking and limits. [027](../supabase/migrations/027_protect_profile_roles.sql)
+   restricts approval and role changes to trusted server operations.
+   [028](../supabase/migrations/028_higgsfield_template_privacy.sql) keeps
+   private character data out of direct template reads. Existing personal
+   grants are never reused.
+   No Supabase Auth redirect allowlist change is needed.
+2. Set both the build substitution `_APP_URL` and runtime `NEXT_PUBLIC_APP_URL`
+   to the same canonical HTTPS origin, `https://within-glide.cloud.run` in
+   production. The authorization server needs to fetch the metadata directly.
+   For development, use a separate public HTTPS deployment or tunnel, open
+   Glide at that exact origin, and use a separate database and encryption key.
+3. Generate one random 32-byte key per environment. For the first production
+   setup, send its base64 representation directly to Secret Manager and grant
+   access only to the web service's runtime identity.
+
+   ```sh
+   openssl rand -base64 32 | gcloud secrets create glide-higgsfield-token-encryption-key \
+     --project=within-glide --replication-policy=automatic --data-file=-
+   gcloud secrets add-iam-policy-binding glide-higgsfield-token-encryption-key \
+     --project=within-glide \
+     --member=serviceAccount:glide-serviceaccount@within-glide.iam.gserviceaccount.com \
+     --role=roles/secretmanager.secretAccessor
+   ```
+
+4. Add the following flag to the web service's image update in step 4 below,
+   replacing `VERSION` with the numeric secret version. Cloud Run's
+   [`--update-secrets`](https://docs.cloud.google.com/run/docs/configuring/services/secrets)
+   preserves the service's other secret bindings. Later image-only updates
+   keep the binding. The media job and build pipeline do not need this key.
+
+   ```sh
+   --update-secrets=HIGGSFIELD_TOKEN_ENCRYPTION_KEY=glide-higgsfield-token-encryption-key:VERSION
+   ```
+
+5. Verify that [client metadata](https://within-glide.cloud.run/api/higgsfield/client-metadata.json)
+   returns HTTP 200 and JSON without sign-in or a redirect. Its `client_id`
+   must match that URL exactly and its sole redirect URI must be
+   `https://within-glide.cloud.run/api/higgsfield/callback`. Connect as an
+   approved admin. Verify that another approved user sees the connection and
+   their own usage without admin controls. Only test disconnect in an isolated
+   environment because it affects everyone. Keep callback query strings,
+   tokens and cookies out of diagnostics.
+6. With the account connected, open a regular canvas and select **Higgsfield
+   Soul 2** in Image Generation. Check the styles. The character picker shows
+   only characters the signed-in user finished training in Glide.
+   Connect an image and verify that it replaces the pickers. Select **Higgsfield
+   Genjutsu** in Reference to Video and check its Restyle gallery. Opening these
+   pickers is read-only. Clicking Generate spends workspace credits, including on
+   Ultra.
+7. Choose **Create character** in the Soul 2 picker. With an empty library,
+   the button appears directly in the character field. Check that the canvas
+   adds a node and Image & Video chat opens a dialog. Training sends photos
+   to Higgsfield and spends credits only after confirmation and a click on
+   **Train character**. Skip that step for a free smoke test. If a paid
+   request is interrupted, reopen its node or chat to check the saved status.
+   Verify an uncertain result in Higgsfield before manually retrying.
+
+Under **Settings → Higgsfield → Daily limit per person**, an approved admin
+can set one credit limit that applies separately to every user. **Track only**
+(`null`, the default) has no cap and permits unpriced requests. Zero pauses new
+paid requests. A positive limit counts reservations and estimates until actual
+charges arrive and requires an estimate for each new job. If a user has an
+unpriced job that day, new jobs pause for that user until the charge is known
+or the day resets at midnight (`America/Mexico_City`). Admins can review team
+totals. Other users see their own usage.
+
+Keep the origin and encryption key stable across revisions. Changing either
+requires a new admin connection. Removing the connecting admin's approval,
+admin role or profile also clears the shared connection.
+Run `npm run test:higgsfield` to exercise the OAuth flow, permissions, model
+controls, media transfers, credit limits, character training and job recovery offline.
 
 ## Build and release
 

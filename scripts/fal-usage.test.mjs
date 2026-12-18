@@ -69,6 +69,7 @@ function billingHarness(){
  const calls=[],events=[];let stampError=false,bindError=false,providerError,price={currency:'USD',unitPrice:.01};
  const rows=new Map();const db={from(){let id,request,statuses,patch;const q={select(){return q},eq(k,v){if(k==='id')id=v;if(k==='provider_request_id')request=v;return q},in(k,v){statuses=v;return q},update(v){patch=v;return q},maybeSingle:async()=>({data:[...rows.values()].find(r=>r.provider_request_id===request),error:null}),then(resolve){const r=rows.get(id);if(r&&(!statuses||statuses.includes(r.status)))Object.assign(r,patch);return Promise.resolve({error:null}).then(resolve)}};return q}};
  const api=load('src/lib/budgetedFal.ts',{
+    '@/lib/api/narration': load('src/lib/api/narration.ts'),
   '@/lib/providerImageInputs':{prepareFalImageInput:async(_user,_endpoint,input)=>input},
   '@fal-ai/client':{ApiError:require('@fal-ai/client').ApiError,fal:{queue:{submit:async(endpoint,options)=>{events.push('submit');calls.push({endpoint,options});if(providerError)throw providerError;return{request_id:'job'}}}}},
   '@/lib/supabase/server':{createAdminClient:()=>db},'@/lib/dailyBudgetServer':{reserveDailyBudget:async()=>{const id=randomUUID();rows.set(id,{id,endpoint:'sam',unit_price_usd:price?.unitPrice??null,status:'pending',billable_units:null});events.push('reserve');return id},DailyBudgetError:class extends Error{}},
@@ -130,6 +131,8 @@ test('signed completion callbacks repair lost IDs and settle without a browser, 
  const row={user_id:user,endpoint:'fal-ai/sam-3/image',provider_request_id:null,status:'pending'};
  const db={from:()=>({select:()=>({eq:()=>({single:async()=>({data:row,error:null})})})})};
  const {POST}=load('src/app/api/fal/usage-webhook/route.ts',{
+  '@/lib/api/narration':load('src/lib/api/narration.ts'),
+  '@/lib/flowClients':load('src/lib/flowClients.ts'),
   '@/lib/supabase/server':{createAdminClient:()=>db},
   '@/lib/falUsage':{verifyFalUsageCallback:()=>token,bindFalRequest:async(_id,owner,id)=>{assert.equal(owner,user);binds++;row.provider_request_id=id}},
   '@/lib/falWebhookVerification':{verifyFalWebhook:async()=>signature},

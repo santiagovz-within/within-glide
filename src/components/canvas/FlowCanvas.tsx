@@ -19,6 +19,8 @@ import {
 import '@xyflow/react/dist/style.css';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useFlowStore } from '@/lib/stores/flowStore';
+import { characterDraft, characterPhotoSlots, MAX_CHARACTER_PHOTOS } from '@/lib/characterNodes';
+import { narrationDraft } from '@/lib/narrationNodes';
 import { createCanvasHistory, getCanvasHistoryAction } from '@/lib/canvasHistory';
 import { startImageEditRecovery } from '@/lib/imageEditTracker';
 import { isImageEditorNode } from '@/lib/imageEdits';
@@ -29,10 +31,12 @@ import { CanvasGenerationPreviewProvider } from './CanvasGenerationPreview';
 import { ImageInputNode } from './nodes/ImageInputNode';
 import { ImageToPromptNode } from './nodes/ImageToPromptNode';
 import { ImageGenNode } from './nodes/ImageGenNode';
+import { CreateCharacterNode } from './nodes/CreateCharacterNode';
 import { ReferenceVideoNode } from './nodes/ReferenceVideoNode';
 import { getReferenceVideoModel } from '@/lib/api/referenceVideo';
 import { getReferenceVideoTaggableInputs, REFERENCE_IMAGE_HANDLE, REFERENCE_VIDEO_HANDLE } from './referenceVideoInputs';
 import { MusicGenNode } from './nodes/MusicGenNode';
+import { NarrationNode } from './nodes/NarrationNode';
 import { VideoGenNode } from './nodes/VideoGenNode';
 import { UpscaleNode } from './nodes/UpscaleNode';
 import { ModifyNode } from './nodes/ModifyNode';
@@ -65,8 +69,10 @@ const nodeTypes = {
   imageInputNode: ImageInputNode,
   imageToPromptNode: ImageToPromptNode,
   imageGenNode: ImageGenNode,
+  createCharacterNode: CreateCharacterNode,
   videoGenNode: VideoGenNode,
   musicGenNode: MusicGenNode,
+  narrationNode: NarrationNode,
   referenceVideoNode: ReferenceVideoNode,
   upscaleNode: UpscaleNode,
   modifyNode: ModifyNode,
@@ -90,8 +96,10 @@ const DEFAULT_NODE_DATA: Record<NodeType, NodeData> = {
   promptNode:         { prompt: '' },
   imageInputNode:     {},
   imageToPromptNode:  { status: 'idle' },
+  createCharacterNode: characterDraft(),
   imageGenNode:       { model: getDefaultImageModel().id, aspectRatio: '1:1', resolution: '1K', numImages: 1, status: 'idle', inputImageUrls: [], imagePortCount: 0 },
   musicGenNode:       { model: 'elevenlabs-music', duration: 30, numSounds: 1, outputFormat: 'mp3_44100_128', status: 'idle' },
+  narrationNode:      { status: 'idle' },
   videoGenNode:       { model: 'wan-3-prime', aspectRatio: '16:9', duration: 5, status: 'idle' },
   referenceVideoNode: { model: 'wan-3-prime', aspectRatio: 'adaptive', referenceDuration: 5, videoResolution: '1080p', generateAudio: true, status: 'idle' },
   upscaleNode:        { model: 'seedvr2', scaleFactor: 2, status: 'idle' },
@@ -140,6 +148,8 @@ const PASTE_CLEAR_FIELDS = new Set([
 const INPUT_NODE_TYPES = new Set(['imageInputNode', 'videoInputNode', 'mediaInputNode', 'promptNode']);
 
 function pasteCleanData(nodeType: string | undefined, data: NodeData): NodeData {
+  if (nodeType === 'createCharacterNode') return characterDraft(data);
+  if (nodeType === 'narrationNode') return narrationDraft(data);
   if (nodeType && INPUT_NODE_TYPES.has(nodeType)) return { ...data };
   const d = { ...data } as Record<string, unknown>;
   for (const f of PASTE_CLEAR_FIELDS) delete d[f];
@@ -184,7 +194,7 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
   }, [flowId, readOnly]);
   const theme = useThemeStore((s) => s.theme);
   const allowedTypes = isTestUser ? (['mediaInputNode', 'videoToGifNode'] as import('@/types').NodeType[]) : undefined;
-  const { screenToFlowPosition, fitView } = useReactFlow();
+  const { screenToFlowPosition, fitView, getNodesBounds } = useReactFlow();
   const [contextMenu, setContextMenu]   = useState<ContextMenu | null>(null);
   const [connectionToast, setConnectionToast] = useState<ConnectionToastState | null>(null);
   const [isDragOver, setIsDragOver]     = useState(false);
@@ -234,6 +244,46 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
     });
     return () => window.cancelAnimationFrame(frame);
   }, [fitView, focusNodeId, nodes]);
+
+  useEffect(() => {
+    if (readOnly || isTestUser) return;
+    let frame: number | undefined;
+    function addCharacter(event: Event) {
+      const targetNodeId = (event as CustomEvent<{ targetNodeId: string }>).detail?.targetNodeId;
+      const current = useFlowStore.getState().nodes;
+      const target = current.find(node => node.id === targetNodeId && node.type === 'imageGenNode');
+      if (!target || target.data.model !== 'higgsfield-soul-2') return;
+      // Return to this image node's unfinished draft instead of losing its photo set.
+      const draft = current.find(node => node.type === 'createCharacterNode'
+        && node.data.targetNodeId === targetNodeId && node.data.status !== 'completed');
+      const id = draft?.id ?? 'createCharacterNode-' + crypto.randomUUID();
+      const next = current.map(node => node.selected || node.id === id ? { ...node, selected: node.id === id } : node);
+      if (!draft) {
+        // React Flow resolves group-relative coordinates to absolute bounds.
+        const anchor = getNodesBounds([target.parentId ?? target.id]);
+        const x = anchor.x + (anchor.width || 400) + 96;
+        let y = getNodesBounds([target.id]).y;
+        const nearby = current.filter(node => !node.parentId).map(node => getNodesBounds([node.id]))
+          .filter(box => box.x < x + 440 && box.x + box.width > x - 40)
+          .sort((a, b) => a.y - b.y);
+        for (const box of nearby) {
+          if (box.y < y + 540 && box.y + box.height > y - 40) y = box.y + box.height + 64;
+        }
+        next.push({ id, type: 'createCharacterNode', position: { x, y }, selected: true,
+          data: { ...characterDraft(), targetNodeId } });
+      }
+      setNodes(next);
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(() => {
+        void fitView({ nodes: [{ id }], padding: 0.4, maxZoom: 1.1, duration: 400 });
+      });
+    }
+    document.addEventListener('node:add-create-character', addCharacter);
+    return () => {
+      document.removeEventListener('node:add-create-character', addCharacter);
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
+    };
+  }, [fitView, getNodesBounds, isTestUser, readOnly, setNodes]);
 
   const showConnectionToast = useCallback((toast: ConnectionToastState) => {
     if (connectionToastTimer.current) clearTimeout(connectionToastTimer.current);
@@ -290,16 +340,18 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
 
   // Listen for node data updates from child components
   useEffect(() => {
+    if (readOnly) return;
     function handleNodeUpdate(e: Event) {
       const { nodeId, data } = (e as CustomEvent).detail;
       updateNodeData(nodeId, data);
     }
     document.addEventListener('node:update', handleNodeUpdate);
     return () => document.removeEventListener('node:update', handleNodeUpdate);
-  }, [updateNodeData]);
+  }, [readOnly, updateNodeData]);
 
   // Live prompt propagation
   useEffect(() => {
+    if (readOnly) return;
     function handlePromptPropagate(e: Event) {
       const { sourceNodeId, prompt, promptTags } = (e as CustomEvent).detail as {
         sourceNodeId: string;
@@ -320,7 +372,7 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
     }
     document.addEventListener('node:prompt-propagate', handlePromptPropagate);
     return () => document.removeEventListener('node:prompt-propagate', handlePromptPropagate);
-  }, [edges, updateNodeData]);
+  }, [readOnly, edges, updateNodeData]);
 
   // ── Group selected nodes (Ctrl/Cmd+G) ───────────────────────────────────
   const groupSelectedNodes = useCallback(() => {
@@ -687,11 +739,24 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
         return true;
       }
 
+      if (targetNode.type === 'createCharacterNode') {
+        if (conn.targetHandle !== REFERENCE_IMAGE_HANDLE || srcType !== 'image') {
+          return reject('Create Character accepts photos only.');
+        }
+        const references = useFlowStore.getState().edges.filter(edge =>
+          edge.target === targetNode.id && edge.targetHandle === REFERENCE_IMAGE_HANDLE);
+        if (references.some(edge => edge.source === conn.source && edge.sourceHandle === conn.sourceHandle)) {
+          return reject('This photo is already connected.');
+        }
+        return characterPhotoSlots(targetNode.data, references.length) > 0
+          || reject(`Create Character accepts up to ${MAX_CHARACTER_PHOTOS} photos, including uploads.`);
+      }
+
       if (targetNode.type === 'referenceVideoNode' && conn.targetHandle !== 'prompt') {
         const kind = conn.targetHandle === REFERENCE_IMAGE_HANDLE ? 'image'
           : conn.targetHandle === REFERENCE_VIDEO_HANDLE ? 'video' : null;
         if (!kind || srcType !== kind) return reject('Connect the matching image or video output.');
-        const config = getReferenceVideoModel(String(targetNode.data.model));
+        const config = getReferenceVideoModel(String(targetNode.data.model), targetNode.data.genjutsuMode);
         if (!config) return reject('Select a reference video model first.');
         const references = useFlowStore.getState().edges.filter(e => e.target === targetNode.id
           && (e.targetHandle === REFERENCE_IMAGE_HANDLE || e.targetHandle === REFERENCE_VIDEO_HANDLE));
@@ -753,10 +818,10 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
   function getAutoConnectTargetHandle(sourceHandleId: string | null, targetNodeType: NodeType): string | null {
     if (sourceHandleId === 'audio' && targetNodeType === 'galleryOutputNode') return 'input';
     if (sourceHandleId === 'prompt') {
-      if (targetNodeType === 'musicGenNode' || targetNodeType === 'imageGenNode' || targetNodeType === 'videoGenNode' || targetNodeType === 'referenceVideoNode' || targetNodeType === 'modifyNode') return 'prompt';
+      if (targetNodeType === 'musicGenNode' || targetNodeType === 'narrationNode' || targetNodeType === 'imageGenNode' || targetNodeType === 'videoGenNode' || targetNodeType === 'referenceVideoNode' || targetNodeType === 'modifyNode') return 'prompt';
     }
     if (sourceHandleId === 'image' || getImageOutputIndex(sourceHandleId) !== null) {
-      if (targetNodeType === 'referenceVideoNode') return REFERENCE_IMAGE_HANDLE;
+      if (targetNodeType === 'referenceVideoNode' || targetNodeType === 'createCharacterNode') return REFERENCE_IMAGE_HANDLE;
       if (targetNodeType === 'videoGenNode')      return 'start_frame';
       if (targetNodeType === 'imageGenNode')      return 'ref_0';
       if (targetNodeType === 'upscaleNode')       return 'image';
@@ -780,7 +845,7 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
 
   function handleAddNode(type: NodeType, position?: { x: number; y: number }) {
     const pos = position ?? (contextMenu ? { x: contextMenu.canvasX, y: contextMenu.canvasY } : { x: 200, y: 200 });
-    const nodeId = `${type}-${Date.now()}`;
+    const nodeId = `${type}-${crypto.randomUUID()}`;
     addNode({
       id: nodeId,
       type,
@@ -800,8 +865,8 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
           target:       nodeId,
           targetHandle,
         };
-        // Drag-to-empty node creation remains a single-source action.
-        pendingConnectionRef.current = null;
+        // A new training card can accept the entire selected photo set.
+        if (type !== 'createCharacterNode') pendingConnectionRef.current = null;
         onConnectHandler(connection);
       }
     }
@@ -872,6 +937,7 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
   }, [nodes, edges, propagateImageToTarget]);
 
   useEffect(() => {
+    if (readOnly) return;
     function handleImagePropagate(e: Event) {
       const { sourceNodeId, imageUrl } = (e as CustomEvent).detail as { sourceNodeId: string; imageUrl: string | null };
       const { nodes: freshNodes, edges: freshEdges } = useFlowStore.getState();
@@ -887,9 +953,10 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
     }
     document.addEventListener('node:image-propagate', handleImagePropagate);
     return () => document.removeEventListener('node:image-propagate', handleImagePropagate);
-  }, [edges, nodes, propagateImageToTarget]);
+  }, [readOnly, edges, nodes, propagateImageToTarget]);
 
   useEffect(() => {
+    if (readOnly) return;
     function handleVideoPropagate(e: Event) {
       const { sourceNodeId, videoUrl } = (e as CustomEvent).detail as { sourceNodeId: string; videoUrl: string };
       const connectedEdges = edges.filter((edge) => edge.source === sourceNodeId && edge.sourceHandle === 'video');
@@ -901,10 +968,11 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
     }
     document.addEventListener('node:video-propagate', handleVideoPropagate);
     return () => document.removeEventListener('node:video-propagate', handleVideoPropagate);
-  }, [edges, updateNodeData]);
+  }, [readOnly, edges, updateNodeData]);
 
   // Remove edges from a specific source handle (fired by MediaInputNode when switching media type).
   useEffect(() => {
+    if (readOnly) return;
     function handleRemoveSourceEdges(e: Event) {
       const { nodeId, handleId } = (e as CustomEvent).detail as { nodeId: string; handleId: string };
       const freshEdges = useFlowStore.getState().edges;
@@ -921,19 +989,18 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
     }
     document.addEventListener('node:remove-source-edges', handleRemoveSourceEdges);
     return () => document.removeEventListener('node:remove-source-edges', handleRemoveSourceEdges);
-  }, [propagateImageToTarget, updateNodeData]);
+  }, [readOnly, propagateImageToTarget, updateNodeData]);
 
   const connectSingle = useCallback(
     (connection: Connection) => {
       // ── Single-connection enforcement ────────────────────────────────
-      // All target handles accept at most one incoming edge, except galleryOutputNode.
       const freshNodes = useFlowStore.getState().nodes;
       const freshEdges = useFlowStore.getState().edges;
       const targetNode = freshNodes.find((n) => n.id === connection.target);
 
-      // galleryOutputNode and upscaleMediaNode both accept multiple incoming edges.
-      const isReferenceInput = targetNode?.type === 'referenceVideoNode'
-        && (connection.targetHandle === REFERENCE_IMAGE_HANDLE || connection.targetHandle === REFERENCE_VIDEO_HANDLE);
+      const isReferenceInput = (targetNode?.type === 'referenceVideoNode'
+        && (connection.targetHandle === REFERENCE_IMAGE_HANDLE || connection.targetHandle === REFERENCE_VIDEO_HANDLE))
+        || (targetNode?.type === 'createCharacterNode' && connection.targetHandle === REFERENCE_IMAGE_HANDLE);
       if (targetNode?.type !== 'galleryOutputNode' && targetNode?.type !== 'upscaleMediaNode' && !isReferenceInput) {
         const existing = freshEdges.filter(
           (e) => e.target === connection.target && e.targetHandle === connection.targetHandle
@@ -1006,9 +1073,10 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
       const isUpscaleMedia = targetNode?.type === 'upscaleMediaNode' && connection.targetHandle === 'media';
       const isReferenceVideo = targetNode?.type === 'referenceVideoNode'
         && (connection.targetHandle === REFERENCE_IMAGE_HANDLE || connection.targetHandle === REFERENCE_VIDEO_HANDLE);
+      const isCharacter = targetNode?.type === 'createCharacterNode' && connection.targetHandle === REFERENCE_IMAGE_HANDLE;
       const isImageGeneration = targetNode?.type === 'imageGenNode' && connection.targetHandle?.startsWith('ref_');
 
-      if (!sourceNode || !targetNode || !draggedMediaType || (!isGallery && !isUpscaleMedia && !isImageGeneration && !isReferenceVideo)) {
+      if (!sourceNode || !targetNode || !draggedMediaType || (!isGallery && !isUpscaleMedia && !isImageGeneration && !isReferenceVideo && !isCharacter)) {
         connectSingle(connection);
         return;
       }
@@ -1040,7 +1108,7 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
 
       const plannedConnections: Connection[] = [];
 
-      if (isGallery || isUpscaleMedia || isReferenceVideo) {
+      if (isGallery || isUpscaleMedia || isReferenceVideo || isCharacter) {
         const targetHandle = connection.targetHandle;
         const existingTargetEdges = freshEdges.filter(
           (edge) => edge.target === targetNode.id && edge.targetHandle === targetHandle
@@ -1049,15 +1117,17 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
           existingTargetEdges.map((edge) => `${edge.source}:${edge.sourceHandle ?? ''}`)
         );
         const plannedSourceKeys = new Set<string>();
-        const referenceConfig = isReferenceVideo ? getReferenceVideoModel(String(targetNode.data.model)) : undefined;
+        const referenceConfig = isReferenceVideo ? getReferenceVideoModel(String(targetNode.data.model), targetNode.data.genjutsuMode) : undefined;
         const referenceCount = freshEdges.filter(edge => edge.target === targetNode.id
           && (edge.targetHandle === REFERENCE_IMAGE_HANDLE || edge.targetHandle === REFERENCE_VIDEO_HANDLE)).length;
-        const capacity = referenceConfig
-          ? Math.min((draggedMediaType === 'video' ? referenceConfig.maxVideos : referenceConfig.maxImages) - existingTargetEdges.length,
-            referenceConfig.maxReferences - referenceCount)
-          : isUpscaleMedia
-          ? (draggedMediaType === 'video' ? 10 : 30) - existingTargetEdges.length
-          : Number.POSITIVE_INFINITY;
+        let capacity = Number.POSITIVE_INFINITY;
+        if (isCharacter) capacity = characterPhotoSlots(targetNode.data, existingTargetEdges.length);
+        else if (referenceConfig) {
+          const kindLimit = draggedMediaType === 'video' ? referenceConfig.maxVideos : referenceConfig.maxImages;
+          capacity = Math.min(kindLimit - existingTargetEdges.length, referenceConfig.maxReferences - referenceCount);
+        } else if (isUpscaleMedia) {
+          capacity = (draggedMediaType === 'video' ? 10 : 30) - existingTargetEdges.length;
+        }
 
         for (const source of sources) {
           const key = `${source.node.id}:${source.handle}`;
@@ -1211,14 +1281,20 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
     setContextMenu({ x: e.clientX, y: e.clientY, canvasX: canvasPos.x, canvasY: canvasPos.y });
   }, [screenToFlowPosition]);
 
+  function overCharacterNode(e: React.DragEvent) {
+    return (e.target as Element).closest('.react-flow__node-createCharacterNode') !== null;
+  }
+
   function onDragOver(e: React.DragEvent) {
     const hasMediaFile = Array.from(e.dataTransfer.items).some(
       (item) => item.kind === 'file' && (item.type.startsWith('image/') || item.type.startsWith('video/'))
     );
     if (!hasMediaFile) return;
     e.preventDefault();
-    e.dataTransfer.dropEffect = 'copy';
-    setIsDragOver(true);
+    // The nested photo dropzone sets its own copy cursor when it can accept files.
+    const onCharacter = overCharacterNode(e);
+    e.dataTransfer.dropEffect = onCharacter ? 'none' : 'copy';
+    setIsDragOver(!onCharacter);
   }
 
   function onDragLeave(e: React.DragEvent) {
@@ -1229,7 +1305,8 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
 
   function onDrop(e: React.DragEvent) {
     e.preventDefault();
-    setIsDragOver(false);
+    // A disabled or full training card has no dropzone to stop bubbling.
+    if (overCharacterNode(e)) return;
 
     const files = Array.from(e.dataTransfer.files).filter(
       (f) => f.type.startsWith('image/') || f.type.startsWith('video/')
@@ -1273,10 +1350,11 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
     <div
       ref={reactFlowWrapper}
       className="w-full h-full relative"
-      onContextMenu={onContextMenu}
-      onDragOver={onDragOver}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
+      onContextMenu={readOnly ? undefined : onContextMenu}
+      onDragOverCapture={readOnly ? undefined : onDragOver}
+      onDropCapture={readOnly ? undefined : () => setIsDragOver(false)}
+      onDragLeave={readOnly ? undefined : onDragLeave}
+      onDrop={readOnly ? undefined : onDrop}
     >
       {isDragOver && (
         <div
@@ -1336,21 +1414,21 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
           maskColor="rgba(0,0,0,0.4)"
           style={{ background: 'var(--color-bg-elevated)', border: 'var(--border-default)' }}
         />
-        <Panel position="bottom-center">
+        {!readOnly && <Panel position="bottom-center">
           <p className="text-xs" style={{ color: 'var(--color-white-muted)' }}>
             Right-click to add nodes · Shift+click or drag to multi-select · Ctrl+G to group · Delete removes selected · Cmd/Ctrl+Z undo · Cmd/Ctrl+Shift+Z redo
           </p>
-        </Panel>
+        </Panel>}
       </ReactFlow>
 
       <ConnectionToast toast={connectionToast} />
 
-      {contextMenu && (
+      {!readOnly && contextMenu && (
         <NodeToolbar
           x={contextMenu.x}
           y={contextMenu.y}
           onAdd={(type) => handleAddNode(type)}
-          onClose={() => setContextMenu(null)}
+          onClose={() => { pendingConnectionRef.current = null; setContextMenu(null); }}
           selectedCount={selectedCount}
           onGroup={groupSelectedNodes}
           allowedTypes={allowedTypes}

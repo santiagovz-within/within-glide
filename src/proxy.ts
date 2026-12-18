@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
+import { safeNextPath } from '@/lib/access-requests';
 
 export async function proxy(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
@@ -31,16 +32,27 @@ export async function proxy(request: NextRequest) {
 
   const { pathname } = request.nextUrl;
 
+  function redirectWithSession(url: URL) {
+    const response = NextResponse.redirect(url);
+    supabaseResponse.cookies.getAll().forEach(cookie => response.cookies.set(cookie));
+    return response;
+  }
+
   if (!user && pathname.startsWith('/dashboard')) {
     const url = request.nextUrl.clone();
     url.pathname = '/login';
-    return NextResponse.redirect(url);
+    return redirectWithSession(url);
   }
 
   if (user && pathname === '/login') {
-    const url = request.nextUrl.clone();
-    url.pathname = '/dashboard';
-    return NextResponse.redirect(url);
+    const next = safeNextPath(request.nextUrl.searchParams.get('next'));
+    const url = new URL(next ?? '/dashboard', request.url);
+    // URL parsing normalizes control characters and path segments. Recheck the
+    // final origin and avoid a login loop before returning to OAuth consent.
+    if (url.origin !== request.nextUrl.origin || url.pathname === '/login') {
+      return redirectWithSession(new URL('/dashboard', request.url));
+    }
+    return redirectWithSession(url);
   }
 
   return supabaseResponse;

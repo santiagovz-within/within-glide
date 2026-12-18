@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useThemeStore } from '@/lib/stores/themeStore';
+import { HiggsfieldConnection } from '@/components/settings/HiggsfieldConnection';
 import { createClient } from '@/lib/supabase/client';
 import { useRouter } from 'next/navigation';
+import { ClaudeConnectorSection } from '@/components/settings/ClaudeConnectorSection';
 import { Sun, Moon, LogOut, Copy, Check, RefreshCw, Trash2, ImagePlus, X, Save, Volume2, VolumeX } from 'lucide-react';
 
 function FigmaIcon({ size = 16 }: { size?: number }) {
@@ -562,8 +564,11 @@ export default function SettingsPage() {
           </div>
         </section>
 
+        <ClaudeConnectorSection />
+
         {/* Figma Integration */}
         <FigmaTokenSection />
+        <HiggsfieldConnection />
 
         {/* Login Background (admins only) */}
         <LoginBackgroundSection />

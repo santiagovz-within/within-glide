@@ -97,6 +97,23 @@
   padding: 10px;
 }
 
+/* The glass card stays dark on a light canvas. Keep its shared narration
+   controls legible while the detached script editor follows the page theme. */
+:global(.react-flow__node-narrationNode) .titleText {
+  color: var(--color-white-muted);
+}
+
+:global(.react-flow__node-narrationNode) .nodeContent {
+  --color-white: #fff;
+  --color-white-muted: rgba(255, 255, 255, 0.6);
+  --color-white-subtle: rgba(255, 255, 255, 0.15);
+  --color-bg-elevated: #1c1c1d;
+  --color-bg-surface: #2a2a2b;
+  --color-bg-hover: #333334;
+  --select-bg: rgba(255, 255, 255, 0.07);
+  color: var(--color-white);
+}
+
 .mediaOnlyNodeCard {
   background: transparent;
   border-radius: 16px;

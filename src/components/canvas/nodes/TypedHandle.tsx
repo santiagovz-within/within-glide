@@ -37,6 +37,8 @@ export const PORT_TINTS: Record<PortType, string> = {
 export const PORT_TYPE_MAP: Record<string, PortType> = {
   'musicGenNode:prompt:target': 'text',
   'musicGenNode:audio:source': 'audio',
+  'narrationNode:prompt:target': 'text',
+  'narrationNode:audio:source': 'audio',
   'promptNode:prompt:source':              'text',
   'imageInputNode:image:source':           'image',
   'imageGenNode:prompt:target':            'text',
@@ -46,6 +48,7 @@ export const PORT_TYPE_MAP: Record<string, PortType> = {
   ...Object.fromEntries(
     Array.from({ length: 16 }, (_, i) => [`imageGenNode:ref_${i}:target`, 'image' as PortType])
   ),
+  'createCharacterNode:reference_images:target': 'image',
   'referenceVideoNode:prompt:target': 'text',
   'referenceVideoNode:reference_images:target': 'image',
   'referenceVideoNode:reference_videos:target': 'video',

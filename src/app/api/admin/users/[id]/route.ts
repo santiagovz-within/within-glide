@@ -8,10 +8,10 @@ async function requireAdmin() {
   if (!user) return null;
   const { data: profile } = await supabase
     .from('profiles')
-    .select('is_admin')
+    .select('is_admin, approved')
     .eq('id', user.id)
     .single();
-  return profile?.is_admin ? user : null;
+  return profile?.is_admin && profile.approved ? user : null;
 }
 
 // PATCH /api/admin/users/[id] — update user (toggle admin, change display_name)

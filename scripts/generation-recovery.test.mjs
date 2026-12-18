@@ -192,7 +192,8 @@ function database(tables, { failTable, failUpdates = false, beforeUpdate } = {})
     let filters = [], update, range, single = false; const orders = [];
     const q = {
       select() { return q; },
-      eq(key, value) { filters.push(row => key === 'parameters' ? JSON.stringify(row[key]) === value : row[key] === value); return q; },
+      eq(key, value) { filters.push(row => key === 'parameters' ? JSON.stringify(row[key]) === value
+        : key === 'parameters->>provider' ? row.parameters?.provider === value : row[key] === value); return q; },
       is(key, value) { filters.push(row => row[key] === value); return q; },
       not(key, op, value) { filters.push(row => row[key] !== value && row[key] !== undefined); return q; },
       in(key, values) { filters.push(row => values.includes(key === 'parameters->>generationRunId' ? row.parameters?.generationRunId : row[key])); return q; },
@@ -221,7 +222,9 @@ function database(tables, { failTable, failUpdates = false, beforeUpdate } = {})
 const next = { NextResponse: { json: (body, options) => json(body, options?.status ?? 200) } };
 const falErrors = load('src/lib/falErrors.ts');
 const recoveryPolicy = load('src/lib/generationRecoveryPolicy.ts');
-const falRecovery = load('src/lib/falRecovery.ts', { '@/lib/generationRecoveryPolicy': recoveryPolicy });
+const falRecovery = load('src/lib/falRecovery.ts', {
+  '@/lib/flowClients': load('src/lib/flowClients.ts'), '@/lib/generationRecoveryPolicy': recoveryPolicy,
+});
 const { ApiError } = require('@fal-ai/client');
 function statusRoute(db, providerStatus, providerResult) {
   const failures = load('src/lib/generationFailures.ts', { 'next/server': next });
@@ -302,6 +305,7 @@ test('explicit fal timeout is terminal; auth errors and generic gateway timeouts
 });
 function pendingRoute(db) {
   return load('src/app/api/generations/pending/route.ts', {
+    '@/lib/flowClients': load('src/lib/flowClients.ts'),
     'next/server': next, '@/lib/supabase/server': { createClient: async () => db, createAdminClient: () => db }, '@/lib/api/models': { FAL_MODELS: {} },
     '@/lib/flowMedia': { signFlowMedia: async value => value },
     '@/lib/generationReconciliation': load('src/lib/generationReconciliation.ts'),
@@ -1167,5 +1171,254 @@ for (const change of ['abort', 'switch-flow', 'remove-node', 'replace-asset', 'n
     resolve({ id: 'old', prompt: 'old prompt' });
     await pending;
     assert.equal(JSON.stringify(h.flowState().nodes), before);
+  });
+}
+
+const soulId = '00000000-0000-8000-a000-000000000001';
+const genjutsuId = '00000000-0000-8000-a000-000000000002';
+const soulEndpoint = 'higgsfield/soul-2';
+const genjutsuEndpoint = 'higgsfield/genjutsu';
+function mcpRow(id, overrides = {}) {
+  const image = id === soulId;
+  const endpoint = image ? soulEndpoint : genjutsuEndpoint;
+  return row({ id, source_type: 'canvas', source_id: 'flow', node_id: 'node', media_type: image ? 'image' : 'video',
+    model: image ? 'higgsfield-soul-2' : 'higgsfield-genjutsu', fal_request_id: null,
+    parameters: { provider: 'higgsfield', endpoint, slotIndex: 0 }, ...overrides });
+}
+
+for (const [id, endpoint, mediaType] of [
+  [soulId, soulEndpoint, 'image'], [genjutsuId, genjutsuEndpoint, 'video'],
+]) {
+  test(`older tabs polling ${endpoint} through Fal follow the authenticated Higgsfield route instead of failing the node`, async () => {
+    const generation = mcpRow(id);
+    const db = database({ generations: [generation] });
+    const route = statusRoute(db, new ApiError({ status: 404, message: 'Missing' }));
+    for (const hint of [endpoint, null, 'fal-ai/old-model']) {
+      const nextUrl = new URL('https://example.com/api/fal/status/' + id);
+      if (hint) nextUrl.searchParams.set('endpoint', hint);
+      nextUrl.searchParams.set('mediaType', mediaType);
+      const response = await route.GET({ nextUrl }, { params: Promise.resolve({ requestId: id }) });
+      assert.equal(response.status, 307);
+      assert.equal(response.headers.get('location'), '/api/higgsfield/status/' + id);
+      assert.match(response.headers.get('cache-control'), /no-store/);
+      assert.equal(generation.status, 'processing');
+    }
+  });
+}
+
+test('provider recovery respects Fal rows, scopes UUID lookups to the owner, and retries database failures', async () => {
+  const ctx = { params: Promise.resolve({ requestId: soulId }) };
+  const disguised = { nextUrl: new URL('https://example.com/api/fal/status/' + soulId + '?endpoint=higgsfield%2Fsoul-2') };
+  const actualFal = row({ fal_request_id: soulId, status: 'completed', media_url: 'https://example.com/ok.mp4' });
+  const saved = await statusRoute(database({ generations: [actualFal] }), new Error('Do not poll')).GET(disguised, ctx);
+  assert.equal((await saved.json()).status, 'completed');
+  for (const generation of [mcpRow(soulId, { user_id: 'other' }), row({ id: soulId })]) {
+    const response = await statusRoute(database({ generations: [generation] }), { status: 'IN_PROGRESS' }).GET(request, ctx);
+    assert.equal((await response.json()).status, 'pending');
+  }
+  const db = database({ generations: [] });
+  const failed = database({}, { failTable: 'generations' });
+  let queries = 0;
+  const broken = { ...db, from: table => (++queries === 1 ? db : failed).from(table) };
+  const retry = await statusRoute(broken, new ApiError({ status: 404, message: 'Missing' })).GET(request, ctx);
+  assert.equal(retry.status, 500);
+  assert.equal((await retry.json()).status, 'error');
+});
+
+test('recovery repairs a stale provider in local storage without bypassing poll backoff', async () => {
+  const h = harness(job({ requests: [{ ...job().requests[0], requestId: genjutsuId, nextPollAt: 123, pollErrorCount: 2 }] }));
+  globalThis.fetch = async () => json({ generations: [recovered({
+    nodeData: { status: 'processing', pendingRequestId: genjutsuId, pendingEndpoint: genjutsuEndpoint },
+    requestId: genjutsuId, endpoint: genjutsuEndpoint,
+  })] });
+  await h.recoverBackgroundGenerations();
+  const [pending] = h.state().jobs['flow:node'].requests;
+  assert.equal(pending.endpoint, genjutsuEndpoint);
+  assert.equal(pending.nextPollAt, 123);
+  assert.equal(pending.pollErrorCount, 2);
+  const polls = [];
+  globalThis.fetch = async url => { polls.push(url); return json({ status: 'pending' }); };
+  await h.progressBackgroundGenerations();
+  assert.deepEqual(polls, ['/api/higgsfield/status/' + genjutsuId]);
+});
+
+for (const [id, endpoint, type, status] of [
+  [soulId, soulEndpoint, 'imageGenNode', 'completed'],
+  [genjutsuId, genjutsuEndpoint, 'referenceVideoNode', 'failed'],
+]) {
+  test(`${endpoint} terminal results recover by generation UUID without a saved run or Fal ID`, async () => {
+    const image = type === 'imageGenNode';
+    const flow = flowRecord({ status: 'processing', ...(image
+      ? { pendingRequests: [{ requestId: id, endpoint, slotIndex: 0 }], numImages: 1 }
+      : { pendingRequestId: id, pendingEndpoint: endpoint }) });
+    flow.flow_data.nodes[0].type = type;
+    const generation = mcpRow(id, { status, media_url: image ? 'gcs:portrait.jpg' : '', error_message: image ? null : 'Rejected' });
+    const route = pendingRoute(database({ flows: [flow], generations: [
+      generation, { ...generation, user_id: 'other' }, { ...generation, source_type: 'chat' },
+    ] }));
+    const result = await (await route.GET()).json();
+    assert.equal(result.generations.length, 1);
+    assert.equal(result.generations[0].requestId, id);
+    assert.equal(result.generations[0].endpoint, endpoint);
+    const h = harness(null), saves = [], requests = [];
+    globalThis.fetch = async (url, options) => {
+      if (options.method === 'PATCH') { saves.push(JSON.parse(options.body)); return json({}); }
+      requests.push(url);
+      return json(result);
+    };
+    await h.recoverBackgroundGenerations();
+    assert.deepEqual(requests, ['/api/generations/pending']);
+    assert.deepEqual(saves[0].requestIds, [id]);
+    assert.deepEqual(saves[0].data.resolvedRequestIds, [id]);
+    assert.equal(saves[0].data.status, image ? 'completed' : 'error');
+    if (image) assert.deepEqual(saves[0].data.generatedImages, ['gcs:portrait.jpg']);
+    else assert.equal(saves[0].data.errorMessage, 'Rejected');
+    assert.deepEqual(h.state().jobs, {});
+  });
+}
+
+for (const [id, endpoint, type] of [
+  [soulId, soulEndpoint, 'imageGenNode'],
+  [genjutsuId, genjutsuEndpoint, 'referenceVideoNode'],
+]) {
+  test(`${endpoint} resumes the exact attempt, retries auth loss and respects the provider's poll interval`, async () => {
+    const flow = flowRecord({ status: 'processing', generationRunId: 'run', numImages: 1 });
+    flow.flow_data.nodes[0].type = type;
+    const generation = mcpRow(id);
+    generation.parameters.generationRunId = 'run';
+    const result = await (await pendingRoute(database({ flows: [flow], generations: [generation] })).GET()).json();
+    const h = harness(null), saves = [], polls = [];
+    const node = () => h.state().jobs['flow:node'];
+    const answers = [
+      json({ status: 'failed', error: 'Reconnect your account.' }, 401),
+      json({ error: 'Temporarily unavailable' }, 503),
+      json({ status: 'pending', pollAfter: 17 }),
+      json({ status: 'completed', mediaUrls: ['gcs:output'], videoMetadata: { generationId: id, endpoint } }),
+    ];
+    globalThis.fetch = async (url, options) => {
+      if (url === '/api/generations/pending') return json(result);
+      if (options.method === 'PATCH') { saves.push(JSON.parse(options.body)); return json({}); }
+      polls.push(url);
+      return answers.shift();
+    };
+    await h.recoverBackgroundGenerations();
+    assert.equal(node().requests.length, 1);
+    for (let i = 0; i < 2; i++) {
+      await h.progressBackgroundGenerations();
+      assert.equal(node().phase, 'checking');
+      assert.equal(node().requests[0].status, 'pending');
+      assert.deepEqual(node().failedSlots, []);
+      assert.deepEqual(saves, []);
+      h.state().patchRequest('flow:node', id, { nextPollAt: 0 });
+    }
+    const now = Date.now();
+    await h.progressBackgroundGenerations();
+    assert.equal(node().phase, 'processing');
+    assert.ok(node().requests[0].nextPollAt >= now + 17_000);
+    await h.recoverBackgroundGenerations();
+    await h.progressBackgroundGenerations();
+    assert.equal(polls.length, 3);
+    h.state().patchRequest('flow:node', id, { nextPollAt: 0 });
+    await h.progressBackgroundGenerations();
+    assert.deepEqual(polls, Array(4).fill('/api/higgsfield/status/' + id));
+    assert.equal(node(), undefined);
+    assert.equal(saves[0].data.status, 'completed');
+    if (type === 'imageGenNode') assert.deepEqual(saves[0].data.generatedImages, ['gcs:output']);
+    else assert.equal(saves[0].data.videoHistoryMetadata[0].generationId, id);
+  });
+}
+
+test('Higgsfield batch submissions delay their first poll and preserve all slots without Fal IDs', async () => {
+  const h = harness(null), calls = [];
+  const ids = [soulId, '00000000-0000-8000-a000-000000000003'];
+  globalThis.fetch = async (url, options) => {
+    calls.push(url);
+    const { slotIndex } = JSON.parse(options.body);
+    return json({ requests: [{ requestId: ids[slotIndex], endpoint: soulEndpoint, pollAfter: 9 }] });
+  };
+  const before = Date.now();
+  await h.startTrackedImageGeneration({ flowId: 'flow', flowTitle: 'Flow', nodeId: 'node', data: {},
+    endpoint: '/api/higgsfield/generate', slotCount: 2, payload: {} });
+  const active = h.state().jobs['flow:node'];
+  assert.deepEqual(calls, ['/api/higgsfield/generate', '/api/higgsfield/generate']);
+  assert.deepEqual(active.requests.map(r => r.requestId), ids);
+  assert.ok(active.requests.every(r => r.nextPollAt >= before + 9000));
+});
+
+test('chat uses the Higgsfield generation UUID and retains pending deadlines across unrelated store updates', async () => {
+  const original = { fetch: globalThis.fetch, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
+  const generation = { ...mcpRow(soulId), source_type: 'chat' };
+  const updates = [], gallery = [], urls = [], timers = new Map();
+  const store = { generations: { [soulId]: generation }, addGeneration: item => updates.push(item) };
+  const useChatStore = Object.assign(selector => selector(store), { getState: () => store });
+  const deadlines = { current: new Map() };
+  let cleanup, timerId = 0;
+  const query = { select() { return this; }, eq() { return this; }, abortSignal() { return this; },
+    single: async () => ({ data: { ...generation, status: 'completed', media_url: 'gcs:output' } }) };
+  const answers = [json({ status: 'failed' }, 403), json({ status: 'pending', pollAfter: 18 }), json({ status: 'completed' })];
+  try {
+    globalThis.fetch = async url => { urls.push(url); return answers.shift(); };
+    globalThis.setTimeout = (callback, delay) => { timers.set(++timerId, { callback, delay }); return timerId; };
+    globalThis.clearTimeout = id => timers.delete(id);
+    const tick = async () => {
+      assert.equal(timers.size, 1);
+      const [id, timer] = [...timers][0];
+      timers.delete(id);
+      timer.callback();
+      await new Promise(resolve => setImmediate(resolve));
+    };
+    const { useChatGenerationPolling } = load('src/lib/useChatGenerationPolling.ts', {
+      react: { useEffect: effect => { cleanup = effect(); }, useRef: () => deadlines },
+      '@/lib/stores/chatStore': { useChatStore },
+      '@/lib/stores/galleryStore': { useGalleryStore: { getState: () => ({ addGeneration: item => gallery.push(item) }) } },
+      '@/lib/supabase/client': { createClient: () => ({ from: () => query }) },
+    });
+    useChatGenerationPolling();
+    assert.equal([...timers.values()][0].delay, 5000);
+    await tick();
+    assert.equal([...timers.values()][0].delay, 30_000);
+    assert.deepEqual(updates, []);
+    await tick();
+    assert.equal([...timers.values()][0].delay, 18_000);
+    cleanup();
+    useChatGenerationPolling();
+    assert.ok([...timers.values()][0].delay > 16_000);
+    await tick();
+    assert.deepEqual(urls, Array(3).fill('/api/higgsfield/status/' + soulId));
+    assert.deepEqual(gallery, updates);
+    assert.equal(updates[0].status, 'completed');
+    assert.equal(timers.size, 0);
+  } finally {
+    cleanup?.();
+    Object.assign(globalThis, original);
+  }
+});
+
+for (const [id, type] of [[soulId, 'imageGenNode'], [genjutsuId, 'referenceVideoNode']]) {
+  test(`${type} restores an accepted Higgsfield request after losing the submission response without resubmitting`, async () => {
+    const h = harness(null), calls = [];
+    const generation = mcpRow(id);
+    const flow = flowRecord({ status: 'processing', numImages: 1 });
+    flow.flow_data.nodes[0].type = type;
+    const pending = pendingRoute(database({ flows: [flow], generations: [generation] }));
+    globalThis.fetch = async (url, options) => {
+      calls.push(url);
+      if (url === '/api/higgsfield/generate') {
+        const { generationRunId } = JSON.parse(options.body);
+        flow.flow_data.nodes[0].data.generationRunId = generationRunId;
+        generation.parameters.generationRunId = generationRunId;
+        throw new Error('Lost response');
+      }
+      if (url === '/api/generations/pending') return pending.POST(bodyRequest(JSON.parse(options.body)));
+      return json({ status: 'pending', pollAfter: 5 });
+    };
+    const input = { flowId: 'flow', flowTitle: 'Flow', nodeId: 'node', data: {}, payload: {} };
+    if (type === 'imageGenNode') await h.startTrackedImageGeneration({ ...input, slotCount: 1, endpoint: '/api/higgsfield/generate' });
+    else await h.startTrackedVideoGeneration({ ...input, nodeType: type, endpoint: genjutsuEndpoint, submissionUrl: '/api/higgsfield/generate' });
+    assert.deepEqual(calls, ['/api/higgsfield/generate', '/api/generations/pending', '/api/higgsfield/status/' + id]);
+    const active = h.state().jobs['flow:node'];
+    assert.deepEqual(active.failedSlots, []);
+    assert.equal(active.requests[0].requestId, id);
+    assert.equal(active.phase, 'processing');
   });
 }

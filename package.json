@@ -8,14 +8,18 @@
     "build:media-job": "node scripts/build-media-job.mjs",
     "test:cloud-run": "node --test scripts/cloud-run-media.test.mjs",
     "test:canvas-history": "node --test scripts/canvas-history.test.mjs",
+    "test:higgsfield": "node --test scripts/higgsfield*.test.mjs scripts/chat-video.test.mjs scripts/veo-video.test.mjs scripts/generation-recovery.test.mjs",
     "start": "node ./node_modules/next/dist/bin/next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "setup-gcs-cors": "node --env-file=.env.local scripts/setup-gcs-cors.mjs",
     "test:music": "node --test scripts/music-generation.test.mjs scripts/audio-sessions.test.mjs scripts/generation-recovery.test.mjs",
+    "test:narration": "node --test scripts/narration*.test.mjs scripts/audio-sessions.test.mjs scripts/music-generation.test.mjs",
     "test:clients": "node --test scripts/flow-clients.test.mjs scripts/admin-spending.test.mjs",
     "test:billing": "node --test scripts/fal-pricing.test.mjs scripts/admin-spending.test.mjs && python3 -B scripts/reconcile-fal-billing.test.py",
-    "test:budget": "node --test scripts/daily-budget.test.mjs"
+    "test:budget": "node --test scripts/daily-budget.test.mjs",
+    "test:mcp": "node --test scripts/mcp-*.test.mjs",
+    "test:mcp:browser": "node --test scripts/browser/mcp-oauth.test.mjs"
   },
   "dependencies": {
     "@fal-ai/client": "^1.10.1",
@@ -24,6 +28,8 @@
     "@google-cloud/storage": "^7.19.0",
     "@google/genai": "^2.0.0",
     "@lobehub/icons": "^5.10.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@modelcontextprotocol/server": "^2.5.0",
     "@supabase/ssr": "^0.10.3",
     "@supabase/supabase-js": "^2.105.4",
     "@xyflow/react": "^12.10.2",
@@ -40,6 +46,7 @@
     "sharp": "^0.33.0",
     "tailwind-merge": "^3.5.0",
     "three": "^0.185.1",
+    "zod": "^4.6.7",
     "zustand": "^5.0.13"
   },
   "devDependencies": {

@@ -2,6 +2,7 @@ import type { Edge, Node } from '@xyflow/react';
 import type {
   ImageGenNodeData,
   MusicGenNodeData,
+  NarrationNodeData,
   ImageInputNodeData,
   MediaInputNodeData,
   ModifyNodeData,
@@ -33,6 +34,7 @@ const STATIC_MEDIA_SOURCE_HANDLES: Partial<
 > = {
   imageInputNode: { image: 'image' },
   musicGenNode: { audio: 'audio' },
+  narrationNode: { audio: 'audio' },
   imageGenNode: { image: 'image_0' },
   videoGenNode: { video: 'video' },
   referenceVideoNode: { video: 'video' },
@@ -98,7 +100,10 @@ export function getNodeMediaUrls(
   mediaType: CanvasMediaType,
   sourceHandle?: string | null,
 ): string[] {
-  if (mediaType === 'audio') return node.type === 'musicGenNode' ? (node.data as MusicGenNodeData).generatedAudios ?? [] : [];
+  if (mediaType === 'audio') {
+    if (node.type === 'narrationNode') return (node.data as NarrationNodeData).generatedAudios?.slice(0, 1) ?? [];
+    return node.type === 'musicGenNode' ? (node.data as MusicGenNodeData).generatedAudios ?? [] : [];
+  }
   if (mediaType === 'image') {
     switch (node.type) {
       case 'imageInputNode': {

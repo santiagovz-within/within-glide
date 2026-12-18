@@ -4,10 +4,7 @@ import { AlertCircle, Check } from 'lucide-react';
 import { cn } from '@/lib/utils/cn';
 import glassStyles from './ImageGenerationGlass.module.css';
 
-/**
- * Fills a generation thumbnail with the reason FAL rejected it — the same
- * sentence the FAL dashboard shows, e.g. "Output audio has sensitive content".
- */
+/** A saved error may belong to a different provider than the currently selected model. */
 export function GenerationFailureOverlay({
   message,
   requestId,
@@ -28,15 +25,15 @@ export function GenerationFailureOverlay({
         className="text-xs leading-snug"
         style={{ color: 'rgba(255,255,255,0.6)', fontSize: 10, wordBreak: 'break-word' }}
       >
-        {message ?? 'FAL did not report a reason for this failure.'}
+        {message ?? 'The provider did not report a reason for this failure.'}
       </p>
       {requestId && (
         <p
           className="select-text"
           style={{ color: 'var(--color-white-subtle)', fontSize: 9, wordBreak: 'break-all' }}
-          title="Search this request ID in the FAL dashboard to see the full log"
+          title="Include this ID when reporting a problem with the generation"
         >
-          FAL request {requestId}
+          Request ID {requestId}
         </p>
       )}
     </div>

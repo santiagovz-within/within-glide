@@ -57,6 +57,7 @@ export function GenerationModal<T extends GenerationDetails>({
   const editable = !!generation.id && generation.media_type === 'image' && generation.status === 'completed';
   const {outputUrl} = useMediaImageEditor(editable ? {generationId:generation.id!}:undefined,generation.media_url);
   const isVideo = generation.media_type === 'video';
+  const modelName = generation.model === 'elevenlabs-narration' ? 'ElevenLabs Narration' : generation.model;
   const [expanded, setExpanded] = useState(false);
   const [mediaUrl, setMediaUrl] = useState('');
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -82,7 +83,7 @@ export function GenerationModal<T extends GenerationDetails>({
   const falCost = formatFalCostUsd(getFalCostUsd(generation));
 
   const details = [
-    ...(generation.model ? [{ label: 'Model', value: generation.model }] : []),
+    ...(generation.model ? [{ label: 'Model', value: modelName }] : []),
     { label: 'Type',   value: generation.media_type },
     ...(generation.created_at ? [{ label: 'Date', value: formatDate(generation.created_at) }] : []),
     ...(falCost ? [{ label: 'Final cost', value: falCost, icon: '$' }] : []),
@@ -124,7 +125,7 @@ export function GenerationModal<T extends GenerationDetails>({
         className="flex-1 flex items-center justify-center min-w-0 min-h-0 p-4 sm:p-10"
         onClick={(e) => e.stopPropagation()}
       >
-        {mediaUrl && (generation.media_type === 'audio' ? <div className="w-full max-w-xl"><AudioTrack url={mediaUrl} /></div> : isVideo ? (
+        {mediaUrl && (generation.media_type === 'audio' ? <div className="w-full max-w-xl"><AudioTrack url={mediaUrl} label={generation.model === 'elevenlabs-narration' ? 'Narration' : 'Music track'} /></div> : isVideo ? (
           <video
             src={mediaUrl}
             controls
@@ -174,7 +175,7 @@ export function GenerationModal<T extends GenerationDetails>({
           {/* Model + date */}
           <div>
             <h2 className="text-lg font-semibold leading-tight" style={{ color: 'var(--color-white)' }}>
-              {generation.model ?? (isVideo ? 'Video' : 'Image')}
+              {modelName ?? (isVideo ? 'Video' : 'Image')}
             </h2>
             {generation.created_at && <p className="text-sm mt-1" style={{ color: 'var(--color-white-muted)' }}>
               {formatDate(generation.created_at)}

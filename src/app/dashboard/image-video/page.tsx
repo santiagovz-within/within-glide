@@ -4,6 +4,7 @@ import { resolveMediaEditorReferences } from '@/lib/useMediaImageEditor';
 import { budgetFetch as fetch } from '@/lib/budgetClient';
 
 import { useEffect, useLayoutEffect, useCallback, useState, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useChatStore } from '@/lib/stores/chatStore';
 import { useGalleryStore } from '@/lib/stores/galleryStore';
 import { createClient } from '@/lib/supabase/client';
@@ -13,12 +14,14 @@ import { GenerationGrid } from '@/components/chat/GenerationGrid';
 import { GenerationModal } from '@/components/chat/GenerationModal';
 import { Images } from 'lucide-react';
 import styles from '@/components/chat/ImageVideo.module.css';
-import { MODELS } from '@/lib/api/models';
+import { getGenerationEndpoint } from '@/lib/api/models';
 import { buildChatGenerationRequest } from '@/lib/chatGeneration';
 import { useChatGenerationPolling } from '@/lib/useChatGenerationPolling';
 import { ChatDraftActions } from '@/components/chat/ChatDraftActions';
 import type { SeedanceCompletionResolution } from '@/lib/seedanceDraft';
-import type { ChatSession, ChatMessage, Generation } from '@/types';
+import type { ChatSession, ChatMessage, ChatSettings, Generation } from '@/types';
+
+const CharacterDialog = dynamic(() => import('@/components/chat/CharacterDialog'));
 
 export default function ImageVideoPage() {
   const {
@@ -27,7 +30,7 @@ export default function ImageVideoPage() {
     messages, setMessages, addMessage,
     generations, addGeneration,
     prompt, referenceImages,
-    settings, mode,
+    mode, settings,
     isGenerating, setIsGenerating,
     updateSession, removeGeneration,
   } = useChatStore();
@@ -37,6 +40,8 @@ export default function ImageVideoPage() {
   const submittingGeneration = useRef(false);
   useChatGenerationPolling();
   const [toast, setToast] = useState('');
+  const [characterDialog, setCharacterDialog] = useState<string | null>(null);
+  const openingCharacter = useRef(false);
   const [itemsPerRow, setItemsPerRow] = useState(4);
   const feedRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
@@ -119,6 +124,20 @@ export default function ImageVideoPage() {
     return null;
   }
 
+  async function openCharacter() {
+    if (openingCharacter.current) return;
+    openingCharacter.current = true;
+    try {
+      const sessionId = activeSessionId ?? await createNewSession();
+      if (!sessionId) throw new Error();
+      setCharacterDialog(sessionId);
+    } catch {
+      setToast('Could not open a chat for character training.');
+    } finally {
+      openingCharacter.current = false;
+    }
+  }
+
   function handleCopyPrompt(text: string) {
     navigator.clipboard.writeText(text).then(() => {
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
@@ -140,7 +159,7 @@ export default function ImageVideoPage() {
     }
   }
 
-  async function handleGenerate() {
+  async function handleGenerate(settings: ChatSettings) {
     if (!prompt.trim() || isGenerating || submittingGeneration.current) return;
     submittingGeneration.current = true;
     setIsGenerating(true);
@@ -189,9 +208,7 @@ export default function ImageVideoPage() {
         }).catch(() => {});
       }
 
-      const modelConfig = MODELS[settings.model];
-      const isGoogleImageModel = mode === 'image' && modelConfig?.provider === 'google';
-      const endpoint = isGoogleImageModel ? '/api/google/generate' : '/api/fal/generate';
+      const endpoint = getGenerationEndpoint(settings.model);
       const count = mode === 'image' ? settings.numGenerations : 1;
 
       const generationIds: string[] = [];
@@ -303,7 +320,13 @@ export default function ImageVideoPage() {
             <div className={styles.empty}><Images size={24} /><span>{isGenerating ? 'Generating...' : 'No generations yet'}</span></div>
           )}
         </div>
-        <div ref={dockRef} className={styles.dock}><ChatInput onSubmit={handleGenerate} /></div>
+        <div ref={dockRef} className={styles.dock}>
+          {activeSessionId && mode === 'image' && settings.model === 'higgsfield-soul-2' && (
+            <CharacterDialog key={activeSessionId} sessionId={activeSessionId} open={characterDialog === activeSessionId}
+              onOpen={openCharacter} onClose={() => setCharacterDialog(null)} />
+          )}
+          <ChatInput onSubmit={handleGenerate} onCreateCharacter={openCharacter} />
+        </div>
       </div>
       {selectedGen && (
         <GenerationModal key={selectedGen.id} generation={generations[selectedGen.id] ?? selectedGen}

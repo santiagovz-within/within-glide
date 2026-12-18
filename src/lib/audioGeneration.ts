@@ -11,7 +11,7 @@ export async function loadRecordingSessions(): Promise<ChatSession[]> {
   const supabase = createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('Sign in to view recording sessions.');
-  const { data, error } = await supabase.from('chat_sessions').select('*')
+  const { data, error } = await supabase.from('chat_sessions').select('id, user_id, kind, title, created_at, updated_at, thumbnail_url')
     .eq('user_id', user.id).eq('kind', 'audio').order('updated_at', { ascending: false });
   if (error) throw new Error('Could not load recording sessions. Please try again.');
   return (data ?? []) as ChatSession[];
@@ -88,6 +88,15 @@ export async function recoverAudioGenerations() {
   useAudioStore.getState().mergeGenerations((data ?? []) as Generation[]);
 }
 
+// Takes have an independent lifecycle from a canvas node's assembled output.
+// Keep copying finished audio to durable storage even after the editor closes.
+export async function recoverCanvasNarrations() {
+  const { data, error } = await createClient().from('generations').select('*')
+    .eq('source_type', 'canvas').eq('media_type', 'audio').eq('parameters->>operation', 'narration-take')
+    .eq('status', 'processing');
+  if (!error) useAudioStore.getState().mergeGenerations((data ?? []) as Generation[]);
+}
+
 const polling = new Set<string>();
 export async function pollAudioGeneration(generation: Generation) {
   const requestId = generation.fal_request_id;
@@ -101,7 +110,7 @@ export async function pollAudioGeneration(generation: Generation) {
     const { data, error } = await createClient().from('generations').select('*').eq('id', generation.id).single();
     if (error || !data) return;
     useAudioStore.getState().mergeGenerations([data as Generation]);
-    if (data.status === 'completed') {
+    if (data.status === 'completed' && data.parameters?.operation !== 'narration-take') {
       const gallery = useGalleryStore.getState();
       gallery.setGenerations([data as Generation, ...gallery.generations.filter(item => item.id !== data.id)]);
     }

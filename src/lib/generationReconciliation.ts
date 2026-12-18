@@ -6,6 +6,11 @@ const GENERATION_KEYS = [
 ] as const;
 
 type Data = Record<string, unknown>;
+
+/** External graph edits need a separate revision from ordinary generation updates. */
+export function mcpGraphRevision(flow: { _mcp?: { graph_revision?: string } }): string | null {
+  return typeof flow._mcp?.graph_revision === 'string' ? flow._mcp.graph_revision : null;
+}
 export function generationRequestIds(data: Data): string[] {
   const requests = Array.isArray(data.pendingRequests) ? data.pendingRequests : [];
   return [...new Set([

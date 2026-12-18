@@ -25,6 +25,7 @@ import type { ImageGenNodeData } from '@/types';
 import {
   IMAGE_MODELS,
   FAL_MODELS,
+  getGenerationEndpoint,
   getImageReferenceLimit,
   getPromptReferenceStyle,
   supportsMultipleImageReferences,
@@ -32,6 +33,10 @@ import {
 } from '@/lib/api/models';
 import { ModelSelect } from './ModelSelect';
 import { NodeSelect } from './NodeSelect';
+import { HiggsfieldCredits } from './HiggsfieldCredits';
+import { HiggsfieldPresetSelect } from './HiggsfieldPresetSelect';
+import { useHiggsfieldOptions } from '@/lib/useHiggsfieldOptions';
+import { getSoulSelection } from '@/lib/higgsfield/soulSelection';
 import { PromptEditor } from './PromptEditor';
 import { compilePromptForModel, findBrokenTags, getTaggableInputs, syncTagsWithText } from '@/lib/promptTags';
 import { ASPECT_RATIOS } from '@/lib/utils/constants';
@@ -101,6 +106,9 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
   const selectedModel = currentImageModel(data.model);
   const isGptImage26 = selectedModel === 'gpt-image-2-6';
   const isNanoBanana3 = selectedModel === 'nano-banana-3';
+  const isSoul = selectedModel === 'higgsfield-soul-2';
+  const gcsOnly = currentFlow?.is_gcs_only ?? false;
+  const higgsfield = useHiggsfieldOptions(isSoul && !readOnly && !gcsOnly);
   const outputFormat = normalizeImageFormat(selectedModel, data.outputFormat);
   const isGif = isGptImage26 && outputFormat === 'gif';
   const modelConfig = IMAGE_MODELS.find((m) => m.id === selectedModel);
@@ -133,9 +141,13 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
   const connectedCount = connectedReferenceHandles.size;
   const hasPendingInputs = taggableInputs.some(input => !input.url);
 
-  const hasEditVariant = !!falConfig && 'editEndpoint' in falConfig;
+  const hasEditVariant = isSoul || (!!falConfig && 'editEndpoint' in falConfig);
   const connectedImageCount = taggableInputs.length;
   const hasImageInput = connectedImageCount > 0;
+  const showCharacterPicker = isSoul && !readOnly && !gcsOnly && !hasImageInput && higgsfield.connected;
+  const { styles: soulStyles, characters: soulCharacters, styleId, characterId, missing } =
+    getSoulSelection(isSoul && !gcsOnly && !hasImageInput, higgsfield, data);
+  const soulUnavailable = isSoul && (gcsOnly || !higgsfield.connected || higgsfield.loading || !!higgsfield.error || !!missing || !data.prompt?.trim());
   const isEditMode = hasEditVariant && hasImageInput;
   const requestedImageCount = Math.min(4, Math.max(1, Math.round(data.numImages)));
   const pricingEndpoint = isNanoBanana3 && outputFormat === 'svg' ? NANO_BANANA_SVG_ENDPOINT : falConfig
@@ -155,7 +167,7 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
   useLayoutEffect(() => {
     if (!isMultiImageModel || !rowsListRef.current) return;
     setRowsStartTop(rowsListRef.current.offsetTop);
-  }, [isMultiImageModel, portCount, data.generatedImages?.length, data.status, isGptImage26, isNanoBanana3, isGif, outputFormat]);
+  }, [isMultiImageModel, portCount, data.generatedImages?.length, data.status, isGptImage26, isNanoBanana3, isGif, outputFormat, soulStyles.length, soulCharacters.length, showCharacterPicker, tagError]);
 
   function updateData(updates: Partial<ImageGenNodeData>) {
     document.dispatchEvent(new CustomEvent('node:update', {
@@ -170,6 +182,11 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
 
   function handleModelChange(newModel: string) {
     const newModelConfig = IMAGE_MODELS.find((model) => model.id === newModel);
+    if (newModel === 'higgsfield-soul-2' && taggableInputs.some(input => input.portIndex > 0)) {
+      setTagError('Soul 2 accepts one reference. Keep only the first image input before switching.');
+      return;
+    }
+    setTagError(null);
     const nextAspectRatio = newModelConfig?.supportedAspectRatios.includes(data.aspectRatio)
       ? data.aspectRatio
       : newModelConfig?.supportedAspectRatios[0] ?? data.aspectRatio;
@@ -215,7 +232,7 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
   }
 
   function handleGenerate() {
-    if (isGenerating || restoringPrompt || !currentFlow) return;
+    if (isGenerating || restoringPrompt || !currentFlow || soulUnavailable) return;
 
     if (hasPendingInputs) {
       setTagError('A connected image is still uploading or has no media. Wait for it before generating.');
@@ -234,9 +251,9 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
     setTagError(null);
 
     const slotCount = requestedImageCount;
-    const endpoint = modelConfig?.provider === 'google' ? '/api/google/generate' : '/api/fal/generate';
+    const endpoint = getGenerationEndpoint(selectedModel);
     const inputImageUrls = (data.inputImageUrls ?? []).filter(Boolean);
-    if (endpoint === '/api/fal/generate') {
+    if (modelConfig?.provider !== 'google') {
       useFlowStore.getState().consumeGcsOnlyEligibility();
     }
 
@@ -252,6 +269,8 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
     const payload = {
       model: selectedModel,
       ...(isGptImage26 || isNanoBanana3 ? { outputFormat } : {}),
+      ...(styleId && !inputImageUrls.length ? { higgsfieldStyleId: styleId } : {}),
+      ...(characterId && !inputImageUrls.length ? { higgsfieldSoulId: characterId } : {}),
       prompt: compiledPrompt,
       aspectRatio: selectedAspectRatio,
       resolution: selectedResolution,
@@ -362,15 +381,17 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
 
   useLayoutEffect(() => {
     updateNodeInternals(id);
-  }, [id, outputCount, outputTops, hasLegacyOutput, updateNodeInternals, isGptImage26, isNanoBanana3, isGif, outputFormat]);
+  }, [id, outputCount, outputTops, hasLegacyOutput, updateNodeInternals, isGptImage26, isNanoBanana3, isGif, outputFormat, soulStyles.length, soulCharacters.length, showCharacterPicker, rowsStartTop]);
 
   const footer = (
     <div className={glassStyles.footerStack}>
       {(restoringPrompt || promptHistoryError) && <p className={glassStyles.microLabel} role="status">{restoringPrompt ? 'Restoring prompt…' : promptHistoryError}</p>}
       {hasPendingInputs && <p className={glassStyles.microLabel}>Waiting for connected image uploads</p>}
+      {isSoul && !readOnly && <HiggsfieldCredits options={higgsfield} gcsOnly={gcsOnly}
+        missingSelection={missing && { label: missing.label, clear: () => updateData(missing.reset) }} />}
       <button
         onClick={handleGenerate}
-        disabled={isGenerating || restoringPrompt || hasFailure || hasPendingInputs || (data.status === 'processing' && hasPendingRequests)}
+        disabled={isGenerating || restoringPrompt || hasFailure || hasPendingInputs || soulUnavailable || (data.status === 'processing' && hasPendingRequests)}
         title={hasFailure ? 'Change the prompt or inputs, then confirm below to regenerate' : undefined}
         className={cn(
           glassStyles.glassSurface,
@@ -558,6 +579,7 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
       {/* ── Aspect ratio + resolution ─────────────────────────── */}
       <div className={glassStyles.selectRow}>
         <NodeSelect
+          label="Aspect ratio"
           options={aspectOptions}
           value={selectedAspectRatio}
           onChange={(v) => updateData({ aspectRatio: v })}
@@ -566,6 +588,7 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
           appearance="imageGenerationGlass"
         />
         <NodeSelect
+          label="Resolution"
           options={isGif ? [gifResolution] : resolutionOptions}
           value={isGif ? gifResolution : selectedResolution}
           onChange={(v) => updateData({ resolution: v })}
@@ -575,6 +598,22 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
           locked={isGif || resolutionOptions.length === 1}
         />
       </div>
+
+      {soulStyles.length > 0 && (
+        <div className={glassStyles.sliderSection}>
+          <label className={glassStyles.microLabel}>Soul style</label>
+          <HiggsfieldPresetSelect presets={soulStyles} label="Soul style" noneLabel="No style preset"
+            value={styleId} onChange={higgsfieldStyleId => updateData({ higgsfieldStyleId })} />
+        </div>
+      )}
+      {showCharacterPicker && (
+        <div className={glassStyles.sliderSection}>
+          <label className={glassStyles.microLabel}>Soul character</label>
+          <HiggsfieldPresetSelect kind="character" presets={soulCharacters} label="Soul character" noneLabel="No character"
+            onCreate={() => document.dispatchEvent(new CustomEvent('node:add-create-character', { detail: { targetNodeId: id } }))}
+            value={characterId} onChange={higgsfieldSoulId => updateData({ higgsfieldSoulId })} />
+        </div>
+      )}
 
       {(isGptImage26 || isNanoBanana3) && (
         <div className={glassStyles.sliderSection}>
@@ -660,7 +699,7 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
       {isMultiImageModel && (
         <div className={glassStyles.referenceSection}>
           <label className={glassStyles.microLabel}>
-            {usesStyleReference ? 'Style Reference' : 'Reference Images'}
+            {usesStyleReference ? 'Style Reference' : maxReferenceImages === 1 ? 'Reference Image' : 'Reference Images'}
             {connectedCount > 0 ? ` ( ${connectedCount} / ${maxReferenceImages} )` : ''}
           </label>
           <div ref={rowsListRef} className={glassStyles.connectorRows}>

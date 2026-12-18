@@ -13,6 +13,7 @@ interface NodeSelectProps {
   onChange: (value: string) => void;
   leadingIcon?: React.ReactNode;
   optionIcon?: (option: string) => React.ReactNode;
+  optionLabel?: (option: string) => React.ReactNode;
   appearance?: 'default' | 'imageGenerationGlass';
   standalone?: boolean;
   size?: 'default' | 'large';
@@ -53,7 +54,7 @@ function CanvasNodeSelect(props: NodeSelectProps) {
 }
 
 function NodeSelectControl({
-  options, value, onChange, leadingIcon, optionIcon,
+  options, value, onChange, leadingIcon, optionIcon, optionLabel,
   appearance = 'imageGenerationGlass', locked = false,
   placement = 'bottom', label, size = 'default', reactFlowStore,
 }: NodeSelectProps & { reactFlowStore?: ReturnType<typeof useStoreApi> }) {
@@ -132,7 +133,7 @@ function NodeSelectControl({
           className={cn(isImageGenerationGlass && glassStyles.selectValue)}
           style={isImageGenerationGlass ? undefined : { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
         >
-          {value}
+          {optionLabel?.(value) ?? value}
         </span>
       </span>
       {locked ? (
@@ -185,7 +186,7 @@ function NodeSelectControl({
       onClick={() => { onChange(opt); setOpen(false); triggerRef.current?.focus(); }}
     >
       {optionIcon?.(opt)}
-      {opt}
+      {optionLabel?.(opt) ?? opt}
     </button>
   ));
 

@@ -28,10 +28,11 @@ const layerize = load('src/lib/layerize.ts');
 const model = models.MODELS['seedream-5'];
 const config = models.FAL_MODELS['seedream-5'];
 
-test('Seedream 5 Pro keeps saved flow IDs and appears immediately above Nano Banana 2', () => {
+test('Seedream 5 Pro keeps saved flow IDs and precedes Soul 2 and Nano Banana 2', () => {
   assert.equal(model.name, 'Seedream 5 Pro');
   const index = models.IMAGE_MODELS.findIndex(option => option.id === 'seedream-5');
-  assert.equal(models.IMAGE_MODELS[index + 1].id, 'nano-banana-2');
+  assert.deepEqual(models.IMAGE_MODELS.slice(index, index + 3).map(option => option.id),
+    ['seedream-5', 'higgsfield-soul-2', 'nano-banana-2']);
   assert.equal(models.IMAGE_MODELS.filter(option => option.id === 'seedream-5').length, 1);
   assert.equal(models.getImageReferenceLimit('seedream-5'), 10);
   assert.deepEqual(models.getPromptReferenceStyle('seedream-5'), { kind: 'plain', template: 'Figure {n}' });

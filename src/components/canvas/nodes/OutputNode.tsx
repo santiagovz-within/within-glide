@@ -1,11 +1,11 @@
 'use client';
 
 import { Position, type NodeProps } from '@xyflow/react';
-import { Monitor, Image, Download } from 'lucide-react';
+import { Monitor, Image as ImageIcon, Download } from 'lucide-react';
 import { getNodeMediaUrls } from '../mediaOutputs';
 import { NodeWrapper } from './NodeWrapper';
-import { TypedHandle, PORT_COLORS } from './TypedHandle';
-import type { OutputNodeData, VideoGenNodeData } from '@/types';
+import { TypedHandle } from './TypedHandle';
+import type { OutputNodeData } from '@/types';
 import { downloadFromUrl } from '@/lib/utils/download';
 import { downloadGeneratedImage } from '@/lib/utils/imageDownload';
 import { useFlowStore } from '@/lib/stores/flowStore';
@@ -26,7 +26,7 @@ export function OutputNode({ data, selected, id }: NodeProps & { data: OutputNod
     return node ? getNodeMediaUrls(node, 'image', imageEdge?.sourceHandle)[0] : undefined;
   }
 
-  const videoUrl = vidSource ? (vidSource.data as VideoGenNodeData).videoUrl : undefined;
+  const videoUrl = vidSource ? getNodeMediaUrls(vidSource, 'video', videoEdge?.sourceHandle)[0] : undefined;
   const imageUrl = getImageUrl(imgSource);
   const mediaUrl = videoUrl ?? imageUrl ?? data.mediaUrl;
   const mediaType: 'image' | 'video' | undefined = videoUrl ? 'video' : imageUrl ? 'image' : data.mediaType;
@@ -98,7 +98,7 @@ export function OutputNode({ data, selected, id }: NodeProps & { data: OutputNod
         </div>
       ) : (
         <div className={glassStyles.emptyState} style={{ minHeight: 120 }}>
-          <Image size={24} className="opacity-20" style={{ color: '#fff' }} />
+          <ImageIcon size={24} className="opacity-20" style={{ color: '#fff' }} />
           Connect a node to preview output
         </div>
       )}

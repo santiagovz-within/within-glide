@@ -6,6 +6,7 @@ import { budgetFetch as fetch } from '@/lib/budgetClient';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Sparkles, Plus, Minus, ImagePlus, Image as ImageIcon, Video, X, AlertTriangle, Loader2, Timer, Maximize } from 'lucide-react';
 import { useChatStore } from '@/lib/stores/chatStore';
+import type { ChatSettings } from '@/types';
 import { FAL_MODELS, IMAGE_MODELS, VIDEO_MODELS, MODELS } from '@/lib/api/models';
 import { ACCEPTED_IMAGE_TYPES } from '@/lib/utils/constants';
 import type { ImageUploadProgress } from '@/lib/utils/imageUploadProgress';
@@ -17,6 +18,10 @@ import { formatFalCostEstimate } from '@/lib/falPricing';
 import { imageOutputFormats, imageFormatLabel, imageFormatFromLabel, normalizeImageFormat, NANO_BANANA_SVG_ENDPOINT } from '@/lib/imageOutputFormats';
 import { ExpensiveGenerationDialog } from '@/components/canvas/nodes/ExpensiveGenerationDialog';
 import { SeedanceDraftToggle } from '@/components/canvas/nodes/SeedanceDraftControls';
+import { useHiggsfieldOptions } from '@/lib/useHiggsfieldOptions';
+import { getSoulSelection } from '@/lib/higgsfield/soulSelection';
+import { HiggsfieldCredits } from '@/components/canvas/nodes/HiggsfieldCredits';
+import { HiggsfieldPresetSelect } from '@/components/canvas/nodes/HiggsfieldPresetSelect';
 
 import { ModelSelect } from '@/components/canvas/nodes/ModelSelect';
 import { NodeSelect } from '@/components/canvas/nodes/NodeSelect';
@@ -26,10 +31,11 @@ import glass from '@/components/canvas/nodes/ImageGenerationGlass.module.css';
 import styles from './ImageVideo.module.css';
 
 interface ChatInputProps {
-  onSubmit: () => void;
+  onSubmit: (settings: ChatSettings) => void;
+  onCreateCharacter?: () => void;
 }
 
-export function ChatInput({ onSubmit }: ChatInputProps) {
+export function ChatInput({ onSubmit, onCreateCharacter }: ChatInputProps) {
   const {
     activeSessionId, mode, setMode,
     prompt, setPrompt,
@@ -53,9 +59,15 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
 
   const models = mode === 'image' ? IMAGE_MODELS : VIDEO_MODELS;
   const currentModel = MODELS[settings.model];
+  const isSoul = mode === 'image' && settings.model === 'higgsfield-soul-2';
+  const higgsfield = useHiggsfieldOptions(isSoul);
   const video = getVideoGenerationSettings({ ...settings, startFrameUrl: referenceImages[0] });
   const isSeedance = mode === 'video' && ['seedance-2', 'seedance-2-5'].includes(settings.model);
-  const imageReferenceCount = Math.min(referenceImages.filter(Boolean).length, currentModel?.maxReferenceImages ?? 14);
+  const attachedImages = referenceImages.filter(Boolean).length;
+  const imageReferenceCount = Math.min(attachedImages, currentModel?.maxReferenceImages ?? 14);
+  const soulReferenceFull = isSoul && attachedImages >= 1;
+  const { styles: soulStyles, characters: soulCharacters, styleId, characterId, missing } =
+    getSoulSelection(isSoul && !attachedImages, higgsfield, settings);
   const [confirmingCost, setConfirmingCost] = useState(false);
   const estimatedCost = useFalCostEstimateValue(mode === 'video' ? {
     endpoint: video.endpoint, aspectRatio: settings.aspectRatio, resolution: video.resolution,
@@ -65,7 +77,9 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
     resolution: settings.resolution, prompt, referenceImageCount: imageReferenceCount, outputCount: settings.numGenerations,
   } : null);
   const validAspects = currentModel?.supportedAspectRatios ?? [];
-  const inputWarning = mode === 'video' && video.supportsEndFrame && referenceImages[1] && !referenceImages[0]
+  const inputWarning = isSoul && attachedImages > 1
+    ? 'Soul 2 accepts one reference image. Remove the extra images to continue.'
+    : mode === 'video' && video.supportsEndFrame && referenceImages[1] && !referenceImages[0]
     ? 'Add a start frame to use an end frame.' : undefined;
 
   // ── Shared upload pipeline: validate → direct upload → lossless preparation ──
@@ -85,6 +99,10 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
   // ── Image mode: multi-file reference images ──────────────────────────────────
   async function uploadImages(files: File[]) {
     if (!files.length) return;
+    if (isSoul && files.length + attachedImages > 1) {
+      setUploadError('Choose one reference image for Soul 2.');
+      return;
+    }
     setUploadError(null);
     setImgUploadingCount(c => c + files.length);
     await Promise.all(files.map(async (file) => {
@@ -152,13 +170,16 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
   }
 
   function handleModelChange(model: string) {
+    setUploadError(null);
     updateSettings({ model });
   }
 
   const isUploading = imgUploadingCount > 0 || videoUploadingSlots.size > 0;
   const emptyFrameSlots = ([0, 1] as const).filter(slot => (slot === 0 || video.supportsEndFrame) && !referenceImages[slot]);
-  const canDropFiles = !isUploading && (mode === 'image' || emptyFrameSlots.length > 0);
+  const canDropFiles = !isUploading && (mode === 'image' ? !soulReferenceFull : emptyFrameSlots.length > 0);
   const dropMessage = isUploading ? 'Wait for the current uploads to finish'
+    : soulReferenceFull ? 'Remove the current reference before adding another'
+    : isSoul ? 'Drop one reference image'
     : mode === 'image' ? 'Drop images to add references'
     : !emptyFrameSlots.length ? 'Remove a frame before adding another'
     : emptyFrameSlots.length === 2 ? 'Drop images for start and end frames'
@@ -183,11 +204,12 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
     if (files.length > emptyFrameSlots.length) setUploadError(`Only ${emptyFrameSlots.length} empty frame slot${emptyFrameSlots.length === 1 ? ' was' : 's were'} available. Extra files were not uploaded.`);
   }
 
-  const canGenerate = !!prompt.trim() && !isGenerating && !isUploading && !inputWarning;
+  const canGenerate = !!prompt.trim() && !isGenerating && !isUploading && !inputWarning
+    && (!isSoul || (higgsfield.connected && !higgsfield.loading && !higgsfield.error && !missing));
   function submit() {
     if (!canGenerate) return;
     if (isSeedance && estimatedCost !== null && estimatedCost > 8) setConfirmingCost(true);
-    else onSubmit();
+    else onSubmit(isSoul ? { ...settings, higgsfieldStyleId: styleId, higgsfieldSoulId: characterId } : settings);
   }
 
   useLayoutEffect(() => {
@@ -199,13 +221,19 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
     };
     resize();
     let width = textarea.clientWidth;
+    let frame: number | undefined;
     const observer = new ResizeObserver(() => {
       if (textarea.clientWidth === width) return;
       width = textarea.clientWidth;
-      resize();
+      // WebKit reports an observer loop if we resize the observed box here.
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(resize);
     });
     observer.observe(textarea);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }, [prompt]);
 
   return (
@@ -240,13 +268,13 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
         <button
           className={cn(glass.glassSurface, styles.iconButton)}
           onClick={() => mode === 'image' ? fileImageRef.current?.click() : fileStartRef.current?.click()}
-          disabled={isUploading}
-          title={mode === 'image' ? 'Add images (up to 100 MB and 8K each)' : 'Add start frame (up to 100 MB and 8K)'}
-          aria-label={mode === 'image' ? 'Add images' : 'Add start frame'}
+          disabled={isUploading || soulReferenceFull}
+          title={soulReferenceFull ? dropMessage : isSoul ? 'Add one reference image' : mode === 'image' ? 'Add images (up to 100 MB and 8K each)' : 'Add start frame (up to 100 MB and 8K)'}
+          aria-label={isSoul ? 'Add reference image' : mode === 'image' ? 'Add images' : 'Add start frame'}
         >
           {isUploading ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
         </button>
-        <input ref={fileImageRef} type="file" accept={Object.keys(ACCEPTED_IMAGE_TYPES).join(',')} multiple hidden onChange={handleImageFilesChange} />
+        <input ref={fileImageRef} type="file" accept={Object.keys(ACCEPTED_IMAGE_TYPES).join(',')} multiple={!isSoul} hidden onChange={handleImageFilesChange} />
         <textarea
           ref={textareaRef}
           rows={1}
@@ -319,6 +347,25 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
         </div>
       )}
       {inputWarning && <p className={styles.warning} role="status">{inputWarning}</p>}
+      {isSoul && (
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          {soulStyles.length > 0 && (
+            <div className="w-48 max-w-full">
+              <HiggsfieldPresetSelect standalone presets={soulStyles} label="Soul style" noneLabel="No style preset"
+                value={styleId} onChange={higgsfieldStyleId => updateSettings({ higgsfieldStyleId })} />
+            </div>
+          )}
+          {higgsfield.connected && !attachedImages && (soulCharacters.length > 0 || onCreateCharacter) && (
+            <div className="w-48 max-w-full">
+              <HiggsfieldPresetSelect standalone kind="character" presets={soulCharacters} label="Soul character" noneLabel="No character"
+                onCreate={onCreateCharacter}
+                value={characterId} onChange={higgsfieldSoulId => updateSettings({ higgsfieldSoulId })} />
+            </div>
+          )}
+          <HiggsfieldCredits options={higgsfield}
+            missingSelection={missing && { label: missing.label, clear: () => updateSettings(missing.reset) }} />
+        </div>
+      )}
       {uploadError && (
         <div className={styles.error} role="alert">
           <AlertTriangle size={14} /><span>{uploadError}</span>
@@ -372,7 +419,7 @@ export function ChatInput({ onSubmit }: ChatInputProps) {
         </div>
       </div>
       {confirmingCost && estimatedCost !== null && <ExpensiveGenerationDialog estimatedCostUsd={estimatedCost}
-        onCancel={() => setConfirmingCost(false)} onConfirm={() => { setConfirmingCost(false); if (canGenerate) onSubmit(); }} />}
+        onCancel={() => setConfirmingCost(false)} onConfirm={() => { setConfirmingCost(false); if (canGenerate) onSubmit(settings); }} />}
     </div>
   );
 }

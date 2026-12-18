@@ -97,8 +97,10 @@ export type NodeType =
   | 'imageInputNode'
   | 'imageToPromptNode'
   | 'imageGenNode'
+  | 'createCharacterNode'
   | 'videoGenNode'
   | 'musicGenNode'
+  | 'narrationNode'
   | 'referenceVideoNode'
   | 'videoInputNode'
   | 'videoUpscaleNode'
@@ -120,6 +122,8 @@ export interface FlowViewport {
 }
 
 export interface FlowData {
+  /** Server-owned connector metadata; canvas autosave must preserve it. */
+  _mcp?: { creation_hash?: string; graph_revision?: string };
   nodes: FlowNode[];
   edges: FlowEdge[];
   viewport: FlowViewport;
@@ -198,7 +202,25 @@ export interface GenerationPromptSnapshot {
   promptTags: PromptTag[];
 }
 
+export interface CreateCharacterNodeData extends Record<string, unknown> {
+  name: string;
+  photoUrls: string[];
+  status: NodeStatus;
+  trainingId?: string;
+  dismissedTrainingId?: string;
+  previousSoulId?: string;
+  trainingPhotos?: string[];
+  startedAt?: string;
+  soulId?: string;
+  previewUrl?: string;
+  errorMessage?: string;
+  targetNodeId?: string;
+  label?: string;
+}
+
 export interface ImageGenNodeData extends Record<string, unknown> {
+  higgsfieldStyleId?: string;
+  higgsfieldSoulId?: string;
   outputFormat?: import('@/lib/imageOutputFormats').ImageOutputFormat;
   model: string;
   aspectRatio: string;
@@ -242,6 +264,16 @@ export interface MusicGenNodeData extends Record<string, unknown> {
   pendingRequests?: Array<{ requestId: string; endpoint: string; slotIndex?: number }>;
   status: NodeStatus;
   errorMessage?: string;
+  label?: string;
+}
+
+export interface NarrationNodeData extends Record<string, unknown> {
+  prompt?: string;
+  promptConnected?: boolean;
+  narration?: import('@/lib/narration').NarrationScript;
+  /** Only the assembled voiceover is exposed to other nodes. */
+  generatedAudios?: string[];
+  status?: NodeStatus;
   label?: string;
 }
 
@@ -294,6 +326,8 @@ export interface VideoGenNodeData extends Record<string, unknown> {
 }
 
 export interface ReferenceVideoNodeData extends VideoGenNodeData {
+  genjutsuMode?: 'motion-transfer' | 'object-swap' | 'restyle';
+  genjutsuPreset?: string;
   referenceDuration?: number | 'auto';
 }
 
@@ -462,7 +496,9 @@ export type NodeData =
   | ImageInputNodeData
   | ImageToPromptNodeData
   | ImageGenNodeData
+  | CreateCharacterNodeData
   | MusicGenNodeData
+  | NarrationNodeData
   | VideoGenNodeData
   | ReferenceVideoNodeData
   | VideoInputNodeData
@@ -485,7 +521,7 @@ export type NodeStatus = 'idle' | 'processing' | 'completed' | 'error';
 // ============================================================
 
 export type MediaType = 'image' | 'video';
-export type Provider = 'fal' | 'google';
+export type Provider = 'fal' | 'google' | 'higgsfield';
 
 /**
  * How a model lets a prompt point at one of its input images.
@@ -620,6 +656,8 @@ export type ChatMode = 'image' | 'video';
 
 export interface ChatSettings {
   outputFormat?: import('@/lib/imageOutputFormats').ImageOutputFormat;
+  higgsfieldStyleId?: string;
+  higgsfieldSoulId?: string;
   model: string;
   aspectRatio: string;
   resolution: string;

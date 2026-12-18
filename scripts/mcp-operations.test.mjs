@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { loadTypeScript } from './helpers/load-typescript.mjs';
+
+const cache = new Map();
+const load = name => loadTypeScript('src/lib/mcp/' + name + '.ts', {}, cache);
+const { ProcessImageInputSchema: image, ProcessVideoInputSchema: video, MediaReferenceSchema: reference, MCP_RUN_MODELS } = load('mediaSchemas');
+const { buildMcpImageOperation: imageJob, buildMcpVideoOperation: videoJob } = load('operations');
+const request = { request_id: randomUUID(), flow_id: randomUUID(), operation: 'generate', prompt: 'A product shot' };
+const upload = () => ({ upload_id: randomUUID() });
+const asset = () => ({ asset_id: randomUUID() });
+const node = media_type => ({ source: { flow_id: randomUUID(), node_id: 'source', media_type } });
+
+test('existing requests parse identically so their original request hashes remain valid', () => {
+  assert.deepEqual(image.parse(request), { ...request, aspect_ratio: '1:1', resolution: '1K', scale_factor: 2 });
+  const existing = { ...request, ...asset() };
+  assert.deepEqual(video.parse(existing), { ...existing, aspect_ratio: '16:9', duration_seconds: 5, scale_factor: 2 });
+  assert.equal(imageJob(image.parse(request)).endpoint, 'google/nano-banana-3');
+  const original = videoJob(video.parse(existing), 'source');
+  assert.equal(original.endpoint, 'fal-ai/kling-video/v3/pro/image-to-video');
+  assert.deepEqual(original.input, { prompt: request.prompt, start_image_url: 'source', duration: '5', generate_audio: false });
+});
+
+test('one user-owned reference per slot, no raw URLs, no invalid or ambiguous sources', () => {
+  for (const value of [upload(), asset(), node('image'), node('video')]) assert.equal(reference.safeParse(value).success, true);
+  for (const value of [{}, { url: 'https://example.com' }, { ...node('image'), ...asset() }, { ...upload(), ...asset() }, { upload_id: 'invalid' }]) {
+    assert.equal(reference.safeParse(value).success, false);
+  }
+  for (const value of [{ ...upload() }, { reference_images: [asset()] }, { qa_reference_images: [node('video')] },
+    { operation: 'edit', ...upload(), reference_images: [node('video')] }, { ...upload(), ...asset(), operation: 'edit' },
+    { review_before_save: false, qa_reference_images: [upload()] }]) {
+    assert.equal(image.safeParse({ ...request, ...value }).success, false);
+  }
+  for (const variant_count of [0, 1.5, 5, '2']) {
+    assert.equal(image.safeParse({ ...request, variant_count }).success, false);
+    assert.equal(video.safeParse({ ...request, ...upload(), variant_count }).success, false);
+  }
+});
+
+test('image edits preserve primary, product and style order without sending QA-only images or embedding signed links in the node', () => {
+  const input = image.parse({ ...request, operation: 'edit', ...upload(), reference_images: [asset(), node('image')],
+    variant_count: 4, resolution: '8K', qa_reference_images: [upload()], review_before_save: true });
+  const job = imageJob(input, 'signed-scene', ['signed-product', 'signed-style']);
+  assert.equal(job.endpoint, 'google/nano-banana-3/edit');
+  assert.deepEqual(job.input, { prompt: request.prompt, aspect_ratio: '1:1', resolution: '8K', output_format: 'png',
+    image_urls: ['signed-scene', 'signed-product', 'signed-style'] });
+  assert.equal(job.nodeData.imagePortCount, 3);
+  assert.equal(job.nodeData.numImages, 1);
+  assert.doesNotMatch(JSON.stringify(job.nodeData), /signed-/);
+  assert.throws(() => imageJob(input, 'signed-scene', ['signed-product']), /Resolve all/);
+});
+
+test('every listed image model has a runnable generation and edit mapping, with model-specific sizing and limits', () => {
+  for (const { id: model, max_images_including_source: maximum } of MCP_RUN_MODELS.image) {
+    const generated = imageJob(image.parse({ ...request, model }));
+    const edit = { ...request, operation: 'edit', ...asset(), model, reference_images: Array.from({ length: maximum - 1 }, upload) };
+    const edited = imageJob(image.parse(edit), 'scene', edit.reference_images.map((_, index) => 'product-' + index));
+    assert.equal(edited.model, model);
+    assert.equal(edited.input.image_urls.length, maximum);
+    assert.equal(edited.nodeData.model, model);
+    assert.notEqual(generated.endpoint, edited.endpoint);
+    assert.equal(image.safeParse({ ...edit, reference_images: [...edit.reference_images, upload()] }).success, false);
+  }
+  const seedream = imageJob(image.parse({ ...request, operation: 'edit', ...asset(), model: 'seedream-5', aspect_ratio: '16:9' }), 'scene');
+  assert.equal(seedream.endpoint, 'bytedance/seedream/v5/pro/edit');
+  const { width, height } = seedream.input.image_size;
+  assert.ok(width * height >= 921600 && width * height <= 4624220);
+  assert.ok(Math.abs(width / height - 16 / 9) < 0.03);
+  assert.equal('aspect_ratio' in seedream.input, false);
+  assert.equal('resolution' in seedream.input, false);
+  for (const options of [{ model: 'seedream-5', resolution: '8K' }, { model: 'qwen-image-3', aspect_ratio: '5:4' },
+    { model: 'arbitrary-provider' }, { operation: 'upscale', ...asset(), model: 'nano-banana-3' }]) {
+    assert.equal(image.safeParse({ ...request, ...options }).success, false);
+  }
+});
+
+test('Seedance start-frame generation is distinct from reference-to-video and uses the correct endpoint fields', () => {
+  for (const [model, version] of [['seedance-2', '2.0'], ['seedance-2-5', '2.5']]) {
+    const start = videoJob(video.parse({ ...request, ...upload(), model, duration_seconds: 8, generate_audio: true, video_resolution: '1080p' }), 'photo');
+    assert.equal(start.endpoint, 'bytedance/seedance-' + version + '/us/image-to-video');
+    assert.deepEqual(start.input, { image_url: 'photo', prompt: request.prompt, duration: '8', resolution: '1080p', generate_audio: true });
+    assert.equal(start.targetHandle, 'start_frame');
+    const input = video.parse({ ...request, model, operation: 'reference', prompt: 'Animate @image2 in @Image1 following @video1',
+      reference_images: [asset(), upload()], reference_videos: [node('video')], aspect_ratio: '9:16', variant_count: 2 });
+    const motion = videoJob(input, undefined, ['scene', 'pack'], ['clip']);
+    assert.equal(motion.endpoint, 'bytedance/seedance-' + version + '/us/reference-to-video');
+    assert.equal(motion.input.prompt, 'Animate @Image2 in @Image1 following @Video1');
+    assert.equal(motion.input.aspect_ratio, '9:16');
+    assert.deepEqual(motion.input.image_urls, ['scene', 'pack']);
+    assert.deepEqual(motion.input.video_urls, ['clip']);
+    assert.equal(motion.input.task, model === 'seedance-2-5' ? 'reference' : undefined);
+    assert.equal(motion.nodeType, 'referenceVideoNode');
+    assert.equal(motion.targetHandle, 'reference_images');
+    assert.equal(motion.nodeData.referenceDuration, 5);
+    assert.equal(motion.nodeData.videoResolution, '720p');
+    assert.equal('start_image_url' in motion.input, false);
+  }
+});
+
+test('reference video accepts clips alone and rejects invalid source combinations, tags, counts and model settings', () => {
+  const base = { ...request, operation: 'reference', reference_videos: [upload()] };
+  const clip = videoJob(video.parse(base), undefined, [], ['clip']);
+  assert.equal(clip.targetHandle, 'reference_videos');
+  assert.equal(clip.model, 'seedance-2-5');
+  assert.throws(() => videoJob(video.parse({ ...base, prompt: 'Follow @Image2' }), undefined, [], ['clip']), error =>
+    error.code === 'invalid_input' && error.status === 400 && /no connected image/.test(error.message));
+  for (const options of [{ ...asset() }, { reference_videos: undefined }, { operation: 'generate', ...upload() },
+    { model: 'kling-3-pro' }, { reference_images: [node('video')] }, { reference_videos: [node('image')] },
+    { model: 'seedance-2', reference_images: Array.from({ length: 10 }, upload) },
+    { model: 'seedance-2', reference_videos: Array.from({ length: 4 }, upload) },
+    { model: 'seedance-2', duration_seconds: 20 }, { duration_seconds: 7 }]) {
+    assert.equal(video.safeParse({ ...base, ...options }).success, false);
+  }
+  assert.equal(video.safeParse({ ...request, ...upload(), model: 'kling-3-pro', video_resolution: '720p' }).success, false);
+  assert.equal(video.safeParse({ ...request, ...upload(), model: 'kling-3-pro', aspect_ratio: 'auto' }).success, false);
+  assert.equal(video.safeParse({ ...request, ...upload(), operation: 'upscale', model: 'seedance-2' }).success, false);
+});

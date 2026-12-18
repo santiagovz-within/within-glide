@@ -2,9 +2,14 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { getFalPricingEndpointIds } from '@/lib/api/models';
 import { MUSIC_MODELS } from '@/lib/api/music';
+import { NARRATION_MODELS } from '@/lib/api/narration';
 import { FalPricingUnavailable, getFalEndpointPrice } from '@/lib/falPricingServer';
 
-const allowedEndpoints = new Set([...getFalPricingEndpointIds(), ...MUSIC_MODELS.map(model => model.endpoint)]);
+const allowedEndpoints = new Set([
+  ...getFalPricingEndpointIds(),
+  ...MUSIC_MODELS.map(model => model.endpoint),
+  ...NARRATION_MODELS.map(model => model.endpoint),
+]);
 
 export async function GET(request: Request) {
   const supabase = await createClient();

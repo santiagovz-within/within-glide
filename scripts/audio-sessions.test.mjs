@@ -181,3 +181,32 @@ test('MiniMax lyrics survive model switches and are captured for the full batch'
     assert.ok(requests.every(request => request.lyrics === '[verse]\nCaptured words' && request.outputFormat === 'wav'));
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('Narration takes remain available to the script without adding individual clips to Gallery', async () => {
+  const h = harness();
+  const take = recording('take', { parameters: { operation: 'narration-take' } });
+  h.rows.generations.push(take);
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => {
+      Object.assign(take, { status: 'completed', media_url: 'gcs:user/take.mp3' });
+      return Response.json({ status: 'completed', generationId: take.id });
+    };
+    await h.pollAudioGeneration(take);
+    assert.equal(h.useAudioStore.getState().generations.take.media_url, 'gcs:user/take.mp3');
+    assert.deepEqual(h.useGalleryStore.getState().generations, []);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('An unconfirmed take releases the session after timeout while late receipts remain recoverable', () => {
+  const h = harness();
+  const row = recording('reserved', { parameters: { operation: 'narration-take' }, status: 'pending', fal_request_id: null });
+  assert.equal(h.isRecordingBusy(row), true);
+  const old = { ...row, created_at: new Date(Date.now() - 4 * 60_000).toISOString() };
+  assert.equal(h.isRecordingBusy(old), false);
+  assert.equal(h.isRecordingBusy({ ...old, parameters: {} }), true);
+  const store = h.useAudioStore.getState();
+  store.mergeGenerations([old]);
+  store.mergeGenerations([{ ...old, status: 'processing', fal_request_id: 'late' }]);
+  assert.equal(h.isRecordingBusy(h.useAudioStore.getState().generations.reserved), true);
+});

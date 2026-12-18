@@ -107,6 +107,7 @@ test('pricing route authorizes users, validates models, and never loads the full
     '@/lib/supabase/server': { createClient: async () => ({ auth: { getUser: async () => ({ data: { user } }) } }) },
     '@/lib/api/models': { getFalPricingEndpointIds: () => ['nano'] },
     '@/lib/api/music': { MUSIC_MODELS: [{ endpoint: 'music' }] },
+    '@/lib/api/narration': load('src/lib/api/narration.ts'),
     '@/lib/falPricingServer': { FalPricingUnavailable: Error, getFalEndpointPrice: async endpoint => {
       calls.push(endpoint); return { endpointId: endpoint, unitPrice: 1, unit: 'units', currency: 'USD' };
     } },
@@ -117,7 +118,8 @@ test('pricing route authorizes users, validates models, and never loads the full
   assert.deepEqual(await (await api.GET(req())).json(), { prices: {} });
   assert.equal((await api.GET(req('unknown'))).status, 400);
   assert.equal((await api.GET(req('music'))).status, 200);
-  assert.deepEqual(calls, ['music']);
+  assert.equal((await api.GET(req('elevenlabs/tts/eleven-v4-turbo'))).status, 200);
+  assert.deepEqual(calls, ['music', 'elevenlabs/tts/eleven-v4-turbo']);
 });
 
 test('client loads only selected models, deduplicates requests, and retries failures independently', async () => {

@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import Image from 'next/image';
 import { useStoreApi } from '@xyflow/react';
 import { Alibaba, Bfl, ByteDance, Fal, Flux, Gemini, Google, Kling, Krea, Minimax, NanoBanana, OpenAI, Qwen, Recraft, TopazLabs } from '@lobehub/icons';
 import { AudioLines, Box, ChevronDown, Music } from 'lucide-react';
@@ -49,6 +50,8 @@ function measureDropdown(trigger: HTMLButtonElement): DropdownPosition {
 }
 
 const MODEL_SUBTITLES: Record<string, string> = {
+  'higgsfield-soul-2': 'EDITORIAL PORTRAITS · ONE OPTIONAL REFERENCE',
+  'higgsfield-genjutsu': 'MOTION TRANSFER · OBJECT SWAP · RESTYLE',
   'lyria-3-5': 'MUSIC FROM YOUR DESCRIPTION · MP3',
   'minimax-music-3': 'SONGS FROM LYRICS · WAV',
   'stable-audio-2-5': 'MUSIC & SOUND EFFECTS · WAV',
@@ -92,6 +95,10 @@ function ModelIcon({
   appearance?: ModelSelectProps['appearance'];
 }) {
   switch (modelId) {
+    case 'higgsfield-soul-2':
+    case 'higgsfield-genjutsu':
+      // Higgsfield's own mark from https://higgsfield.ai/icon.png, served locally.
+      return <Image src="/node-icons/higgsfield.png" alt="" width={size} height={size} unoptimized draggable={false} />;
     case 'elevenlabs-music':
       return <AudioLines size={size} />;
     case 'lyria-3-5': return <Google.Color size={size} />;

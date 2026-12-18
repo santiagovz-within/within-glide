@@ -1,3 +1,5 @@
+import { withoutPrivateCharacters } from '@/lib/characterNodes';
+import { resetNarrations } from '@/lib/narrationNodes';
 import { FlowClientError, validateClient } from '@/lib/flowClients';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient, createAdminClient } from '@/lib/supabase/server';
@@ -39,7 +41,7 @@ export async function GET(
     let thumbnailUrl = flow.thumbnail_url as string | null;
     if (thumbnailUrl) thumbnailUrl = await resignString(thumbnailUrl);
 
-    const freshFlowData = await resignValue(flow.flow_data);
+    const freshFlowData = await resignValue(isOwner ? flow.flow_data : resetNarrations(withoutPrivateCharacters(flow.flow_data), true));
 
     return NextResponse.json({
       data: { ...flow, thumbnail_url: thumbnailUrl, flow_data: freshFlowData },
@@ -111,7 +113,7 @@ export async function PATCH(
       if (!flow.is_gcs_only) {
         if (!flow.gcs_only_eligible) {
           return NextResponse.json(
-            { error: 'GCS-only mode is only available on a new Flow before its first Fal generation' },
+            { error: 'Enable GCS-only mode before the first Fal or Higgsfield generation in this Flow.' },
             { status: 409 },
           );
         }
@@ -137,7 +139,7 @@ export async function PATCH(
     updates.updated_at = new Date().toISOString();
     let updateQuery = admin.from('flows').update(updates).eq('id', flowId).eq('user_id', user.id);
     if (updates.is_gcs_only && !flow.is_gcs_only) {
-      // Eligibility may be consumed concurrently by the first Fal request.
+      // Eligibility may be consumed concurrently by the first Fal or Higgsfield request.
       updateQuery = updateQuery
         .eq('is_gcs_only', false)
         .eq('gcs_only_eligible', true);
@@ -147,7 +149,7 @@ export async function PATCH(
     if (error) throw new Error(error.message);
     if (updates.is_gcs_only && !flow.is_gcs_only && updatedRows?.length === 0) {
       return NextResponse.json(
-        { error: 'This Flow started a Fal generation before GCS-only mode was enabled' },
+        { error: 'This Flow started a Fal or Higgsfield request before GCS-only mode was enabled' },
         { status: 409 },
       );
     }

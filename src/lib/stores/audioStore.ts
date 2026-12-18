@@ -69,3 +69,13 @@ export const useAudioStore = create<AudioStore>((set) => ({
 export function isAudioPending(generation: Generation) {
   return generation.status === 'pending' || generation.status === 'processing';
 }
+
+export const NARRATION_CONFIRMATION_TIMEOUT = 3 * 60_000;
+
+/** A missing Fal receipt must not permanently prevent session deletion.
+ * A receipt arriving later still transitions the reservation to processing. */
+export function isRecordingBusy(generation: Generation) {
+  if (generation.parameters?.operation === 'narration-take' && !generation.fal_request_id &&
+      Date.now() - Date.parse(generation.created_at) > NARRATION_CONFIRMATION_TIMEOUT) return false;
+  return isAudioPending(generation);
+}

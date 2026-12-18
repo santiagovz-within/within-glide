@@ -1,10 +1,11 @@
-import type { FalEndpointPrice, FalPricingRule } from '@/lib/falPricing';
+import type { FalEndpointPrice, FalPricingRule, FalMediaMetadata } from '@/lib/falPricing';
 import { validateSeedanceDraft, SEEDANCE_DRAFT_COMPLETE_ENDPOINT, LEGACY_SEEDANCE_DRAFT_COMPLETE_ENDPOINT } from '@/lib/seedanceDraft';
 
 // Source schemas: https://fal.ai/models/{endpoint}/api (including OpenAPI bounds).
 // Pricing: https://fal.ai/models/{endpoint} (live base rates come from the pricing API).
 // Kept separate from text/image-to-video: references do not select a start frame.
 export interface ReferenceVideoModel {
+  provider?: 'fal';
   id: string;
   name: string;
   endpoint: string;
@@ -170,8 +171,58 @@ export const REFERENCE_VIDEO_MODELS: ReferenceVideoModel[] = [
   },
 ];
 
-export function getReferenceVideoModel(model: string) {
+// Keep the Fal catalog above separate. It also drives Fal endpoint registration,
+// pricing and request validation, none of which apply to connected accounts.
+const GENJUTSU = {
+  id: 'higgsfield-genjutsu', name: 'Higgsfield Genjutsu', provider: 'higgsfield' as const,
+  endpoint: 'higgsfield/genjutsu',
+  resolutions: ['480p', '720p', '1080p'], defaultResolution: '720p',
+  maxVideos: 1,
+  videoHint: 'Use one 4–30 second source clip. Its framing and timing determine the output.',
+};
+
+export const GENJUTSU_MODES = [
+  { id: 'motion-transfer', name: 'Motion transfer', maxImages: 30,
+    hint: 'Apply the clip’s movement to new characters or a new scene.',
+    placeholder: 'Optional · Describe the new scene or characters…' },
+  { id: 'object-swap', name: 'Object swap', maxImages: 30,
+    hint: 'Connect images of the replacement. The rest of the shot stays in place.',
+    placeholder: 'Optional · Describe what to replace and what to keep…' },
+  { id: 'restyle', name: 'Restyle', maxImages: 5, placeholder: undefined,
+    hint: 'Choose a style for the entire clip. Character images are optional.' },
+] as const;
+
+const afterSeedance = REFERENCE_VIDEO_MODELS.findIndex(model => model.id === 'seedance-2') + 1;
+export const REFERENCE_VIDEO_OPTIONS = [
+  ...REFERENCE_VIDEO_MODELS.slice(0, afterSeedance),
+  GENJUTSU,
+  ...REFERENCE_VIDEO_MODELS.slice(afterSeedance),
+];
+
+export function getReferenceVideoModel(model: string, genjutsuMode?: unknown) {
+  if (model === GENJUTSU.id) {
+    const mode = GENJUTSU_MODES.find(option => option.id === genjutsuMode) ?? GENJUTSU_MODES[0];
+    return { ...GENJUTSU, mode, maxImages: mode.maxImages, maxReferences: mode.maxImages + 1 };
+  }
   return REFERENCE_VIDEO_MODELS.find(option => option.id === model);
+}
+
+/** Give immediate feedback for invalid connections, including after a mode change. */
+export function genjutsuInputError(
+  mode: typeof GENJUTSU_MODES[number], imageCount: number, videoCount: number,
+  clip: FalMediaMetadata | null | undefined, prompt: string, hasPreset: boolean,
+) {
+  if (videoCount !== 1) return 'Connect exactly one source video.';
+  if (mode.id !== 'restyle' && !imageCount) return 'Connect at least one reference image.';
+  if (imageCount > mode.maxImages) return `${mode.name} accepts up to ${mode.maxImages} reference images.`;
+  if (mode.id === 'restyle' && !hasPreset) return 'Choose an available style for Restyle.';
+  if (prompt.length > 10_000) return 'Shorten the instructions to 10,000 characters.';
+  if (clip?.duration !== undefined && (clip.duration < 4 || clip.duration > 30)) {
+    return 'Use a source video between 4 and 30 seconds long.';
+  }
+  if (mode.id === 'object-swap' && clip && clip.width * clip.height < 409_600) {
+    return 'Object swap needs at least 409,600 pixels per frame. Try a 720p clip.';
+  }
 }
 
 /** Never use these fallback rates to persist actual completed-job billing. */
@@ -199,7 +250,7 @@ export function referenceDurationOptions(model: ReferenceVideoModel): Array<numb
 
 /** Shared by the node and the API so invalid requests never reach the paid queue. */
 export function buildReferenceVideoInput(body: Record<string, unknown>) {
-  const model = getReferenceVideoModel(String(body.model));
+  const model = REFERENCE_VIDEO_MODELS.find(option => option.id === body.model);
   if (!model) throw new Error('Unknown reference-to-video model.');
   const draft = validateSeedanceDraft(model.id, body.draft);
   const prompt = body.prompt;

@@ -406,6 +406,20 @@ export function getFalPricingEndpointIds(): string[] {
 }
 
 export const MODELS: Record<string, ModelConfig> = {
+  'higgsfield-soul-2': {
+    id: 'higgsfield-soul-2',
+    name: 'Higgsfield Soul 2',
+    provider: 'higgsfield',
+    type: 'image',
+    supportedAspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3'],
+    supportedResolutions: ['2K', '1.5K'],
+    maxBatchSize: 1,
+    supportsImageInput: true,
+    maxReferenceImages: 1,
+    supportsNegativePrompt: false,
+    estimatedTimeSeconds: 30,
+    promptReference: { kind: 'plain', template: 'the reference image' },
+  },
   'nano-banana-3': {
     id: 'nano-banana-3',
     name: 'Nano Banana 3',
@@ -778,6 +792,7 @@ export const IMAGE_MODELS = [
   MODELS['nano-banana-3'],
   MODELS['nano-banana-2-1'],
   MODELS['seedream-5'],
+  MODELS['higgsfield-soul-2'],
   MODELS['nano-banana-2'],
   MODELS['nano-banana-pro'],
   MODELS['gpt-image-2'],
@@ -801,6 +816,14 @@ export const VIDEO_MODELS = [
 export const CHAT_VIDEO_MODELS = VIDEO_MODELS;
 export const UPSCALE_MODELS = Object.values(MODELS).filter(m => m.type === 'upscale');
 
+/** Shared by canvas and Image & Video so both honor the registered provider. */
+export function getGenerationEndpoint(modelId: string): string {
+  const provider = MODELS[modelId]?.provider;
+  if (provider === 'higgsfield') return '/api/higgsfield/generate';
+  if (provider === 'google') return '/api/google/generate';
+  return '/api/fal/generate';
+}
+
 /** Models whose connected images steer style only (no image-to-image). */
 export function usesStyleReferences(modelId: string): boolean {
   const falConfig = FAL_MODELS[modelId as keyof typeof FAL_MODELS];
@@ -812,7 +835,7 @@ export function supportsMultipleImageReferences(modelId: string): boolean {
   const model = MODELS[modelId];
   const falConfig = FAL_MODELS[modelId as keyof typeof FAL_MODELS];
 
-  return model?.provider === 'google' || usesStyleReferences(modelId) || (
+  return model?.provider === 'google' || model?.provider === 'higgsfield' || usesStyleReferences(modelId) || (
     !!falConfig &&
     'editImageParam' in falConfig &&
     falConfig.editImageParam === 'image_urls'

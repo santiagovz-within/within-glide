@@ -1,3 +1,5 @@
+import { withoutPrivateCharacters } from '@/lib/characterNodes';
+import { resetNarrations } from '@/lib/narrationNodes';
 import { FlowClientError, validateClient } from '@/lib/flowClients';
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient, createAdminClient } from '@/lib/supabase/server';
@@ -34,7 +36,7 @@ export async function POST(
         user_id: user.id,
         client_id: clientId,
         title: `${source.title} (fork)`,
-        flow_data: source.flow_data,
+        flow_data: resetNarrations(withoutPrivateCharacters(source.flow_data)),
         is_template: false,
         is_shared: false,
         lifecycle_state: 'active',

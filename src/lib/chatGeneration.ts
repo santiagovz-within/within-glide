@@ -25,9 +25,16 @@ export function buildChatGenerationRequest(
   const normalized = normalizeChatSettings(mode, settings);
   const common = { model: normalized.model, prompt, aspectRatio: normalized.aspectRatio,
     sourceType: 'chat' as const, sourceId: sessionId };
-  if (mode === 'image') return { ...common, resolution: normalized.resolution, numImages: 1,
-    ...(['nano-banana-3', 'gpt-image-2-6'].includes(normalized.model) ? { outputFormat: normalized.outputFormat } : {}),
-    referenceImageUrls: referenceImages.filter(Boolean) };
+  if (mode === 'image') {
+    const referenceImageUrls = referenceImages.filter(Boolean);
+    const soul = normalized.model === 'higgsfield-soul-2';
+    if (soul && referenceImageUrls.length > 1) throw new Error('Soul 2 accepts one reference image. Remove the extra images to continue.');
+    return { ...common, resolution: normalized.resolution, numImages: 1,
+      ...(['nano-banana-3', 'gpt-image-2-6'].includes(normalized.model) ? { outputFormat: normalized.outputFormat } : {}),
+      ...(soul && !referenceImageUrls.length && normalized.higgsfieldStyleId ? { higgsfieldStyleId: normalized.higgsfieldStyleId } : {}),
+      ...(soul && !referenceImageUrls.length && normalized.higgsfieldSoulId ? { higgsfieldSoulId: normalized.higgsfieldSoulId } : {}),
+      referenceImageUrls };
+  }
   const video = getVideoGenerationSettings({ ...normalized, startFrameUrl: referenceImages[0] });
   return { ...common, duration: video.duration, videoResolution: video.resolution,
     draft: video.draftMode, generateAudio: video.supportsAudio ? normalized.generateAudio ?? true : undefined,

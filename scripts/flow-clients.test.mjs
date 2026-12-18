@@ -13,10 +13,12 @@ function load(path, dependencies = {}) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   });
   const loadedModule = { exports: {} };
-  new Function('require', 'module', 'exports', outputText)(name => name in dependencies ? dependencies[name] : require(name), loadedModule, loadedModule.exports);
+  new Function('require', 'module', 'exports', outputText)(name => name in dependencies ? dependencies[name]
+    : name === '@/lib/narrationNodes' ? load('src/lib/narrationNodes.ts') : require(name), loadedModule, loadedModule.exports);
   return loadedModule.exports;
 }
 const helpers = load('src/lib/flowClients.ts');
+const characters = load('src/lib/characterNodes.ts');
 const owner = '00000000-0000-0000-0000-000000000001';
 const adminId = '00000000-0000-0000-0000-000000000002';
 const flowId = '00000000-0000-0000-0000-000000000003';
@@ -88,15 +90,109 @@ test('flow assignment rejects non-owners and forks require an explicit valid cli
   const db = database({ flows: [{ id: flowId, user_id: adminId, is_shared: true }] });
   const server = { createClient: async () => db, createAdminClient: () => db };
   const route = load('src/app/api/flows/[flowId]/route.ts', {
-    '@/lib/supabase/server': server, '@/lib/flowClients': helpers,
+    '@/lib/supabase/server': server, '@/lib/flowClients': helpers, '@/lib/characterNodes': characters,
     '@/lib/flowMedia': {}, '@/lib/utils/flowPersistence': {},
   });
   const response = await route.PATCH(new Request('http://localhost/api/flows/id', { method: 'PATCH', body: JSON.stringify({ client_id: clientId }) }), { params: Promise.resolve({ flowId }) });
   assert.equal(response.status, 403);
-  const fork = load('src/app/api/flows/[flowId]/fork/route.ts', { '@/lib/supabase/server': server, '@/lib/flowClients': helpers });
+  const fork = load('src/app/api/flows/[flowId]/fork/route.ts', { '@/lib/supabase/server': server, '@/lib/flowClients': helpers, '@/lib/characterNodes': characters });
   for (const body of [{}, { client_id: null }, { client_id: 'invalid' }]) {
     assert.equal((await fork.POST(new Request('http://localhost/fork', { method: 'POST', body: JSON.stringify(body) }), { params: Promise.resolve({ flowId }) })).status, 400);
   }
+});
+
+test('shared previews, base templates and forks strip private character data before signing or storing it', async () => {
+  const photo = 'gcs:private/training.jpg';
+  const source = {
+    id: flowId, title: 'Character test', user_id: adminId, is_shared: true, lifecycle_state: 'active',
+    flow_data: {
+      nodes: [
+        { id: 'photo', type: 'mediaInputNode', data: { imageUrl: 'shared.jpg' } },
+        { id: 'character', type: 'createCharacterNode', data: { name: 'Private', photoUrls: [photo], trainingId: 'job',
+          trainingPhotos: [photo], status: 'completed', previewUrl: photo, targetNodeId: 'image', soulId: 'owner-character' } },
+        { id: 'image', type: 'imageGenNode', data: { model: 'higgsfield-soul-2', higgsfieldSoulId: 'owner-character', prompt: 'Shared prompt' } },
+      ],
+      edges: [{ source: 'photo', target: 'character' }, { source: 'photo', target: 'image' }],
+    },
+  };
+  const expected = {
+    nodes: [source.flow_data.nodes[0],
+      { id: 'character', type: 'createCharacterNode', data: { name: '', photoUrls: [], status: 'idle' } },
+      { id: 'image', type: 'imageGenNode', data: { model: 'higgsfield-soul-2', prompt: 'Shared prompt' } }],
+    edges: [source.flow_data.edges[1]],
+  };
+  const db = database({ flows: [source], clients: [{ id: clientId }] });
+  const signed = [];
+  let copy;
+  const viewer = { ...db, from: table => table !== 'flows' ? db.from(table) : ({ insert(row) {
+    copy = row;
+    return { select: () => ({ single: async () => ({ data: { id: otherFlow } }) }) };
+  } }) };
+  const deps = {
+    '@/lib/flowClients': helpers, '@/lib/characterNodes': characters, '@/lib/utils/flowPersistence': {},
+    '@/lib/supabase/server': { createClient: async () => db, createAdminClient: () => db },
+    '@/lib/flowMedia': { signFlowMedia: data => { signed.push(data); return data; } },
+  };
+  const route = load('src/app/api/flows/[flowId]/route.ts', deps);
+  const params = { params: Promise.resolve({ flowId }) };
+  const get = async () => (await route.GET(new Request('http://localhost/api/flows/id'), params)).json();
+  assert.deepEqual((await get()).data.flow_data, expected);
+  assert.deepEqual(signed[0], expected);
+  source.is_shared = false;
+  source.is_template = true;
+  assert.deepEqual((await get()).data.flow_data, expected);
+  source.is_shared = true;
+  source.user_id = owner;
+  assert.deepEqual((await get()).data.flow_data, source.flow_data);
+  assert.equal(signed.at(-1).nodes[1].data.trainingId, 'job');
+  source.user_id = adminId;
+  const fork = load('src/app/api/flows/[flowId]/fork/route.ts', {
+    ...deps, '@/lib/supabase/server': { createClient: async () => viewer, createAdminClient: () => db },
+  });
+  const response = await fork.POST(new Request('http://localhost/fork',
+    { method: 'POST', body: JSON.stringify({ client_id: clientId }) }), params);
+  assert.equal(response.status, 200);
+  assert.deepEqual(copy.flow_data, expected);
+  assert.equal(copy.user_id, owner);
+  assert.equal(source.flow_data.nodes[1].data.trainingId, 'job');
+});
+
+test('only the assembled narration is signed for shared viewers and no takes travel with a fork', async () => {
+  const paragraph = { id: 'original', text: 'New script', settings: { voice: 'Alice' }, locked: true,
+    takes: [{ url: 'unused.mp3', text: 'Old script' }], pending: { id: 'job' } };
+  const data = { narration: { defaults: paragraph.settings, paragraphs: [paragraph], track: { url: 'mix.mp3' } },
+    generatedAudios: ['mix.mp3'] };
+  const source = { id: flowId, user_id: adminId, title: 'Voiceover', is_shared: true, lifecycle_state: 'active',
+    flow_data: { nodes: [{ id: 'voice', type: 'narrationNode', data }], edges: [] } };
+  const db = database({ flows: [source], clients: [{ id: clientId }] });
+  let saved;
+  const viewer = { ...db, from: table => table !== 'flows' ? db.from(table) : ({ insert(row) {
+    saved = row.flow_data.nodes[0].data;
+    return { select: () => ({ single: async () => ({ data: { id: otherFlow } }) }) };
+  } }) };
+  let signed;
+  const deps = {
+    '@/lib/flowClients': helpers, '@/lib/characterNodes': characters, '@/lib/utils/flowPersistence': {},
+    '@/lib/supabase/server': { createClient: async () => viewer, createAdminClient: () => db },
+    '@/lib/flowMedia': { signFlowMedia: flow => { signed = flow.nodes[0].data; return flow; } },
+  };
+  const params = { params: Promise.resolve({ flowId }) };
+  const route = load('src/app/api/flows/[flowId]/route.ts', deps);
+  assert.equal((await route.GET(new Request('http://localhost/api/flows/id'), params)).status, 200);
+  assert.deepEqual(signed.generatedAudios, ['mix.mp3']);
+  const fork = load('src/app/api/flows/[flowId]/fork/route.ts', deps);
+  const response = await fork.POST(new Request('http://localhost/fork',
+    { method: 'POST', body: JSON.stringify({ client_id: clientId }) }), params);
+  assert.equal(response.status, 200);
+  assert.equal(saved.generatedAudios, undefined);
+  for (const copy of [signed, saved]) {
+    const [row] = copy.narration.paragraphs;
+    assert.equal(copy.narration.track, undefined);
+    assert.deepEqual(row, { id: row.id, text: paragraph.text, settings: paragraph.settings, locked: false, takes: [] });
+  }
+  source.user_id = owner;
+  await route.GET(new Request('http://localhost/api/flows/id'), params);
+  assert.deepEqual(signed, data);
 });
 
 test('migration enforces attribution, backfills historical costs, preserves completions and restricts client management in Postgres', async t => {

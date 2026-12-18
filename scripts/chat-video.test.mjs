@@ -110,13 +110,14 @@ function textContent(tree) {
   if (Array.isArray(tree)) return tree.map(textContent).join('');
   return tree?.props ? textContent(tree.props.children) : '';
 }
-function composer(model, { draftMode = false, cost = 1, references = [], mode = 'video', numGenerations = 1, resolution = '1K', processImage = async file => file } = {}) {
-  let submitted = 0;
+function composer(model, { draftMode = false, cost = 1, references = [], mode = 'video', numGenerations = 1, resolution = '1K', processImage = async file => file, higgsfield = {}, higgsfieldStyleId, higgsfieldSoulId } = {}) {
+  const submitted = [];
   const states = [];
   const estimates = [];
   const uploads = [];
-  const settings = chat.normalizeChatSettings(mode, { ...defaults, model, draftMode, numGenerations, resolution });
+  const settings = chat.normalizeChatSettings(mode, { ...defaults, model, draftMode, numGenerations, resolution, higgsfieldStyleId, higgsfieldSoulId });
   const state = { mode, settings, prompt: 'A scene', referenceImages: [...references], isGenerating: false,
+    updateSettings: value => { Object.assign(settings, value); },
     addReferenceImage: url => { state.referenceImages.push(url); },
     setReferenceImages: urls => { state.referenceImages = urls; },
   };
@@ -133,6 +134,9 @@ function composer(model, { draftMode = false, cost = 1, references = [], mode = 
     } },
     '@/lib/budgetClient': { budgetFetch: async () => { throw new Error('Uploads must use the direct storage helper'); } },
     '@/lib/useFalCostEstimate': { useFalCostEstimateValue: input => { estimates.push(input); return input ? cost : null; } },
+    '@/lib/useHiggsfieldOptions': { useHiggsfieldOptions: enabled => ({ connected: enabled, loading: false, error: null, soulStyles: [], soulCharacters: [], ...higgsfield }) },
+    '@/components/canvas/nodes/HiggsfieldCredits': { HiggsfieldCredits: 'HiggsfieldCredits' },
+    '@/components/canvas/nodes/HiggsfieldPresetSelect': { HiggsfieldPresetSelect: 'HiggsfieldPresetSelect' },
     '@/lib/utils/cn': { cn: (...values) => values.filter(Boolean).join(' ') },
     '@/components/canvas/nodes/ModelSelect': { ModelSelect: 'ModelSelect' },
     '@/components/canvas/nodes/NodeSelect': { NodeSelect: 'NodeSelect' },
@@ -143,14 +147,107 @@ function composer(model, { draftMode = false, cost = 1, references = [], mode = 
     '@/components/ui/UploadProgress': { UploadProgress: 'UploadProgress' },
     '@/components/canvas/nodes/ImageGenerationGlass.module.css': {}, './ImageVideo.module.css': {},
   });
-  const tree = ChatInput({ onSubmit: () => { submitted++; } });
-  return { tree, elements: elements(tree), states, estimates, state, uploads, submissions: () => submitted };
+  const tree = ChatInput({ onSubmit: settings => { submitted.push(settings); } });
+  return { tree, elements: elements(tree), states, estimates, state, uploads, submitted, submissions: () => submitted.length };
 }
 
 function fileDrop(files, types = ['Files']) {
   return { dataTransfer: { files, types }, prevented: false, stopped: false,
     preventDefault() { this.prevented = true; }, stopPropagation() { this.stopped = true; } };
 }
+
+test('Soul 2 supports a style and character together, superseded by one reference', () => {
+  const model = 'higgsfield-soul-2';
+  assert.equal(models.IMAGE_MODELS.filter(m => m.id === model).length, 1);
+  assert.ok(!models.VIDEO_MODELS.some(m => m.id === model));
+  assert.equal(models.getGenerationEndpoint(model), '/api/higgsfield/generate');
+  assert.equal(models.getGenerationEndpoint(defaults.model), '/api/fal/generate');
+  assert.equal(models.FAL_MODELS[model], undefined);
+  assert.equal(models.getImageReferenceLimit(model), 1);
+  assert.equal(models.supportsMultipleImageReferences(model), true); // Reuse canvas ref_0.
+  const settings = chat.normalizeChatSettings('image', { ...defaults, model, aspectRatio: '8:1',
+    resolution: '8K', outputFormat: 'svg', higgsfieldStyleId: 'style-a', higgsfieldSoulId: 'actor-a' });
+  assert.equal(settings.aspectRatio, '1:1');
+  assert.equal(settings.resolution, '2K');
+  const build = refs => chat.buildChatGenerationRequest('image', settings, 'Editorial portrait', refs, 'session');
+  assert.deepEqual(build([]), { model, prompt: 'Editorial portrait', sourceType: 'chat', sourceId: 'session',
+    aspectRatio: '1:1', resolution: '2K', numImages: 1, higgsfieldStyleId: 'style-a', higgsfieldSoulId: 'actor-a', referenceImageUrls: [] });
+  assert.deepEqual(build(['', 'portrait.png']).referenceImageUrls, ['portrait.png']);
+  assert.equal(build(['portrait.png']).higgsfieldStyleId, undefined);
+  assert.equal(build(['portrait.png']).higgsfieldSoulId, undefined);
+  assert.throws(() => build(['a.png', 'b.png']), /one reference/);
+  const fal = chat.buildChatGenerationRequest('image', { ...settings, model: 'nano-banana-3' }, 'Photo', [], 'session');
+  assert.equal(fal.higgsfieldStyleId, undefined);
+  assert.equal(fal.higgsfieldSoulId, undefined);
+});
+
+test('Soul 2 blocks disconnected submission, excess references and incompatible style controls', async () => {
+  const make = (references, connection = {}) => composer('higgsfield-soul-2', { mode: 'image', references, higgsfieldStyleId: 'style-a',
+    higgsfield: { soulStyles: [{ id: 'style-a', name: 'Editorial' }], ...connection } });
+  const generate = c => c.elements.find(el => el.type === 'button' && textContent(el) === 'Generate');
+  const empty = make([]);
+  assert.equal(empty.estimates[0], null);
+  assert.ok(empty.elements.some(el => el.type === 'HiggsfieldCredits'));
+  assert.ok(empty.elements.some(el => el.type === 'HiggsfieldPresetSelect'));
+  assert.equal(empty.elements.find(el => el.type === 'input').props.multiple, false);
+  assert.equal(generate(empty).props.disabled, false);
+  assert.ok(!empty.elements.some(el => el.props?.label === 'Output format'));
+  generate(empty).props.onClick();
+  assert.equal(empty.submitted[0].higgsfieldStyleId, 'style-a');
+  for (const soulStyles of [[], [{ id: 'style-b', name: 'Different style' }]]) {
+    const expired = make([], { soulStyles });
+    assert.equal(generate(expired).props.disabled, true);
+    assert.equal(expired.elements.find(el => el.type === 'HiggsfieldCredits').props.missingSelection.label, 'style');
+    generate(expired).props.onClick();
+    assert.equal(expired.submissions(), 0);
+  }
+  await empty.tree.props.onDrop(fileDrop([new File(['a'], 'a.png'), new File(['b'], 'b.png')]));
+  assert.equal(empty.uploads.length, 0);
+  const connected = make(['a.png']);
+  assert.equal(generate(connected).props.disabled, false);
+  generate(connected).props.onClick();
+  assert.equal(connected.submitted[0].higgsfieldStyleId, undefined);
+  assert.ok(!connected.elements.some(el => el.type === 'HiggsfieldPresetSelect'));
+  assert.ok(connected.elements.find(el => el.props?.['aria-label'] === 'Add reference image').props.disabled);
+  for (const c of [make(['a.png', 'b.png']), make([], { connected: false }), make([], { loading: true }), make([], { error: 'Offline' })]) {
+    assert.equal(generate(c).props.disabled, true);
+    c.elements.find(el => el.type === 'textarea').props.onKeyDown({ key: 'Enter', metaKey: true, preventDefault() {} });
+    assert.equal(c.submissions(), 0);
+  }
+});
+
+test('Soul 2 only shows ready characters and blocks generation if a saved character disappears', () => {
+  const make = (soulCharacters, references = [], higgsfieldSoulId = 'actor-a') =>
+    composer('higgsfield-soul-2', { mode: 'image', references, higgsfieldStyleId: 'style-a', higgsfieldSoulId,
+      higgsfield: { soulStyles: [{ id: 'style-a', name: 'Editorial' }], soulCharacters } });
+  const generate = c => c.elements.find(el => el.type === 'button' && textContent(el) === 'Generate');
+  const character = c => c.elements.find(el => el.props?.label === 'Soul character');
+  const ready = make([{ id: 'actor-a', name: 'Ari' }]);
+  assert.equal(character(ready).props.value, 'actor-a');
+  generate(ready).props.onClick();
+  assert.equal(ready.submitted[0].higgsfieldSoulId, 'actor-a');
+  assert.equal(ready.submitted[0].higgsfieldStyleId, 'style-a');
+  const none = make([], [], '');
+  assert.equal(character(none), undefined);
+  assert.equal(generate(none).props.disabled, false);
+  for (const catalog of [[], [{ id: 'actor-b', name: 'Another character' }]]) {
+    const expired = make(catalog);
+    assert.equal(generate(expired).props.disabled, true);
+    generate(expired).props.onClick();
+    assert.equal(expired.submissions(), 0);
+    const missing = expired.elements.find(el => el.type === 'HiggsfieldCredits').props.missingSelection;
+    assert.equal(missing.label, 'character');
+    missing.clear();
+    assert.equal(expired.state.settings.higgsfieldSoulId, undefined);
+    assert.equal(expired.state.settings.higgsfieldStyleId, 'style-a');
+  }
+  const reference = make([], ['portrait.png']);
+  assert.equal(character(reference), undefined);
+  assert.equal(generate(reference).props.disabled, false);
+  generate(reference).props.onClick();
+  assert.equal(reference.submitted[0].higgsfieldStyleId, undefined);
+  assert.equal(reference.submitted[0].higgsfieldSoulId, undefined);
+});
 
 test('dropping multiple images uses the same processed files and upload path as the picker', async () => {
   const processed = [];
@@ -324,7 +421,7 @@ for (const terminal of ['completed', 'failed']) {
       single: async () => ({ data: { ...generation, status: terminal } }) };
     try {
       const { useChatGenerationPolling } = load('src/lib/useChatGenerationPolling.ts', {
-        react: { useEffect: effect => { cleanup = effect(); } },
+        react: { useEffect: effect => { cleanup = effect(); }, useRef: current => ({ current }) },
         '@/lib/stores/chatStore': { useChatStore },
         '@/lib/stores/galleryStore': { useGalleryStore: { getState: () => ({ addGeneration: item => gallery.push(item) }) } },
         '@/lib/supabase/client': { createClient: () => ({ from: () => query }) },

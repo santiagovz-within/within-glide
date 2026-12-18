@@ -36,11 +36,11 @@ async function resolveState(token: string | undefined): Promise<ViewState> {
 
   const { data: profile } = await supabase
     .from('profiles')
-    .select('is_admin')
+    .select('is_admin, approved')
     .eq('id', user.id)
     .single();
 
-  if (!profile?.is_admin) return { kind: 'not_admin' };
+  if (!profile?.is_admin || !profile.approved) return { kind: 'not_admin' };
 
   try {
     const result = await approveAccessRequest(token, user.id);

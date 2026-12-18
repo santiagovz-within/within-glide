@@ -6,6 +6,7 @@ import { FAL_MODELS } from '@/lib/api/models';
 import type { FlowData, NodeType } from '@/types';
 import { videoGenerationMetadata } from '@/lib/seedanceDraft';
 import { savedGenerationPrompt } from '@/lib/generationPromptHistory';
+import { isClientId as isUuid } from '@/lib/flowClients';
 
 interface TrackedJob {
   id: string;
@@ -19,6 +20,13 @@ interface TrackedJob {
 // Supabase caps result sets. Recovery must not silently omit older jobs when
 // an account has more than one page of flows or generations.
 const PAGE_SIZE = 500;
+
+// MCP jobs use Glide's generation UUID for polling. Keep Fal's billing IDs separate.
+function trackingId(row: { id: string; parameters: Record<string, unknown> | null; fal_request_id: string | null }) {
+  if (row.parameters?.provider !== 'higgsfield') return row.fal_request_id;
+  const endpoint = row.parameters.endpoint;
+  return typeof endpoint === 'string' && endpoint.startsWith('higgsfield/') ? row.id : null;
+}
 
 function resolveEndpoint(
   model: string,
@@ -71,12 +79,11 @@ async function recover(trackedJobs: TrackedJob[]) {
         .eq('status', 'processing')
         .not('source_id', 'is', null)
         .not('node_id', 'is', null)
-        .not('fal_request_id', 'is', null)
         .order('created_at', { ascending: true })
         .order('id')
         .range(offset, offset + PAGE_SIZE - 1);
       if (error) throw new Error(error.message);
-      pending.push(...(data ?? []));
+      pending.push(...(data ?? []).filter(trackingId));
       if (!data || data.length < PAGE_SIZE) break;
     }
 
@@ -111,7 +118,7 @@ async function recover(trackedJobs: TrackedJob[]) {
     // A different tab may have persisted a result just before this tab closed.
     // Include terminal rows still referenced by a node, so reopening finishes
     // the node instead of leaving it processing forever.
-    const knownIds = new Set(pending.map((generation) => generation.fal_request_id));
+    const knownIds = new Set(pending.map(trackingId));
     const savedIds = new Set<string>();
     for (const flow of flowMap.values()) {
       for (const node of (flow.flow_data as FlowData | undefined)?.nodes ?? []) {
@@ -127,13 +134,23 @@ async function recover(trackedJobs: TrackedJob[]) {
     for (const job of trackedJobs) for (const id of job.requestIds ?? []) savedIds.add(id);
     const missingIds = [...savedIds].filter((id) => !knownIds.has(id));
     for (let offset = 0; offset < missingIds.length; offset += PAGE_SIZE) {
+      const ids = missingIds.slice(offset, offset + PAGE_SIZE);
       const { data, error } = await admin.from('generations')
         .select(selection)
         .eq('user_id', user.id)
         .eq('source_type', 'canvas')
-        .in('fal_request_id', missingIds.slice(offset, offset + PAGE_SIZE));
+        .in('fal_request_id', ids);
       if (error) throw new Error(error.message);
       pending.push(...(data ?? []));
+      // A completed MCP row has no Fal ID. Nodes may still reference it by
+      // UUID even if the attempt's generationRunId never made it to autosave.
+      const uuids = ids.filter(isUuid);
+      if (!uuids.length) continue;
+      const mcp = await admin.from('generations').select(selection)
+        .eq('user_id', user.id).eq('source_type', 'canvas')
+        .eq('parameters->>provider', 'higgsfield').in('id', uuids);
+      if (mcp.error) throw new Error(mcp.error.message);
+      pending.push(...(mcp.data ?? []));
     }
     // A submission can finish while its browser is closing, before node
     // autosave records the request ID. Its persisted attempt token is exact.
@@ -148,19 +165,24 @@ async function recover(trackedJobs: TrackedJob[]) {
         .eq('user_id', user.id).eq('source_type', 'canvas')
         .in('parameters->>generationRunId', runIds.slice(offset, offset + PAGE_SIZE));
       if (error) throw new Error(error.message);
-      const known: Set<string> = new Set(pending.map((generation) => generation.fal_request_id as string));
-      pending.push(...(data ?? []).filter((generation) => !known.has(generation.fal_request_id)));
+      const known: Set<string | null> = new Set(pending.map(trackingId));
+      pending.push(...(data ?? []).filter((generation) => !known.has(trackingId(generation))));
     }
     pending.sort((a, b) => a.created_at.localeCompare(b.created_at));
 
     const generations = (pending ?? []).flatMap((generation) => {
+      // MCP owns completion and canvas attachment through its durable worker.
+      // A browser recovery poll must not start a second finalization lifecycle.
+      if (generation.parameters?.mcpJobId) return [];
+      if (generation.parameters?.operation === 'narration-take') return [];
       // Object edits have their own versions and recovery lifecycle. They must
       // never become a new generation batch or replace its active requests.
       if (generation.parameters?.operation === 'image-edit' || generation.parameters?.operation === 'layerize') return [];
       const flow = flowMap.get(generation.source_id as string);
       const flowData = flow?.flow_data as FlowData | undefined;
       const node = flowData?.nodes?.find((candidate) => candidate.id === generation.node_id);
-      if (!flow || !node || !generation.fal_request_id) return [];
+      const requestId = trackingId(generation);
+      if (!flow || !node || !requestId) return [];
       if (node.type !== 'imageGenNode' && node.type !== 'videoGenNode' && node.type !== 'referenceVideoNode' && node.type !== 'musicGenNode') return [];
       // Old processing rows must not resurrect a node whose batch has ended.
       let nodeData = node.data as Record<string, unknown>;
@@ -181,7 +203,7 @@ async function recover(trackedJobs: TrackedJob[]) {
       if (typeof nodeData.generationRunId === 'string') {
         if (generation.parameters?.generationRunId !== nodeData.generationRunId) return [];
       } else if (savedIds.length > 0) {
-        if (!savedIds.includes(generation.fal_request_id)) return [];
+        if (!savedIds.includes(requestId)) return [];
       } else if (typeof nodeData.generationRunId !== 'string'
         || generation.parameters?.generationRunId !== nodeData.generationRunId) {
         // A processing flag alone cannot identify an historical attempt.
@@ -193,7 +215,7 @@ async function recover(trackedJobs: TrackedJob[]) {
         parameters,
         generation.reference_image_urls as string[] | null,
         node.data as Record<string, unknown>,
-        generation.fal_request_id,
+        requestId,
       );
       if (!endpoint) return [];
       return [{
@@ -203,7 +225,7 @@ async function recover(trackedJobs: TrackedJob[]) {
         nodeType: node.type as NodeType,
         nodeData,
         promptSnapshot: savedGenerationPrompt(generation),
-        requestId: generation.fal_request_id,
+        requestId,
         runId: typeof parameters?.generationRunId === 'string' ? parameters.generationRunId : undefined,
         status: generation.status,
         mediaUrl: generation.media_url || undefined,
@@ -213,7 +235,7 @@ async function recover(trackedJobs: TrackedJob[]) {
         mediaType: generation.media_type === 'audio' ? 'audio' as const : generation.media_type === 'image' ? 'image' as const : 'video' as const,
         slotIndex: typeof parameters?.slotIndex === 'number'
           ? parameters.slotIndex
-          : savedRequests.find((request) => request.requestId === generation.fal_request_id)?.slotIndex,
+          : savedRequests.find((request) => request.requestId === requestId)?.slotIndex,
         createdAt: generation.created_at,
       }];
     });

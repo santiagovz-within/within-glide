@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef, useState, useLayoutEffect } from 'react';
-import { Music, Type, Aperture, Film, Video, Zap, Grid, Layers, Sliders, Pointer, Wand2, Clapperboard, Scissors, FileImage } from 'lucide-react';
+import { Mic, Music, Type, Aperture, Film, Video, Zap, Grid, Layers, Sliders, Pointer, Wand2, Clapperboard, Scissors, FileImage, UserRoundPlus } from 'lucide-react';
 import type { NodeType } from '@/types';
 
 interface NodeOption {
@@ -16,8 +16,10 @@ const NODE_OPTIONS: NodeOption[] = [
   { type: 'mediaInputNode',    label: 'Media Input',      icon: <FileImage size={14} />,  category: 'Input'    },
   { type: 'imageToPromptNode', label: 'Image to Prompt',  icon: <Wand2 size={14} />,      category: 'Input'    },
   { type: 'imageGenNode',      label: 'Image Generation', icon: <Aperture size={14} />,   category: 'Generate' },
+  { type: 'createCharacterNode', label: 'Create Character', icon: <UserRoundPlus size={14} />, category: 'Generate' },
   { type: 'referenceVideoNode', label: 'Reference to Video', icon: <Video size={14} />, category: 'Generate' },
   { type: 'musicGenNode', label: 'Music Generation', icon: <Music size={14} />, category: 'Generate' },
+  { type: 'narrationNode', label: 'Narration', icon: <Mic size={14} />, category: 'Generate' },
   { type: 'videoGenNode',      label: 'Video Generation', icon: <Film size={14} />,       category: 'Generate' },
   { type: 'upscaleMediaNode',  label: 'Upscale Media',    icon: <Zap size={14} />,      category: 'Enhance'  },
   { type: 'modifyNode',        label: 'Modify',           icon: <Sliders size={14} />,  category: 'Enhance'  },
@@ -51,8 +53,8 @@ export function NodeToolbar({ x, y, onAdd, onClose, selectedCount = 0, onGroup, 
     if (!menuRef.current) return;
     const { offsetWidth: w, offsetHeight: h } = menuRef.current;
     setPos({
-      left: x + w > window.innerWidth  ? x - w : x,
-      top:  y + h > window.innerHeight ? y - h : y,
+      left: Math.max(8, x + w > window.innerWidth ? x - w : x),
+      top: Math.max(8, y + h > window.innerHeight ? y - h : y),
     });
   }, [x, y]);
 
@@ -69,11 +71,12 @@ export function NodeToolbar({ x, y, onAdd, onClose, selectedCount = 0, onGroup, 
 
       <div
         ref={menuRef}
-        className="fixed z-50 rounded-xl overflow-hidden shadow-xl"
+        className="fixed z-50 rounded-xl overflow-y-auto shadow-xl"
         style={{
           left,
           top,
           width: MENU_WIDTH,
+          maxHeight: 'calc(100dvh - 16px)',
           // Hide until positioned so there's no flash at the wrong location
           visibility: pos ? 'visible' : 'hidden',
           background: 'var(--color-bg-surface)',

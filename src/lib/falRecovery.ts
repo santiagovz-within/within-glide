@@ -1,4 +1,5 @@
 import type { createClient } from '@/lib/supabase/server';
+import { isClientId } from '@/lib/flowClients';
 import { isHistoricalGeneration } from '@/lib/generationRecoveryPolicy';
 
 type Client = Awaited<ReturnType<typeof createClient>>;
@@ -12,6 +13,19 @@ export interface RecoverableGeneration {
 const RECENT_CONFIRMATION_MS = 24 * 60 * 60 * 1000;
 const CONFIRMATION_WRITE_INTERVAL_MS = 60 * 60 * 1000;
 const RECOVERY_ERROR = 'Recovery expired: this generation is over 30 days old and its status or result could not be recovered. Please generate again.';
+
+// Older tabs recover jobs from every canvas and send every poll to Fal. A
+// Higgsfield request uses the Glide generation UUID, never a fal_request_id.
+export async function isHiggsfieldPoll(client: Client, userId: string, requestId: string, endpoint: string | null) {
+  if (!isClientId(requestId)) return false;
+  if (endpoint?.startsWith('higgsfield/')) return true;
+  // A persisted request can also have a missing or stale endpoint. Only check
+  // the signed-in user's rows, and let lookup errors retry instead of failing a job.
+  const { data, error } = await client.from('generations').select('id')
+    .eq('id', requestId).eq('user_id', userId).eq('parameters->>provider', 'higgsfield').maybeSingle();
+  if (error) throw new Error(`Could not look up generation provider: ${error.message}`);
+  return !!data;
+}
 
 function lastConfirmedAt(generation: RecoverableGeneration): number {
   const value = generation.parameters?.falLastConfirmedActiveAt;

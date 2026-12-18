@@ -87,6 +87,7 @@ test('masked image requests distinguish the strict base image from ordinary tran
 test('model image validation runs before any budget reservation or paid submission and failures are safely marked', async () => {
   const events = []; let rejectImage = true;
   const api = load('src/lib/budgetedFal.ts', {
+    '@/lib/api/narration': load('src/lib/api/narration.ts'),
     '@fal-ai/client': { ApiError: class extends Error {}, fal: { queue: { submit: async (_endpoint, options) => {
       events.push('submit'); assert.equal(options.input.image_url, 'prepared'); return { request_id: 'request' };
     } } } },

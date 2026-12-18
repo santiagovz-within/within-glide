@@ -37,7 +37,7 @@ export async function getAdminEmails(admin: AdminClient = createAdminClient()): 
   const { data: admins, error } = await admin
     .from('profiles')
     .select('id')
-    .eq('is_admin', true);
+    .eq('is_admin', true).eq('approved', true);
 
   if (error) {
     console.error('[access-requests] failed to load admins:', error.message);

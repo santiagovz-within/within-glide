@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import { recoverAudioGenerations, pollAudioGeneration } from '@/lib/audioGeneration';
+import { recoverAudioGenerations, recoverCanvasNarrations, pollAudioGeneration } from '@/lib/audioGeneration';
 import { isAudioPending, useAudioStore } from '@/lib/stores/audioStore';
 
 /** Keep queued recordings moving while the user works elsewhere in the dashboard. */
@@ -14,11 +14,13 @@ export function AudioGenerationManager() {
       if (cancelled) return;
       if (Date.now() - lastRecovery >= 15_000) {
         lastRecovery = Date.now();
-        await recoverAudioGenerations().catch(() => undefined);
+        await Promise.allSettled([recoverAudioGenerations(), recoverCanvasNarrations()]);
       }
       if (cancelled) return;
-      await Promise.allSettled(Object.values(useAudioStore.getState().generations)
-        .filter(isAudioPending).map(pollAudioGeneration));
+      const pending = Object.values(useAudioStore.getState().generations).filter(isAudioPending);
+      for (let i = 0; i < pending.length && !cancelled; i += 4) {
+        await Promise.allSettled(pending.slice(i, i + 4).map(pollAudioGeneration));
+      }
       if (!cancelled) timer = setTimeout(tick, 3_000);
     };
     void tick();

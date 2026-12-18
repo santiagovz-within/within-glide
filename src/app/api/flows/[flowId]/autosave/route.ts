@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
 import { signFlowMedia } from '@/lib/flowMedia';
-import { mergeGenerationNodes } from '@/lib/generationReconciliation';
+import { mergeGenerationNodes, mcpGraphRevision } from '@/lib/generationReconciliation';
 import { shouldActivateFlow } from '@/lib/utils/flowPersistence';
 import type { FlowData } from '@/types';
 
@@ -23,8 +23,15 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     if (!flow) return NextResponse.json({ error: 'Flow not found' }, { status: 404 });
     if (flow.user_id !== user.id) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     const saved = flow.flow_data as FlowData;
+    const connectorRevision = mcpGraphRevision(saved);
+    if (connectorRevision && body.baseMcpRevision !== connectorRevision) {
+      return NextResponse.json({ error: 'This flow changed through Claude. Reload the saved flow before continuing.', code: 'mcp_revision_conflict' }, { status: 409 });
+    }
     const flowData: FlowData = { ...body.flowData,
       nodes: mergeGenerationNodes(body.flowData.nodes, saved.nodes ?? [], body.baseNodes) };
+    // Clients cannot forge connector metadata; retain idempotency and revision state.
+    delete flowData._mcp;
+    if (saved._mcp) flowData._mcp = saved._mcp;
     const nodeIds = new Set(flowData.nodes.map((node) => node.id));
     flowData.edges = flowData.edges.filter((edge) => nodeIds.has(edge.source) && nodeIds.has(edge.target));
     const updatedAt = new Date(Math.max(Date.now(), Date.parse(flow.updated_at) + 1)).toISOString();

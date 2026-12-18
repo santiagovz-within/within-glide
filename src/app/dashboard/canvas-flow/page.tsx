@@ -11,7 +11,8 @@ import {
 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { ClientPickerDialog } from '@/components/clients/ClientPickerDialog';
-import type { Flow } from '@/types';
+import type { Flow, FlowData } from '@/types';
+import { resetNarrations } from '@/lib/narrationNodes';
 import { formatDistanceToNow } from '@/lib/utils/date';
 import { isGcsRef, isSignedGcsUrl, resolveGcsRefs } from '@/lib/utils/mediaUtils';
 import { uploadImageRefToStorage } from '@/lib/utils/uploadImage';
@@ -239,7 +240,7 @@ export default function CanvasFlowPage() {
   const [baseFlows, setBaseFlows] = useState<FlowCardSummary[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading]     = useState(true);
-  const [creation, setCreation] = useState<{ title: string; flowData: Record<string, unknown>; startAsDraft: boolean } | null>(null);
+  const [creation, setCreation] = useState<{ title: string; flowData: FlowData; startAsDraft: boolean } | null>(null);
   const [isCreatingFlow, setIsCreatingFlow] = useState(false);
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [editingBaseId, setEditingBaseId] = useState<string | null>(null);
@@ -357,7 +358,7 @@ export default function CanvasFlowPage() {
 
   async function createNewFlow(
     title = UNTITLED_FLOW_TITLE,
-    flowData: Record<string, unknown> = { nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } },
+    flowData: FlowData = { nodes: [], edges: [], viewport: { x: 0, y: 0, zoom: 1 } },
     startAsDraft = true,
   ) {
     if (isCreatingFlow) return;
@@ -401,9 +402,9 @@ export default function CanvasFlowPage() {
     try {
       const response = await fetch(`/api/flows/${flow.id}`);
       if (!response.ok) throw new Error('Unable to load this base flow');
-      const result = await response.json() as { data?: { flow_data?: Record<string, unknown> } };
+      const result = await response.json() as { data?: { flow_data?: FlowData } };
       if (!result.data?.flow_data) throw new Error('This base flow has no flow data');
-      await createNewFlow(flow.title, result.data.flow_data, false);
+      await createNewFlow(flow.title, resetNarrations(result.data.flow_data), false);
     } catch (error) {
       console.error('[CanvasFlow] Failed to open base flow:', error);
       alert('Could not open this base flow. Please try again.');

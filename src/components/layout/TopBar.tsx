@@ -370,7 +370,7 @@ export function TopBar({
                   color: 'var(--color-white-muted)',
                   border: 'var(--border-default)',
                 }}
-                title="Permanently keep this new Flow's Fal generations in Glide storage only"
+                title="Permanently keep generations in Glide storage and disable Higgsfield for this Flow"
               >
                 <HardDrive size={12} />
                 Enable GCS only
@@ -495,7 +495,8 @@ export function TopBar({
               className="mt-3 text-xs leading-5"
               style={{ color: 'var(--color-white-muted)' }}
             >
-              This must be enabled before the first Fal generation in this Flow.
+              Enable this before the first Fal or Higgsfield generation in this Flow.
+              Higgsfield saves media in its own library, so it will be unavailable here.
             </p>
 
             {gcsOnlyError && (

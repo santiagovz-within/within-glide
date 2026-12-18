@@ -6,6 +6,7 @@ import { getFalEndpointPrice } from '@/lib/falPricingServer';
 import { estimateFalCost, type FalEndpointPrice } from '@/lib/falPricing';
 import { getFalPricingRule } from '@/lib/api/models';
 import { MUSIC_MODELS, estimateMusicCost } from '@/lib/api/music';
+import { NARRATION_MODELS, estimateNarrationCost } from '@/lib/api/narration';
 import { bindFalRequest, falUsageWebhookUrl, resolveFalUsage, stampFalUsage, type FalUsageContext } from '@/lib/falUsage';
 import { prepareFalImageInput } from '@/lib/providerImageInputs';
 
@@ -16,6 +17,10 @@ const positive = (value: unknown, fallback: number) => typeof value === 'number'
  * replaces it. Variable/token-priced work without an estimate gets a $1 hold;
  * already-running jobs may settle above their hold, stopping further submits. */
 export function falBudgetHold(endpoint: string, input: Record<string, unknown>, price?: FalEndpointPrice): number {
+  const narration = NARRATION_MODELS.find(model => model.endpoint === endpoint);
+  if (narration && typeof input.text === 'string' && input.text.length) {
+    return estimateNarrationCost(narration.id, Array.from(input.text).length);
+  }
   const music = MUSIC_MODELS.find(model => model.endpoint === endpoint);
   if (music) {
     const duration = positive(input.music_length_ms, 0) / 1000 || positive(input.duration ?? input.duration_seconds ?? input.max_duration, music.maxDuration);

@@ -55,7 +55,7 @@ function routeHarness() {
   return { rows, submitted, attempts: () => attempts, post: body => POST({ json: async () => body }) };
 }
 
-test('Veo is directly below Seedance 2.0 in both menus and normalizes incompatible saved settings', () => {
+test('Veo follows Seedance 2.0 in the Fal catalogs and normalizes incompatible saved settings', () => {
   for (const menu of [models.VIDEO_MODELS, reference.REFERENCE_VIDEO_MODELS]) {
     assert.equal(menu[menu.findIndex(model => model.id === 'seedance-2') + 1].id, 'veo-3-1');
   }
@@ -171,32 +171,39 @@ function textContent(tree) {
   if (Array.isArray(tree)) return tree.map(textContent).join('');
   return tree?.props ? textContent(tree.props.children) + textContent(tree.props.footer) : '';
 }
-function renderNode(kind, { model = 'veo-3-1', withVideo = false, withEndFrame = false } = {}) {
+function renderNode(kind, { model = 'veo-3-1', withVideo = false, withEndFrame = false,
+  withImage = true, settings = {}, connected = true, clip } = {}) {
   const data = { ...base, model, aspectRatio: '16:9', status: 'idle', startFrameUrl: images[0],
-    ...(withEndFrame ? { endFrameUrl: images[1] } : {}) };
+    ...(withEndFrame ? { endFrameUrl: images[1] } : {}), ...settings };
   const edges = [{ id: 'start', target: 'node', source: 'image', targetHandle: 'start_frame' },
     ...(withEndFrame ? [{ id: 'end', target: 'node', source: 'end', targetHandle: 'end_frame' }] : [])];
   const state = { currentFlow: { id: 'flow' }, nodes: [], edges };
   const useFlowStore = selector => selector(state);
+  useFlowStore.getState = () => ({ consumeGcsOnlyEligibility() {} });
+  const requests = [];
   const dependencies = {
     react: { useEffect() {}, useLayoutEffect() {}, useRef: () => ({ current: null }),
       useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}] },
     'next/image': { default: 'Image' },
     '@/lib/stores/flowStore': { useFlowStore },
     '@/lib/stores/generationStore': { generationJobId: () => 'job', useGenerationStore: selector => selector({ jobs: {} }) },
-    '@/lib/generationTracker': {}, '@/lib/utils/download': {},
+    '@/lib/generationTracker': { startTrackedVideoGeneration: input => requests.push(input) }, '@/lib/utils/download': {},
+    '@/lib/useHiggsfieldOptions': { useHiggsfieldOptions: () => ({
+      connected, loading: false, error: null, presets: [{ id: 'style', name: 'Cel animation' }],
+    }) },
     '@/lib/useGenerationHistoryPrompt': { useGenerationHistoryPrompt: () => ({}) },
     '@/lib/useFalCostEstimate': { useFalCostEstimateValue: () => 3.2 },
-    '@/lib/useMediaMetadata': { useMediaMetadata: () => new Map() },
+    '@/lib/useMediaMetadata': { useMediaMetadata: () => new Map([['https://example.com/clip.mp4', clip]]) },
     '../referenceVideoInputs': {
       REFERENCE_IMAGE_HANDLE: 'reference_images', REFERENCE_VIDEO_HANDLE: 'reference_videos',
       getReferenceVideoTaggableInputs: () => [],
-      getReferenceVideoInputs: () => ({ images: [{ edgeId: 'image', url: images[0] }],
+      getReferenceVideoInputs: () => ({ images: withImage ? [{ edgeId: 'image', url: images[0] }] : [],
         videos: withVideo ? [{ edgeId: 'clip', url: 'https://example.com/clip.mp4' }] : [] }),
     },
     './ImageGenerationGlass.module.css': {},
   };
   const components = {
+    HiggsfieldCredits: ['HiggsfieldCredits'], HiggsfieldPresetSelect: ['HiggsfieldPresetSelect'],
     NodeWrapper: ['NodeWrapper'], TypedHandle: ['TypedHandle'], PromptEditor: ['PromptEditor'],
     ReferenceInputRow: ['ReferenceInputRow'], DisconnectInputButton: ['DisconnectInputButton'],
     ModelSelect: ['ModelSelect'], NodeSelect: ['NodeSelect'], AspectRatioGlyph: ['AspectRatioGlyph'],
@@ -209,8 +216,69 @@ function renderNode(kind, { model = 'veo-3-1', withVideo = false, withEndFrame =
   dependencies['../CanvasMedia'] = dependencies['@/components/canvas/CanvasMedia'] = { CanvasImage: 'CanvasImage', CanvasVideo: 'CanvasVideo' };
   const Component = load(`src/components/canvas/nodes/${kind}.tsx`, dependencies)[kind];
   const tree = Component({ id: 'node', data });
-  return { tree, elements: elements(tree) };
+  return { tree, elements: elements(tree), requests };
 }
+
+test('Genjutsu exposes only clip editing settings and submits exclusively through Higgsfield', () => {
+  const model = 'higgsfield-genjutsu';
+  const menu = reference.REFERENCE_VIDEO_OPTIONS.map(option => option.id);
+  const seedance = menu.indexOf('seedance-2');
+  assert.deepEqual(menu.slice(seedance, seedance + 3), ['seedance-2', model, 'veo-3-1']);
+  assert.equal(menu.filter(id => id === model).length, 1);
+  assert.throws(() => reference.buildReferenceVideoInput({ model }), /Unknown/);
+  assert.ok(!models.getFalPricingEndpointIds().includes('higgsfield/genjutsu'));
+  for (const mode of ['motion-transfer', 'object-swap', 'restyle']) {
+    const node = renderNode('ReferenceVideoNode', { model, withVideo: true, withImage: mode !== 'restyle',
+      settings: { prompt: mode === 'restyle' ? 'An unused @image1' : '', genjutsuMode: mode, genjutsuPreset: 'style', draftMode: true,
+        generateAudio: true, referenceDuration: 12, videoResolution: '1080p' } });
+    assert.deepEqual(node.elements.find(el => el.props?.label === 'Genjutsu mode').props.options,
+      ['Motion transfer', 'Object swap', 'Restyle']);
+    assert.deepEqual(node.elements.find(el => el.props?.label === 'Resolution').props.options,
+      ['480p', '720p', '1080p']);
+    assert.equal(node.elements.some(el => el.type === 'HiggsfieldPresetSelect'), mode === 'restyle');
+    assert.equal(node.elements.some(el => el.type === 'PromptEditor'), mode !== 'restyle');
+    assert.equal(node.elements.some(el => el.props?.id === 'prompt'), mode !== 'restyle');
+    assert.ok(node.elements.some(el => el.type === 'HiggsfieldCredits'));
+    assert.ok(!node.elements.some(el => el.type === 'FalCostEstimate' || el.type === 'SeedanceDraftActions'
+      || ['Seconds to generate', 'Aspect ratio'].includes(el.props?.label) || el.props?.['aria-label'] === 'Generate audio'));
+    const generate = node.elements.find(el => el.type === 'button' && textContent(el).startsWith('Generate'));
+    assert.equal(generate.props.disabled, false);
+    generate.props.onClick();
+    assert.equal(node.requests.length, 1);
+    const [request] = node.requests;
+    assert.equal(request.submissionUrl, '/api/higgsfield/generate');
+    assert.equal(request.endpoint, 'higgsfield/genjutsu');
+    assert.deepEqual(request.payload, {
+      model, generationMode: 'reference-to-video', videoResolution: '1080p', genjutsuMode: mode,
+      ...(mode === 'restyle' ? { genjutsuPreset: 'style' } : { prompt: '' }),
+      referenceImageUrls: mode === 'restyle' ? [] : [images[0]], referenceVideoUrls: ['https://example.com/clip.mp4'],
+      sourceType: 'canvas', sourceId: 'flow', nodeId: 'node',
+    });
+  }
+});
+
+test('Genjutsu prevents incompatible references, stale styles and disconnected submissions', () => {
+  const model = 'higgsfield-genjutsu';
+  for (const options of [
+    { connected: false }, { withVideo: false }, { withImage: false },
+    { settings: { genjutsuMode: 'restyle', genjutsuPreset: 'deleted' } },
+    { clip: { width: 1280, height: 720, duration: 3 } },
+    { settings: { genjutsuMode: 'object-swap' }, clip: { width: 320, height: 240, duration: 8 } },
+  ]) {
+    const node = renderNode('ReferenceVideoNode', { model, withVideo: true, ...options });
+    const generate = node.elements.find(el => el.type === 'button' && textContent(el).startsWith('Generate'));
+    assert.equal(generate.props.disabled, true);
+    generate.props.onClick();
+    assert.equal(node.requests.length, 0);
+  }
+  for (const mode of reference.GENJUTSU_MODES) {
+    const config = reference.getReferenceVideoModel(model, mode.id);
+    assert.equal(config.maxVideos, 1);
+    assert.equal(config.maxReferences, config.maxImages + 1);
+    assert.match(reference.genjutsuInputError(mode, config.maxImages + 1, 1, null, '', true), /up to/);
+    assert.match(reference.genjutsuInputError(mode, config.maxImages, 2, null, '', true), /one source/);
+  }
+});
 
 test('Veo reference controls lock 8s, hide the video input, and keep old video connections removable', () => {
   const node = renderNode('ReferenceVideoNode');

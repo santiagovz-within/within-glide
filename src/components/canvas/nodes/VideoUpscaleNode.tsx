@@ -11,7 +11,8 @@ import { playSuccessSound } from '@/lib/utils/sound';
 import { useState } from 'react';
 import { NodeWrapper } from './NodeWrapper';
 import { TypedHandle, PORT_COLORS } from './TypedHandle';
-import type { VideoUpscaleNodeData, VideoGenNodeData, VideoInputNodeData } from '@/types';
+import type { VideoUpscaleNodeData } from '@/types';
+import { getNodeMediaUrls } from '../mediaOutputs';
 import { useFlowStore } from '@/lib/stores/flowStore';
 import { CanvasVideo } from '@/components/canvas/CanvasMedia';
 import { cn } from '@/lib/utils/cn';
@@ -31,14 +32,9 @@ export function VideoUpscaleNode({ data, selected, id }: NodeProps & { data: Vid
   const incomingEdge = storeEdges.find(e => e.target === id && e.targetHandle === 'video_in');
   const sourceNode = incomingEdge ? storeNodes.find(n => n.id === incomingEdge.source) : undefined;
 
-  let inputVideoUrl: string | undefined;
-  if ((sourceNode?.type === 'videoGenNode' || sourceNode?.type === 'referenceVideoNode')) {
-    inputVideoUrl = (sourceNode.data as VideoGenNodeData).videoUrl;
-  } else if (sourceNode?.type === 'videoInputNode') {
-    inputVideoUrl = (sourceNode.data as VideoInputNodeData).videoUrl;
-  } else if (sourceNode?.type === 'videoUpscaleNode') {
-    inputVideoUrl = (sourceNode.data as VideoUpscaleNodeData).videoUrl;
-  }
+  const inputVideoUrl = sourceNode
+    ? getNodeMediaUrls(sourceNode, 'video', incomingEdge?.sourceHandle)[0]
+    : undefined;
 
   const upscaleFactor = data.upscaleFactor ?? 2;
   const inputMetadata = useMediaMetadata(inputVideoUrl ? [inputVideoUrl] : [], 'video').get(inputVideoUrl ?? '');
