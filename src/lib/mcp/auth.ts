@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createAdminClient } from '@/lib/supabase/server';
-import { getMcpMetadataUrl, getMcpResourceUrl, MCP_CLIENT_ID, MCP_SCOPES, type McpScope } from './oauthConfig';
+import { getMcpClient, getMcpMetadataUrl, getMcpResourceUrl, MCP_SCOPES, type McpScope } from './oauthConfig';
 
 export interface McpActor {
   userId: string;
@@ -53,9 +53,10 @@ export async function authenticateMcpRequest(request: Request): Promise<McpActor
     .select('id, user_id, client_id, resource, revoked_at, expires_at')
     .eq('id', token.grant_id).maybeSingle();
   if (grantError) throw new McpAuthError(503, 'temporarily_unavailable', 'Glide could not verify this connection.');
-  if (!grant || grant.revoked_at || Date.parse(grant.expires_at) <= Date.now()
-    || grant.client_id !== MCP_CLIENT_ID || grant.resource !== getMcpResourceUrl()) {
-    throw new McpAuthError(401, 'invalid_token', 'The Glide connection was revoked or expired. Reconnect in Claude.');
+  const client = grant && getMcpClient(grant.client_id);
+  if (!grant || !client || grant.revoked_at || Date.parse(grant.expires_at) <= Date.now()
+    || grant.resource !== getMcpResourceUrl()) {
+    throw new McpAuthError(401, 'invalid_token', `The Glide connection was revoked or expired. Reconnect in ${client?.name ?? 'Claude'}.`);
   }
   await requireApprovedWithinUser(grant.user_id, admin);
   return { userId: grant.user_id, clientId: grant.client_id, grantId: grant.id, scopes: token.scopes };

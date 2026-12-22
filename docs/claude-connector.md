@@ -48,6 +48,26 @@ No Supabase OAuth Server feature, external OAuth application, new Google OAuth
 callback or new provider account is required. The existing Glide Google login
 returns to the connector consent screen through its existing `next` parameter.
 
+## WITHIN Generation Tools
+
+Glide also registers `glide-within-generation-tools` as a public client. Apply
+[`031_mcp_generation_tools.sql`](../supabase/migrations/031_mcp_generation_tools.sql)
+after the existing MCP migrations and before deploying this registration.
+The exact callback is
+`https://creative-tools-probe-826731196355.us-central1.run.app/connect/glide/callback`.
+Each registration can use only its own callback.
+
+Use authorization code with S256 PKCE, no client secret, and
+`glide:read glide:write glide:generate`. Send
+`resource=https://within-glide.cloud.run/api/mcp` on authorization, code exchange
+and refresh. Save the new refresh token on every refresh. Reusing the previous
+one revokes the connection. The 30-day expiry runs from consent.
+
+Generation uses the approving Glide user's account and budget. Choose the
+brand through the owned flow's `flow_id` on each `process_image` or `process_video`
+call. Use `get_context` to find a flow or `create_flow` with the Glide business
+`client_id`. This ID is separate from the OAuth registration.
+
 ## Employee setup
 
 1. In Claude, open **Settings → Connectors → Add custom connector**.

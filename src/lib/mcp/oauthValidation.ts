@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { getMcpResourceUrl, MCP_CLIENT_ID, MCP_REDIRECT_URI, MCP_SCOPES, type McpScope } from './oauthConfig';
+import { getMcpClient, getMcpResourceUrl, MCP_SCOPES, type McpScope } from './oauthConfig';
 import { McpAuthError } from './auth';
 
 export function sameSecret(a: string | null | undefined, b: string | null | undefined): boolean {
@@ -21,17 +21,19 @@ export function parseMcpScopes(value: string): McpScope[] {
   }
   return scopes as McpScope[];
 }
-export function validateMcpClient(clientId: string): void {
-  if (clientId !== MCP_CLIENT_ID) throw new McpAuthError(400, 'invalid_client', 'Choose your own OAuth client in Claude and use client ID glide-claude.');
+export function validateMcpClient(clientId: string) {
+  const client = getMcpClient(clientId);
+  if (!client) throw new McpAuthError(400, 'invalid_client', 'Choose your own OAuth client in Claude and use client ID glide-claude.');
+  return client;
 }
 export function validateMcpResource(resource: string): void {
   if (resource !== getMcpResourceUrl()) throw new McpAuthError(400, 'invalid_target', 'The resource must match this Glide MCP endpoint.');
 }
 export function parseAuthorizationRequest(params: URLSearchParams) {
   const clientId = readUnique(params, 'client_id');
-  validateMcpClient(clientId);
+  const client = validateMcpClient(clientId);
   const redirectUri = readUnique(params, 'redirect_uri');
-  if (redirectUri !== MCP_REDIRECT_URI) throw new McpAuthError(400, 'invalid_request', 'Unrecognized Claude callback.');
+  if (redirectUri !== client.redirectUri) throw new McpAuthError(400, 'invalid_request', `Unrecognized ${client.name} callback.`);
   if (readUnique(params, 'response_type') !== 'code') throw new McpAuthError(400, 'unsupported_response_type', 'Only authorization code is supported.');
   const resource = readUnique(params, 'resource');
   validateMcpResource(resource);
@@ -42,7 +44,7 @@ export function parseAuthorizationRequest(params: URLSearchParams) {
   const state = readUnique(params, 'state', false);
   if (state.length > 2048) throw new McpAuthError(400, 'invalid_request', 'State is too long.');
   const scopes = parseMcpScopes(readUnique(params, 'scope', false) || MCP_SCOPES.join(' '));
-  return { clientId, redirectUri, resource, challenge, state, scopes };
+  return { clientId, clientName: client.name, redirectUri: client.redirectUri, resource, challenge, state, scopes };
 }
 export function pkceChallenge(verifier: string): string {
   if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) {

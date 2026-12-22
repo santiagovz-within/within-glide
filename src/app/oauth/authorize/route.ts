@@ -18,16 +18,17 @@ export async function GET(request: NextRequest) {
     const csrf = newCsrf();
     const inputs = ['client_id', 'redirect_uri', 'response_type', 'resource', 'code_challenge', 'code_challenge_method', 'state', 'scope']
       .map(key => hiddenInput(key, params.get(key) ?? '')).join('');
-    return withCsrf(oauthPage('Connect Claude to Glide', `
-      <p>Claude will act on behalf of <strong class="email">${escapeOAuthHtml(browser.user.email)}</strong>.</p>
-      <p>Allow Claude to:</p><ul>${authorization.scopes.map(scope => `<li>${escapeOAuthHtml(MCP_SCOPE_LABELS[scope])}</li>`).join('')}</ul>
+    const name = escapeOAuthHtml(authorization.clientName);
+    return withCsrf(oauthPage(`Connect ${authorization.clientName} to Glide`, `
+      <p>${name} will act on behalf of <strong class="email">${escapeOAuthHtml(browser.user.email)}</strong>.</p>
+      <p>Allow ${name} to:</p><ul>${authorization.scopes.map(scope => `<li>${escapeOAuthHtml(MCP_SCOPE_LABELS[scope])}</li>`).join('')}</ul>
       <p>Image and video operations use your existing Glide generation budget.</p>
       <form method="post" action="/oauth/authorize">${inputs}${hiddenInput('csrf', csrf)}
         <div class="actions"><button class="primary" type="submit" name="decision" value="allow">Allow access</button><button type="submit" name="decision" value="deny">Cancel</button></div>
       </form>
       <p class="note">This connection lasts up to 30 days. You can disconnect it at any time.</p>
       <footer><a href="/oauth/connections">Manage connections</a></footer>
-    `), csrf);
+    `, 200, authorization.redirectUri), csrf);
   } catch (error) { return oauthBrowserError(error); }
 }
 export async function POST(request: NextRequest) {
@@ -36,7 +37,7 @@ export async function POST(request: NextRequest) {
     assertOAuthCsrf(request, form);
     const authorization = parseAuthorizationRequest(form);
     const browser = await browserUser(request);
-    if (browser.redirect) throw new McpAuthError(401, 'access_denied', 'Your Glide session expired. Return to Claude and connect again.');
+    if (browser.redirect) throw new McpAuthError(401, 'access_denied', `Your Glide session expired. Return to ${authorization.clientName} and connect again.`);
     const decision = readUnique(form, 'decision');
     const redirect = new URL(authorization.redirectUri);
     if (authorization.state) redirect.searchParams.set('state', authorization.state);

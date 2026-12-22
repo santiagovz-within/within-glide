@@ -31,6 +31,11 @@ const { hashMcpToken } = m.load('auth');
 const user = '00000000-0000-4000-8000-000000000001';
 const other = '00000000-0000-4000-8000-000000000002';
 const resource = 'https://glide.example.com/api/mcp';
+const generationTools = {
+  client: 'glide-within-generation-tools',
+  redirect: 'https://creative-tools-probe-826731196355.us-central1.run.app/connect/glide/callback',
+};
+const generationToolsMigration = readFileSync(new URL('../supabase/migrations/031_mcp_generation_tools.sql', import.meta.url), 'utf8');
 const verifier = randomBytes(32).toString('base64url');
 const challenge = validation.pkceChallenge(verifier);
 const randomHash = () => hashMcpToken(randomBytes(32).toString('base64url'));
@@ -39,7 +44,7 @@ const authParams = (changes = {}) => new URLSearchParams({
   response_type: 'code', resource, code_challenge: challenge,
   code_challenge_method: 'S256', state: 'claude-state', scope: config.MCP_SCOPES.join(' '), ...changes,
 });
-async function database() {
+async function database({ legacy = false } = {}) {
   const db = new PGlite();
   await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
     CREATE SCHEMA auth;
@@ -48,12 +53,13 @@ async function database() {
     INSERT INTO auth.users VALUES('${user}','person@within.co',now(),null),('${other}','other@outside.co',now(),null);
     INSERT INTO profiles VALUES('${user}',true),('${other}',true);`);
   await db.exec(readFileSync(new URL('../supabase/migrations/023_mcp_oauth.sql', import.meta.url), 'utf8'));
+  if (!legacy) await db.exec(generationToolsMigration);
   return db;
 }
-async function grant(db, userId = user, scopes = config.MCP_SCOPES) {
+async function grant(db, userId = user, scopes = config.MCP_SCOPES, { client = 'glide-claude', redirect = config.MCP_REDIRECT_URI } = {}) {
   const code = randomHash();
   const { rows } = await db.query('SELECT public.glide_mcp_authorize($1,$2,$3,$4,$5,$6,$7) AS id',
-    [userId, 'glide-claude', resource, scopes, code, config.MCP_REDIRECT_URI, challenge]);
+    [userId, client, resource, scopes, code, redirect, challenge]);
   return { id: rows[0].id, code };
 }
 async function exchange(db, g, overrides = {}) {
@@ -90,6 +96,51 @@ test('authorization rejects callback substitution, invalid resource/client, weak
   ]) assert.throws(() => validation.parseAuthorizationRequest(authParams(changes)));
   const duplicates = authParams(); duplicates.append('redirect_uri', config.MCP_REDIRECT_URI);
   assert.throws(() => validation.parseAuthorizationRequest(duplicates));
+});
+test('Generation Tools has its own exact callback and requires the MCP resource and S256', () => {
+  const client = { client_id: generationTools.client, redirect_uri: generationTools.redirect };
+  const request = validation.parseAuthorizationRequest(authParams(client));
+  assert.equal(request.clientId, client.client_id);
+  assert.equal(request.clientName, 'WITHIN Generation Tools');
+  assert.equal(request.redirectUri, client.redirect_uri);
+  assert.deepEqual(request.scopes, ['glide:read', 'glide:write', 'glide:generate']);
+  for (const change of [
+    { client_id: 'glide-claude' }, { redirect_uri: config.MCP_REDIRECT_URI },
+    { redirect_uri: generationTools.redirect + '/' }, { redirect_uri: generationTools.redirect + '?extra=1' },
+    { resource: '' }, { resource: resource + '/' }, { code_challenge_method: 'plain' },
+    { code_challenge: '' }, { scope: 'glide:read admin' },
+  ]) assert.throws(() => validation.parseAuthorizationRequest(authParams({ ...client, ...change })));
+});
+test('public Generation Tools token requests bind both grants to the resource and exchange to the callback and verifier', async () => {
+  const calls = [];
+  const { exchangeOAuthToken, revokeOAuthToken } = modules({
+    async rpc(name, params) {
+      calls.push({ name, client: params.p_client_id, resource: params.p_resource, redirect: params.p_redirect_uri, challenge: params.p_code_challenge });
+      return { data: { expires_in: 3600, scope: config.MCP_SCOPES.join(' ') } };
+    },
+  }).load('oauth');
+  const exchangeForm = {
+    client_id: generationTools.client, resource, grant_type: 'authorization_code',
+    code: 'glide_code_' + 'x'.repeat(43), redirect_uri: generationTools.redirect, code_verifier: verifier,
+  };
+  const refreshForm = { client_id: generationTools.client, resource, grant_type: 'refresh_token', refresh_token: 'glide_rt_' + 'x'.repeat(43) };
+  for (const form of [exchangeForm, refreshForm]) {
+    for (const wrong of ['', resource + '/']) {
+      await assert.rejects(exchangeOAuthToken(new URLSearchParams({ ...form, resource: wrong })));
+    }
+  }
+  for (const change of [{ redirect_uri: config.MCP_REDIRECT_URI }, { client_id: 'glide-claude' }, { code_verifier: 'short' }]) {
+    await assert.rejects(exchangeOAuthToken(new URLSearchParams({ ...exchangeForm, ...change })));
+  }
+  assert.equal(calls.length, 0);
+  await exchangeOAuthToken(new URLSearchParams(exchangeForm));
+  await exchangeOAuthToken(new URLSearchParams(refreshForm));
+  await revokeOAuthToken(new URLSearchParams({ client_id: generationTools.client, token: refreshForm.refresh_token }));
+  assert.deepEqual(calls, [
+    { name: 'glide_mcp_exchange_code', client: generationTools.client, resource, redirect: generationTools.redirect, challenge },
+    { name: 'glide_mcp_refresh', client: generationTools.client, resource, redirect: undefined, challenge: undefined },
+    { name: 'glide_mcp_revoke', client: generationTools.client, resource: undefined, redirect: undefined, challenge: undefined },
+  ]);
 });
 test('PKCE follows RFC 7636 S256 example and rejects invalid verifiers', () => {
   assert.equal(validation.pkceChallenge('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'), 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM');
@@ -163,6 +214,42 @@ test('unauthenticated dashboard redirects retain session clearing or refresh coo
   const response = await loginProxy(null)(new NextRequest('https://glide.example.com/dashboard'));
   assert.equal(response.headers.get('location'), 'https://glide.example.com/login');
   assert.equal(response.cookies.get('sb-test-auth-token').value, 'refreshed-session');
+});
+test('registration preserves existing Claude grants and isolates issuance, exchange, refresh and revocation by client', async () => {
+  const db = await database({ legacy: true });
+  try {
+    const existing = await exchange(db, await grant(db));
+    const pending = await grant(db);
+    await db.exec(generationToolsMigration);
+    assert.equal((await exchange(db, pending, generationTools)).error, 'invalid_grant');
+    assert.equal((await exchange(db, pending)).user_id, user);
+    for (const mismatch of [
+      { client: generationTools.client }, { redirect: generationTools.redirect },
+      { ...generationTools, redirect: generationTools.redirect + '/' }, { ...generationTools, client: 'unknown' },
+    ]) await assert.rejects(grant(db, user, config.MCP_SCOPES, mismatch));
+    const g = await grant(db, user, config.MCP_SCOPES, generationTools);
+    for (const mismatch of [
+      {}, { client: generationTools.client }, { redirect: generationTools.redirect },
+      { ...generationTools, challenge: 'x'.repeat(43) }, { ...generationTools, resource: resource + '/' },
+    ]) assert.equal((await exchange(db, g, mismatch)).error, 'invalid_grant');
+    const issued = await exchange(db, g, generationTools);
+    assert.equal(issued.user_id, user);
+    assert.equal(issued.expires_in, 3600);
+    assert.equal(issued.scope, config.MCP_SCOPES.join(' '));
+    const client = { client: generationTools.client };
+    assert.equal((await refresh(db, existing, client)).error, 'invalid_grant');
+    assert.equal((await refresh(db, issued)).error, 'invalid_grant');
+    await db.query('SELECT glide_mcp_revoke($1,$2)', [issued.input.access, 'glide-claude']);
+    await db.query('SELECT glide_mcp_revoke($1,$2)', [existing.input.access, generationTools.client]);
+    const rotated = await refresh(db, issued, client);
+    assert.equal(rotated.user_id, user);
+    const expiry = await db.query(`SELECT bool_and(t.refresh_expires_at = g.expires_at AND g.expires_at = g.created_at + interval '30 days') AS fixed
+      FROM mcp_oauth_tokens t JOIN mcp_oauth_grants g ON g.id = t.grant_id WHERE g.id = $1`, [g.id]);
+    assert.equal(expiry.rows[0].fixed, true);
+    assert.equal((await refresh(db, issued, client)).error, 'invalid_grant');
+    assert.equal((await refresh(db, rotated, client)).error, 'invalid_grant');
+    assert.equal((await refresh(db, existing)).user_id, user);
+  } finally { await db.close(); }
 });
 test('code exchange binds verifier, callback, client and audience before consumption', async () => {
   const db = await database();
@@ -244,6 +331,7 @@ test('token revocation affects only the matching connection; browser roles canno
     await db.exec('SET ROLE authenticated;');
     await assert.rejects(db.query('SELECT * FROM mcp_oauth_tokens'), /permission denied/);
     await assert.rejects(db.query('SELECT glide_mcp_user_allowed($1)', [user]), /permission denied/);
+    await assert.rejects(grant(db, user, config.MCP_SCOPES, generationTools), /permission denied/);
   } finally { await db.close(); }
 });
 function authHarness({ token = {}, grant: grantPatch = {}, profile = {}, account = {}, tokenError = null } = {}) {
@@ -259,6 +347,13 @@ function authHarness({ token = {}, grant: grantPatch = {}, profile = {}, account
       maybeSingle: async () => { reads.push({ table, filters }); return { data: values[table], error: table === 'mcp_oauth_tokens' ? tokenError : null }; } }; return q; } };
   return { ...modules(admin).load('auth'), reads };
 }
+test('Generation Tools bearer resolves to the approved user and registered OAuth client', async () => {
+  const h = authHarness({ grant: { client_id: generationTools.client }, token: { scopes: config.MCP_SCOPES } });
+  const actor = await h.authenticateMcpRequest(new Request(resource, { headers: { authorization: 'Bearer glide_at_' + 'a'.repeat(43) } }));
+  assert.equal(actor.userId, user);
+  assert.equal(actor.clientId, generationTools.client);
+  h.requireMcpScope(actor, 'glide:generate');
+});
 test('MCP bearer validation hashes tokens and resolves current user approval', async () => {
   const h = authHarness();
   const raw = `glide_at_${'a'.repeat(43)}`;

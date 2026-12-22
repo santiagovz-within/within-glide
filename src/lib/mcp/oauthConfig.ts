@@ -1,6 +1,21 @@
 /** Dedicated OAuth resource: browser sessions and provider keys are never MCP tokens. */
 export const MCP_CLIENT_ID = 'glide-claude';
 export const MCP_REDIRECT_URI = 'https://claude.ai/api/mcp/auth_callback';
+
+// Static public registrations. Keep each ID/callback pair in sync with glide_mcp_authorize.
+const MCP_CLIENTS = [
+  { id: MCP_CLIENT_ID, name: 'Claude', redirectUri: MCP_REDIRECT_URI },
+  {
+    id: 'glide-within-generation-tools',
+    name: 'WITHIN Generation Tools',
+    redirectUri: 'https://creative-tools-probe-826731196355.us-central1.run.app/connect/glide/callback',
+  },
+] as const;
+export type McpClient = typeof MCP_CLIENTS[number];
+export function getMcpClient(clientId: string) {
+  return MCP_CLIENTS.find(client => client.id === clientId);
+}
+
 export const MCP_SCOPES = ['glide:read', 'glide:write', 'glide:generate'] as const;
 export type McpScope = typeof MCP_SCOPES[number];
 export const MCP_SCOPE_LABELS: Record<McpScope, string> = {
