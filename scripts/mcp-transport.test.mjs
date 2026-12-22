@@ -95,6 +95,27 @@ test('modern protocol tool discovery is supported too', async () => {
   await client.close();
 });
 
+test('both public clients discover and can submit the new models with the usual generation scopes', async () => {
+  for (const clientId of ['glide-claude', 'glide-within-generation-tools']) {
+    const client = handler({ ...principal('model-test'), clientId });
+    try {
+      const tools = (await rpc(client, 'tools/list')).message.result.tools;
+      const images = ['gpt-image-2-6', 'recraft-v4', 'krea-2-large'];
+      for (const model of [...images, 'kling-4', 'veo-3-1', 'wan-3-prime', 'minimax-h3-max', 'minimax-h3']) {
+        const name = images.includes(model) ? 'process_image' : 'process_video';
+        const schema = tools.find(tool => tool.name === name).inputSchema;
+        assert.ok(schema.properties.model.enum.includes(model));
+        const args = { model, operation: 'generate', prompt: 'A product on a table',
+          request_id: '11111111-1111-4111-8111-111111111111', flow_id: '22222222-2222-4222-8222-222222222222' };
+        const { message } = await rpc(client, 'tools/call', { name, arguments: args });
+        assert.equal(message.result.structuredContent.status, 'pending');
+        assert.equal(calls.at(-1).input.model, model);
+        if (name === 'process_video') assert.equal(calls.at(-1).input.duration_seconds, model === 'veo-3-1' ? 8 : 5);
+      }
+    } finally { await client.close(); }
+  }
+});
+
 test('read-only grants cannot discover or invoke paid/mutating tools', async () => {
   const client = handler(principal('reader', ['glide:read']));
   const listed = await rpc(client, 'tools/list');

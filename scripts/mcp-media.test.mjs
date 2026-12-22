@@ -94,7 +94,12 @@ function harness() {
     '@/lib/falResult': { fetchFalQueueResult: async () => ({ data: { video: { url: `https://${state.outputHost}/result.mp4` }, image: { url: `https://${state.outputHost}/result.png`, width: 1024, height: 1024 } }, billableUnits: 1 }),
       getFalBillingColumns: async () => ({ fal_cost_usd: 0.1 }), mergeFalBillingParameters: (p, b) => ({ ...p, falBilling: b }) },
     '@/lib/gcs': { getSignedReadUrl: async path => { if (state.signError) throw state.signError; return `https://storage.example/${path}`; } },
-    '@/lib/mediaDerivatives': { uploadMediaToGCS: async (_buffer, path) => { calls.uploads++; if (state.uploadError) throw state.uploadError; return `gcs:${path}`; } },
+    '@/lib/mediaDerivatives': { uploadMediaToGCS: async (buffer, path, contentType) => {
+      calls.uploads++;
+      if (state.uploadError) throw state.uploadError;
+      calls.saved = { buffer, contentType };
+      return `gcs:${path}`;
+    } },
   };
   const api = loadTypeScript('src/lib/mcp/media.ts', deps);
   const fetch = async () => { calls.downloads++; return new Response(new Uint8Array([137, 80, 78, 71]), { headers: { 'content-type': 'image/png' } }); };
@@ -348,6 +353,139 @@ test('four ordered image edits share original sources, reserve separately and re
   assert.deepEqual(replay.jobs.map(j => j.job_id), ids);
   await assert.rejects(h.api.processMcpImage(h.actor, { ...request, variant_count: 2 }), /different input/);
   assert.equal(h.calls.submissions, 4);
+});
+
+test('style references start at ref_0 and survive review and retries without exposing QA originals', async t => {
+  const h = setupReview(t);
+  for (const [model, count] of [['recraft-v4', 2], ['krea-2-large', 1]]) {
+    const styles = Array.from({ length: count }, () => upload(h));
+    const qa = upload(h);
+    const request = { ...input(), model, reference_images: styles, qa_reference_images: [qa] };
+    const refs = styles.map(item => h.state.uploads[item.upload_id].ref);
+    const { job_id } = await h.api.processMcpImage(h.actor, request);
+    assert.doesNotMatch(JSON.stringify(h.calls.payloads), new RegExp(qa.upload_id));
+    assert.equal((await h.api.getMcpJob(h.actor, { job_id })).held_for_review, true);
+    for (const style of styles) delete h.state.uploads[style.upload_id];
+    assert.equal((await h.api.processMcpImage(h.actor, request)).job_id, job_id);
+    const saved = await h.api.recordMcpImageReview(h.actor, {
+      job_id, decision: 'approve', product: 'pass', text: 'pass', characters: 'not_applicable',
+      aesthetics: 'pass', notes: 'The product and style match all references.',
+      receipts: styles.map((_, index) => review.reviewReceipt(user, job_id, 2 * index)),
+    });
+    const { nodes, edges } = h.db.flows[0].flow_data;
+    const node = nodes.find(n => n.id === saved.node_id);
+    assert.equal(node.data.imagePortCount, count);
+    assert.deepEqual(node.data.inputImageUrls, refs);
+    assert.deepEqual(edges.filter(e => e.target === saved.node_id).map(e => e.targetHandle), styles.map((_, i) => 'ref_' + i));
+    assert.deepEqual(h.db.generations.at(-1).reference_image_urls, refs);
+    assert.equal(h.db.generations.at(-1).parameters.aspectRatio, '1:1');
+    assert.doesNotMatch(JSON.stringify([h.db.generations, h.db.flows]), new RegExp(qa.upload_id));
+    assert.doesNotMatch(JSON.stringify(h.db), /storage\.example/);
+  }
+  assert.equal(h.calls.submissions, 2);
+});
+
+test('Wan and MiniMax persist reference settings, clips, prices and history under the correct model', async t => {
+  const h = harness();
+  t.mock.method(globalThis, 'fetch', h.fetch);
+  for (const model of ['wan-3-prime', 'minimax-h3-max']) {
+    const clip = upload(h, 'video');
+    const request = { ...input(), model, operation: 'reference', reference_images: [upload(h)], reference_videos: [clip] };
+    const job = await h.api.processMcpVideo(h.actor, request);
+    const wan = model === 'wan-3-prime';
+    if (wan) assert.equal(job.cost_note, undefined);
+    else assert.match(job.cost_note, /MiniMax H3 Max/);
+    assert.equal((await h.api.getMcpJob(h.actor, { job_id: job.job_id })).attachment, 'attached');
+    const row = h.db.generations.at(-1);
+    assert.equal(row.model, model);
+    assert.equal(row.parameters.resolution, wan ? '1080p' : '768P');
+    assert.equal(row.parameters.generateAudio, wan ? true : undefined);
+    assert.equal(row.parameters.aspectRatio, 'adaptive');
+    assert.equal(row.parameters.duration, 5);
+    assert.deepEqual(row.parameters.referenceVideoUrls, [h.state.uploads[clip.upload_id].ref]);
+    assert.equal((await h.api.processMcpVideo(h.actor, request)).job_id, job.job_id);
+  }
+  assert.doesNotMatch(JSON.stringify(h.db), /storage\.example/);
+  assert.equal(h.calls.submissions, 2);
+});
+
+test('Kling verifies both frames, reuses originals for variants and never persists signed URLs', async () => {
+  const h = harness();
+  const first = upload(h), last = upload(h);
+  const request = { ...input(), ...first, model: 'kling-4', end_frame: last, variant_count: 2 };
+  await assert.rejects(h.api.processMcpVideo(h.actor, { ...request, end_frame: upload(h, 'video') }), /must be an image/);
+  await assert.rejects(h.api.processMcpVideo(h.actor, { ...request, end_frame: { asset_id: randomUUID() } }), /Asset not found/);
+  assert.equal(h.calls.submissions, 0);
+  const batch = await h.api.processMcpVideo(h.actor, request);
+  const refs = [first, last].map(item => h.state.uploads[item.upload_id].ref);
+  const saved = h.db.flows[0].flow_data;
+  for (const job of batch.jobs) {
+    const node = saved.nodes.find(n => n.id === job.node_id);
+    assert.deepEqual([node.data.startFrameUrl, node.data.endFrameUrl], refs);
+    assert.deepEqual(saved.edges.filter(e => e.target === job.node_id).map(e => e.targetHandle), ['start_frame', 'end_frame']);
+  }
+  for (const row of h.db.generations) assert.deepEqual(row.reference_image_urls, refs);
+  for (const { input } of h.calls.payloads) {
+    assert.deepEqual([input.start_image_url, input.end_image_url], refs.map(ref => 'https://storage.example/' + ref.slice(4)));
+  }
+  assert.doesNotMatch(JSON.stringify(h.db), /storage\.example/);
+  await h.api.processMcpVideo(h.actor, request);
+  assert.equal(h.calls.submissions, 2);
+});
+
+test('Veo text and reference video jobs keep numeric history and complete without a start node', async t => {
+  const h = harness();
+  t.mock.method(globalThis, 'fetch', h.fetch);
+  for (const extra of [{}, { operation: 'reference', reference_images: [upload(h)] }]) {
+    const job = await h.api.processMcpVideo(h.actor, { ...input(), ...extra, model: 'veo-3-1', video_resolution: '4k' });
+    assert.equal(h.calls.payloads.at(-1).input.duration, '8s');
+    const result = await h.api.getMcpJob(h.actor, { job_id: job.job_id });
+    assert.equal(result.duration_seconds, 8);
+    assert.equal(result.attachment, 'attached');
+    const row = h.db.generations.at(-1);
+    assert.equal(row.parameters.duration, 8);
+    assert.equal(row.parameters.resolution, '4k');
+    assert.equal(row.parameters.generateAudio, true);
+  }
+  assert.deepEqual(h.db.flows[0].flow_data.edges.map(e => e.targetHandle), ['reference_images']);
+});
+
+test('Kling video references retain their storage refs and report the right model in the cost note', async () => {
+  const h = harness(), clip = upload(h, 'video');
+  const job = await h.api.processMcpVideo(h.actor, { ...input(), model: 'kling-4', operation: 'reference', reference_videos: [clip] });
+  assert.match(job.cost_note, /Kling 4/);
+  assert.deepEqual(h.db.generations[0].parameters.referenceVideoUrls, [h.state.uploads[clip.upload_id].ref]);
+  assert.doesNotMatch(JSON.stringify(h.db), /storage\.example/);
+});
+
+test('GPT Image 2.6 preserves GIF bytes, file type, animation metadata and all 16 canvas ports', async t => {
+  const h = harness();
+  t.mock.method(globalThis, 'fetch', async () => new Response(Buffer.from('GIF89a'), { headers: { 'Content-Type': 'application/octet-stream' } }));
+  const job = await h.api.processMcpImage(h.actor, { ...input(), model: 'gpt-image-2-6', operation: 'edit', output_format: 'gif',
+    ...upload(h), reference_images: Array.from({ length: 15 }, () => upload(h)) });
+  const result = await h.api.getMcpJob(h.actor, { job_id: job.job_id });
+  assert.match(result.media_url, /\.gif$/);
+  assert.deepEqual(h.calls.saved, { buffer: Buffer.from('GIF89a'), contentType: 'image/gif' });
+  const row = h.db.generations[0];
+  assert.equal(row.parameters.frameCount, 9);
+  assert.equal(row.parameters.frameDurationMs, 200);
+  assert.equal(row.parameters.outputFormat, 'gif');
+  assert.equal(row.reference_image_urls.length, 16);
+  const { nodes, edges } = h.db.flows[0].flow_data;
+  const rebuilt = graph.buildMcpGraph(nodes, edges.map(e => ({
+    source: e.source, target: e.target, source_handle: e.sourceHandle, target_handle: e.targetHandle,
+  })));
+  assert.equal(rebuilt.nodes.find(n => n.id === job.node_id).data.imagePortCount, 16);
+});
+
+test('GPT Image 2.6 keeps JPEG output when the download has a generic MIME type', async t => {
+  const h = harness();
+  const buffer = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+  t.mock.method(globalThis, 'fetch', async () => new Response(buffer, { headers: { 'Content-Type': 'application/octet-stream' } }));
+  const job = await h.api.processMcpImage(h.actor, { ...input(), model: 'gpt-image-2-6', output_format: 'jpeg' });
+  const result = await h.api.getMcpJob(h.actor, { job_id: job.job_id });
+  assert.match(result.media_url, /\.jpg$/);
+  assert.deepEqual(h.calls.saved, { buffer, contentType: 'image/jpeg' });
 });
 
 test('a budget stop returns the accepted jobs and retries only the remaining variants', async () => {

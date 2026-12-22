@@ -80,7 +80,7 @@ Removing approval or banning a Glide account also prevents new MCP requests.
 | `create_flow` | `glide:write` | Create a client-tagged, validated canvas with automatic node layout. |
 | `update_flow` | `glide:write` | Update an owned flow with an explicit revision check. |
 | `process_image` | `glide:write` + `glide:generate` | Generate, edit, remove backgrounds or upscale. Holding for review also requires `glide:read`. |
-| `process_video` | `glide:write` + `glide:generate` | Animate a start image, use Seedance references, upscale or expand a frame. |
+| `process_video` | `glide:write` + `glide:generate` | Generate from text, animate a start image, use references, upscale or expand a frame. |
 | `get_job` | `glide:read` | Check progress, finalize a job or refresh its signed original file link. |
 | `inspect_images` | `glide:read` | Show Claude the actual images and detail crops for visual comparison. |
 | `record_image_review` | All three scopes | Record a verdict and save an approved image to Glide. |
@@ -129,14 +129,52 @@ describes saved canvas nodes.
 | Image `generate` or `edit` | `nano-banana-3` (default) | Up to 14 images including source, up to 8K |
 | Image `generate` or `edit` | `nano-banana-2-1`, `nano-banana-2`, `nano-banana-pro` | Up to 14 including source, up to 4K |
 | Image `generate` or `edit` | `seedream-5`, `qwen-image-3` | Up to 10 and 3 respectively including source, up to 2K |
+| Image `generate` or `edit` | `gpt-image-2-6` | Up to 16 images including the source. 1K, 2K or 4K |
+| Image `generate` | `recraft-v4` | 1K or 2K. Up to 10 style references |
+| Image `generate` | `krea-2-large` | 1K, including the wide `2.35:1` ratio. One optional style reference |
 | Video `generate` | `kling-3-pro` (default), `seedance-2-5`, `seedance-2` | One start image, up to 10, 30 and 15 seconds respectively |
+| Video `generate` | `kling-4` | Text alone or a start image with an optional end frame. 3–30 seconds at 720p or 1080p |
+| Video `generate` | `veo-3-1` | Text alone or a start image. 4, 6 or 8 seconds at 720p, 1080p or 4k |
+| Video `generate` | `wan-3-prime` | 3, 5, 8, 10, 15, 20, 25 or 30 seconds at `720p` (default) or `1080p` |
+| Video `generate` | `minimax-h3-max` | 5, 8, 10 or 15 seconds at `768P` (default) or `480P` |
+| Video `generate` | `minimax-h3` | 5, 8, 10 or 15 seconds at `2K` (default) or `768P` |
+| Video `reference` | `kling-4` | Up to 10 images and 5 clips. Each clip must be 3–30 seconds, with 30 seconds combined |
+| Video `reference` | `veo-3-1` | 1–3 images, up to 8 MB each. 8 seconds of output |
+| Video `reference` | `wan-3-prime` | Up to 10 images and 5 clips, 15 seconds of clips combined. `480p`, `720p` or `1080p` (default) |
+| Video `reference` | `minimax-h3-max` | Up to 9 images and 3 clips, 2–15 seconds each and 15 seconds combined. `480P`, `768P` (default) or `1080P` |
 | Video `reference` | `seedance-2-5` (default) | Up to 30 images and 10 clips, 30.2 seconds of input clips combined |
 | Video `reference` | `seedance-2` | Up to 9 images and 3 clips, 2–15 seconds and under 50 MB of clips combined |
 
-Image `generate` uses a prompt alone. For `edit`, put the primary image on the
-request and additional images in ordered `reference_images`. For Seedance
-`reference`, supply `reference_images`, `reference_videos` or both, without a
-primary source. Address them in the prompt as `@Image1`, `@Image2`, `@Video1`, etc.
+Image `generate` takes a prompt. Recraft V4 and Krea 2 Large also accept
+ordered `reference_images` to guide the style of a new image. Omit the primary
+source for these models. They do not support `edit`. Krea uses a fixed style
+strength of 1. For `edit` on other models, put the primary image on the
+request and additional images in ordered `reference_images`. GPT Image 2.6
+accepts `quality` (`low`, `medium` or `high`, default `high`) and `output_format`
+(`png`, `jpeg` or `gif`, default `png`). GIFs use nine 200 ms frames and a 512 px
+long edge. Choose PNG or JPEG for `review_before_save` or `qa_reference_images`.
+
+For Kling 4, put the start image on the request. The optional `end_frame`
+uses its own `upload_id`, `asset_id` or `source`. The start image determines
+the aspect ratio. Kling 4 defaults to 5 seconds at 1080p and has no audio toggle.
+Veo 3.1 defaults to 8 seconds at 720p with audio enabled. Set `generate_audio`
+to false for silent video. Veo `generate` accepts `negative_prompt` and defaults
+to `auto` with a start frame or `16:9` for text. The other supported ratio is `9:16`.
+
+Wan 3 Prime and both MiniMax H3 models support text alone, a start image,
+or a start image plus `end_frame` with `generate`. The start image determines
+the ratio. All three default to 5 seconds. Wan enables audio by default in
+both modes. Set `generate_audio` to false for silent video. MiniMax has no
+audio toggle. Use the exact case shown for `video_resolution`.
+
+Wan and MiniMax H3 Max default to `adaptive` aspect ratio in `reference` mode.
+Wan offers 4, 5, 8, 10, 12, 15, 20, 25 or 30 seconds in this mode. MiniMax
+H3 Max accepts any whole number of seconds from 5 to 15. Its reference
+images and clips may increase the final charge.
+
+For video `reference`, supply `reference_images`, `reference_videos` or both
+as supported by the model, without a primary source. Address them in the
+prompt as `@Image1`, `@Image2`, `@Video1`, etc.
 Seedance bills input clips as well as output duration. The final charge can
 exceed the initial budget reservation, especially for long reference clips.
 Background removal (Ideogram), image upscaling (SeedVR2), video upscaling
@@ -243,7 +281,7 @@ After deployment, unauthenticated `/api/mcp` must return `401` with a
 `WWW-Authenticate` challenge. Both
 `/.well-known/oauth-authorization-server` and
 `/.well-known/oauth-protected-resource/api/mcp` must be publicly readable.
-The registered OAuth redirect is exactly
+The registered Claude OAuth redirect is exactly
 `https://claude.ai/api/mcp/auth_callback`.
 
 For a pilot, first verify discovery, a picker upload, a public file import and

@@ -20,7 +20,7 @@ const id = z.string().min(1).max(80).regex(/^[A-Za-z0-9_-]+$/);
 const uuid = z.string().uuid();
 const position = z.object({ x: z.number().finite().min(-100000).max(100000), y: z.number().finite().min(-100000).max(100000) }).strict();
 const settings = z.object({
-  label: z.string().max(120).optional(), prompt: z.string().max(12000).optional(),
+  label: z.string().max(120).optional(), prompt: z.string().max(20_000).optional(),
   model: z.string().max(80).optional(), aspectRatio: z.string().max(20).optional(),
   resolution: z.string().max(20).optional(), numImages: z.number().int().min(1).max(4).optional(),
   duration: z.number().int().min(1).max(30).optional(), generateAudio: z.boolean().optional(),
@@ -45,6 +45,10 @@ export const McpNodeInputSchema = z.object({
     context.addIssue({ code: 'custom', message: 'Assets can only be attached to imageInputNode or videoInputNode. Connect other nodes with edges.' });
   }
   const allowed = EDITABLE_SETTINGS[node.type];
+  const veo = (node.type === 'videoGenNode' || node.type === 'referenceVideoNode') && node.settings?.model === 'veo-3-1';
+  if (!veo && (node.settings?.prompt?.length ?? 0) > 12_000) {
+    context.addIssue({ code: 'custom', message: 'Only Veo 3.1 nodes support prompts over 12,000 characters.' });
+  }
   for (const key of Object.keys(node.settings ?? {})) {
     if (!allowed.includes(key)) context.addIssue({ code: 'custom', message: `${key} is not editable on ${node.type}.` });
   }
@@ -96,7 +100,7 @@ export const MCP_PORTS: Record<SupportedNodeType, { inputs: Record<string, Port 
   promptNode: { inputs: {}, outputs: { prompt: 'text' } },
   imageInputNode: { inputs: {}, outputs: { image: 'image' } },
   videoInputNode: { inputs: {}, outputs: { video: 'video' } },
-  imageGenNode: { inputs: { prompt: 'text', ...Object.fromEntries(Array.from({ length: 14 }, (_, i) => [`ref_${i}`, 'image' as const])) }, outputs: { image_0: 'image', image_1: 'image', image_2: 'image', image_3: 'image' } },
+  imageGenNode: { inputs: { prompt: 'text', ...Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`ref_${i}`, 'image' as const])) }, outputs: { image_0: 'image', image_1: 'image', image_2: 'image', image_3: 'image' } },
   videoGenNode: { inputs: { prompt: 'text', start_frame: 'image', end_frame: 'image' }, outputs: { video: 'video' } },
   referenceVideoNode: { inputs: { prompt: 'text', reference_images: 'image', reference_videos: 'video' }, outputs: { video: 'video' } },
   modifyNode: { inputs: { prompt: 'text', image: 'media' }, outputs: { image: 'image', video: 'video' } },
@@ -125,6 +129,11 @@ export function buildMcpNode(input: McpNodeInput, previous?: FlowNode): FlowNode
   const data = { ...DEFAULTS[input.type], ...previous?.data, ...input.settings };
   if (input.type === 'referenceVideoNode') {
     const model = REFERENCE_VIDEO_MODELS.find(option => option.id === data.model);
+    if (!previous && input.settings?.referenceDuration === undefined && model?.id === 'veo-3-1') data.referenceDuration = model.defaultDuration;
+    if (!previous && model?.id === 'minimax-h3-max' && input.settings?.videoResolution === undefined) {
+      data.videoResolution = settings.shape.videoResolution.parse(model.defaultResolution);
+      data.aspectRatio = input.settings?.aspectRatio ?? model.defaultAspectRatio;
+    }
     if (!model || !model.aspectRatios.includes(String(data.aspectRatio)) || !model.resolutions.includes(String(data.videoResolution))
       || !referenceDurationOptions(model).includes(data.referenceDuration as number | 'auto')) {
       throw new McpFlowError('Unsupported reference video model, aspect ratio, resolution or duration.');

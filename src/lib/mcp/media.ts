@@ -15,6 +15,7 @@ import { RecordImageReviewInputSchema, validateImageReview, type ImageReview } f
 export { buildMcpImageOperation, buildMcpVideoOperation } from './operations';
 import { resolveMcpAsset } from '@/lib/mcp/flows';
 import { getMcpNodeMedia, MCP_MAX_EDGES, MCP_MAX_NODES } from '@/lib/mcp/flowSchema';
+import { usesStyleReferences } from '@/lib/api/models';
 import { ProcessImageInputSchema, ProcessVideoInputSchema, GetJobInputSchema, type MediaReference, type ProcessImageInput, type ProcessVideoInput } from './mediaSchemas';
 import type { FlowData, FlowNode } from '@/types';
 
@@ -35,13 +36,14 @@ interface FlowRow { id: string; flow_data: FlowData; updated_at: string; client_
 type RunInput = ProcessImageInput | ProcessVideoInput;
 interface Inputs {
   sourceRef?: string;
+  endFrameRef?: string;
   referenceRefs: string[];
   videoReferenceRefs: string[];
   qaReferenceRefs: string[];
 }
 function savedInputs(job: Job): Inputs {
   const params = job.parameters as Partial<Inputs>;
-  return { sourceRef: params.sourceRef, referenceRefs: params.referenceRefs ?? [],
+  return { sourceRef: params.sourceRef, endFrameRef: params.endFrameRef, referenceRefs: params.referenceRefs ?? [],
     videoReferenceRefs: params.videoReferenceRefs ?? [], qaReferenceRefs: params.qaReferenceRefs ?? [] };
 }
 
@@ -92,6 +94,17 @@ async function loadJob(actor: McpMediaActor, id: string): Promise<Job> {
   return data as Job;
 }
 
+function referenceCostNote(job: Job) {
+  const { referenceRefs, videoReferenceRefs } = savedInputs(job);
+  if (job.model === 'minimax-h3-max' && job.operation === 'reference') {
+    return 'MiniMax H3 Max may charge extra for reference images and clips. The final charge can exceed the initial reservation.';
+  }
+  if (job.model === 'krea-2-large' && referenceRefs.length) return 'Krea 2 Large charges extra for a style reference.';
+  if (!videoReferenceRefs.length) return;
+  if (job.model === 'kling-4') return 'Kling 4 reference video pricing depends on the input clips and output duration. The final charge can exceed the initial reservation.';
+  if (job.model.startsWith('seedance-')) return 'Seedance bills both input clips and output duration. The final charge can exceed the initial reservation.';
+}
+
 async function jobReply(job: Job) {
   const base = (process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/+$/, '');
   let mediaUrl: string | null = null;
@@ -101,11 +114,10 @@ async function jobReply(job: Job) {
   const metadata = job.parameters.outputMetadata && typeof job.parameters.outputMetadata === 'object' ? job.parameters.outputMetadata as Record<string, unknown> : {};
   const held = job.parameters.review_before_save === true && !job.parameters.published;
   const review = job.parameters.review as ImageReview | undefined;
+  const costNote = referenceCostNote(job);
   return {
     job_id: job.id, status: job.status, model: job.model, flow_id: job.flow_id,
-    ...(savedInputs(job).videoReferenceRefs.length ? {
-      cost_note: 'Seedance bills both input clips and output duration. The final charge can exceed the initial reservation.',
-    } : {}),
+    ...(costNote ? { cost_note: costNote } : {}),
     ...(held ? { held_for_review: true } : { node_id: job.node_id }),
     ...(review ? { review } : {}),
     ...(held && job.status === 'completed' && review?.decision !== 'reject' ? {
@@ -123,7 +135,7 @@ async function jobReply(job: Job) {
 // Keep the originals in the graph. Provider-specific resized copies and signed
 // URLs are transient. All variants can share the same source nodes.
 function graphWithJob(flow: FlowRow, job: Job, operation: Operation, input: RunInput) {
-  const { sourceRef, referenceRefs, videoReferenceRefs } = savedInputs(job);
+  const { sourceRef, endFrameRef, referenceRefs, videoReferenceRefs } = savedInputs(job);
   const nodes = [...flow.flow_data.nodes], edges = [...flow.flow_data.edges];
   const x = nodes.reduce((right, node) => Math.max(right, node.position.x), -400) + 400;
   let added = 0;
@@ -145,14 +157,16 @@ function graphWithJob(flow: FlowRow, job: Job, operation: Operation, input: RunI
       sourceHandle: mcpSourceHandle(node.type, kind, source?.index)!, targetHandle });
   }
   if (sourceRef && operation.inputKind && operation.targetHandle) connect(sourceRef, operation.inputKind, input, operation.targetHandle);
+  if (endFrameRef && 'end_frame' in input && input.end_frame) connect(endFrameRef, 'image', input.end_frame, 'end_frame');
   referenceRefs.forEach((ref, i) => connect(ref, 'image', input.reference_images![i],
-    job.media_type === 'image' ? `ref_${i + 1}` : 'reference_images'));
+    job.media_type === 'image' ? `ref_${i + (sourceRef ? 1 : 0)}` : 'reference_images'));
   videoReferenceRefs.forEach((ref, i) => connect(ref, 'video', (input as ProcessVideoInput).reference_videos![i], 'reference_videos'));
   const nodeData = { ...operation.nodeData, label: input.label ?? `${job.media_type === 'image' ? 'Image' : 'Video'} ${input.operation.replaceAll('_', ' ')}`,
     generationRunId: job.id, mcpJobId: job.id,
-    ...(sourceRef && operation.inputKind === 'image' ? { inputImageUrl: sourceRef,
-      ...(operation.nodeType === 'imageGenNode' ? { inputImageUrls: [sourceRef, ...referenceRefs] } : {}) } : {}),
+    ...(sourceRef && operation.inputKind === 'image' ? { inputImageUrl: sourceRef } : {}),
+    ...(operation.nodeType === 'imageGenNode' ? { inputImageUrls: sourceRef ? [sourceRef, ...referenceRefs] : referenceRefs } : {}),
     ...(sourceRef && operation.nodeType === 'videoGenNode' ? { startFrameUrl: sourceRef } : {}),
+    ...(endFrameRef ? { endFrameUrl: endFrameRef } : {}),
   };
   nodes.push({ id: job.node_id, type: operation.nodeType, position: { x: added ? x + 400 : x, y: 80 }, data: nodeData as FlowNode['data'] });
   if (nodes.length > MCP_MAX_NODES || edges.length > MCP_MAX_EDGES) throw new McpMediaError('This flow is too large for another MCP media operation.');
@@ -217,6 +231,7 @@ async function resolveInputs(actor: McpMediaActor, kind: Kind, input: RunInput):
   };
   const sourceRef = input.asset_id || input.source || input.upload_id
     ? await resolve(input, kind === 'image' || input.operation === 'generate' ? 'image' : 'video') : undefined;
+  const endFrameRef = 'end_frame' in input && input.end_frame ? await resolve(input.end_frame, 'image') : undefined;
   const group = async (items: MediaReference[] = [], type: Kind) => {
     const refs: string[] = [];
     for (let i = 0; i < items.length; i += 4) refs.push(...await Promise.all(items.slice(i, i + 4).map(item => resolve(item, type))));
@@ -225,12 +240,13 @@ async function resolveInputs(actor: McpMediaActor, kind: Kind, input: RunInput):
   const referenceRefs = await group(input.reference_images, 'image');
   const videoReferenceRefs = await group((input as ProcessVideoInput).reference_videos, 'video');
   const qaReferenceRefs = await group((input as ProcessImageInput).qa_reference_images, 'image');
-  return { sourceRef, referenceRefs, videoReferenceRefs, qaReferenceRefs };
+  return { sourceRef, endFrameRef, referenceRefs, videoReferenceRefs, qaReferenceRefs };
 }
 
 function generationFields(job: Job) {
-  const { sourceRef, referenceRefs } = savedInputs(job);
+  const { sourceRef, endFrameRef, referenceRefs } = savedInputs(job);
   const images = sourceRef && (job.media_type === 'image' || job.operation === 'generate') ? [sourceRef, ...referenceRefs] : referenceRefs;
+  if (endFrameRef) images.push(endFrameRef);
   // QA-only product originals and review notes stay in the private MCP job.
   const parameters = { ...job.parameters };
   for (const key of ['qaReferenceRefs', 'qa_reference_images', 'review', 'reviewClient', 'billing', 'outputMetadata']) delete parameters[key];
@@ -262,13 +278,24 @@ async function submit(actor: McpMediaActor, kind: Kind, input: RunInput, index: 
   const sourceUrl = inputs.sourceRef ? await sign(inputs.sourceRef) : undefined;
   const referenceUrls = await Promise.all(inputs.referenceRefs.map(sign));
   const operation = kind === 'image' ? buildMcpImageOperation(input as ProcessImageInput, sourceUrl, referenceUrls)
-    : buildMcpVideoOperation(input as ProcessVideoInput, sourceUrl, referenceUrls, await Promise.all(inputs.videoReferenceRefs.map(sign)));
+    : buildMcpVideoOperation(input as ProcessVideoInput, sourceUrl, referenceUrls, await Promise.all(inputs.videoReferenceRefs.map(sign)),
+      inputs.endFrameRef ? await sign(inputs.endFrameRef) : undefined);
+  // Keep Glide's history fields in their native units. Never persist signed provider URLs.
+  const history = usesStyleReferences(operation.model) ? { aspectRatio: input.aspect_ratio } : operation.model === 'gpt-image-2-6' ? {
+    aspectRatio: input.aspect_ratio, quality: operation.input.quality, outputFormat: operation.input.output_format,
+    ...(operation.input.output_format === 'gif' ? { frameCount: operation.input.frame_count, frameDurationMs: operation.input.frame_duration_ms } : {}),
+  } : ['kling-4', 'veo-3-1', 'wan-3-prime', 'minimax-h3', 'minimax-h3-max'].includes(operation.model) ? {
+    aspectRatio: input.aspect_ratio, duration: (input as ProcessVideoInput).duration_seconds, resolution: operation.input.resolution,
+    ...(operation.model === 'veo-3-1' ? { generateAudio: operation.input.generate_audio } : {}),
+    ...(operation.model === 'wan-3-prime' ? { generateAudio: operation.input.audio } : {}),
+    ...(input.operation === 'reference' ? { generationMode: 'reference-to-video', referenceVideoUrls: inputs.videoReferenceRefs } : {}),
+  } : {};
   const hold = kind === 'image' && ((input as ProcessImageInput).review_before_save || inputs.qaReferenceRefs.length > 0);
   const jobId = randomUUID();
   const job = {
     id: jobId, user_id: actor.userId, request_key: requestKey, request_hash: hash, flow_id: input.flow_id,
     node_id: `mcp-${jobId}`, generation_id: jobId, media_type: kind, operation: input.operation,
-    endpoint: operation.endpoint, model: operation.model, parameters: { ...input, ...inputs, variantIndex: index, ...(hold ? { review_before_save: true, reviewClient: flow.client_id } : {}),
+    endpoint: operation.endpoint, model: operation.model, parameters: { ...input, ...inputs, ...history, variantIndex: index, ...(hold ? { review_before_save: true, reviewClient: flow.client_id } : {}),
       generationRunId: jobId, mcpJobId: jobId, endpoint: operation.endpoint },
     status: 'submitting', provider_request_id: null, error_message: null, output_ref: null, attachment: null,
     lease_token: null, lease_expires_at: null, created_at: now(), updated_at: now(),
@@ -386,7 +413,7 @@ function resultAsset(data: Record<string, unknown>, kind: Kind): { url: string; 
   return asset;
 }
 
-async function downloadOutput(url: string, kind: Kind) {
+async function downloadOutput(url: string, kind: Kind, model: string) {
   const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(60_000) });
   if (!response.ok || !response.body) throw new McpMediaError('The output is not ready to download. Check this job again.', 503);
   const maxBytes = kind === 'video' ? 256 * 1024 * 1024 : 100 * 1024 * 1024;
@@ -401,10 +428,18 @@ async function downloadOutput(url: string, kind: Kind) {
       chunks.push(value);
     }
   } finally { await reader.cancel().catch(() => {}); }
+  const buffer = Buffer.concat(chunks);
   const rawType = (response.headers.get('content-type') ?? '').split(';')[0];
-  const contentType = kind === 'video' ? 'video/mp4' : ['image/png', 'image/jpeg', 'image/webp'].includes(rawType) ? rawType : 'image/png';
+  let contentType = kind === 'video' ? 'video/mp4' : ['image/png', 'image/jpeg', 'image/webp'].includes(rawType) ? rawType : 'image/png';
+  // Some results arrive as application/octet-stream. Preserve the actual bytes and file type.
+  if (model === 'gpt-image-2-6' || usesStyleReferences(model)) {
+    const signature = buffer.toString('ascii', 0, 6);
+    if (signature === 'GIF87a' || signature === 'GIF89a') contentType = 'image/gif';
+    else if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) contentType = 'image/jpeg';
+    else if (model !== 'gpt-image-2-6' && signature.startsWith('RIFF') && buffer.toString('ascii', 8, 12) === 'WEBP') contentType = 'image/webp';
+  }
   const extension = kind === 'video' ? 'mp4' : contentType === 'image/jpeg' ? 'jpg' : contentType.split('/')[1];
-  return { buffer: Buffer.concat(chunks), contentType, extension };
+  return { buffer, contentType, extension };
 }
 
 async function pollJob(actor: McpMediaActor, job: Job): Promise<Job> {
@@ -438,7 +473,7 @@ async function pollJob(actor: McpMediaActor, job: Job): Promise<Job> {
       }
       const result = await fetchFalQueueResult<Record<string, unknown>>(status.response_url, job.provider_request_id!);
       const asset = resultAsset(result.data, job.media_type);
-      const download = await downloadOutput(asset.url, job.media_type);
+      const download = await downloadOutput(asset.url, job.media_type, job.model);
       outputRef = await uploadMediaToGCS(download.buffer, `${actor.userId}/${job.generation_id}.${download.extension}`, download.contentType);
       const billing = await getFalBillingColumns(job.endpoint, result.billableUnits);
       const dimensions = Object.fromEntries(['width', 'height'].flatMap(key => {

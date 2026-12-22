@@ -3,9 +3,11 @@ import { buildReferenceVideoInput } from '@/lib/api/referenceVideo';
 import { buildVideoOutpaintInput } from '@/lib/api/videoOutpaint';
 import { getCustomImageSize } from '@/lib/falPricing';
 import type { FlowNode } from '@/types';
-import type { ProcessImageInput, ProcessVideoInput } from './mediaSchemas';
+import { MCP_RUN_MODELS, type ProcessImageInput, type ProcessVideoInput } from './mediaSchemas';
+import { buildMcpGptImage26Input } from './gptImage26';
+import { buildMcpStyleImageRequest } from './extraImageModels';
 
-export { MCP_RUN_MODELS } from './mediaSchemas';
+export { MCP_RUN_MODELS };
 
 export interface Operation {
   endpoint: string; model: string; input: Record<string, unknown>; nodeType: FlowNode['type'];
@@ -22,20 +24,26 @@ export function buildMcpImageOperation(input: ProcessImageInput, sourceUrl?: str
   if (input.operation !== 'generate' && !sourceUrl) throw new OperationError('A source image is required.');
   if (input.operation === 'generate' || input.operation === 'edit') {
     const model = input.model ?? 'nano-banana-3';
-    const config = FAL_MODELS[model];
-    const images = sourceUrl ? [sourceUrl, ...referenceUrls] : [];
+    const images = sourceUrl ? [sourceUrl, ...referenceUrls] : referenceUrls;
     if (referenceUrls.length !== (input.reference_images?.length ?? 0)) throw new OperationError('Resolve all image references before submitting.');
+    const nodeData = {
+      status: 'processing', model, prompt: input.prompt, aspectRatio: input.aspect_ratio, resolution: input.resolution,
+      numImages: 1, outputFormat: input.output_format ?? 'png', imagePortCount: images.length, inputImageUrls: [],
+    };
+    if (model === 'recraft-v4' || model === 'krea-2-large') {
+      if (input.operation !== 'generate' || sourceUrl) throw new OperationError('Use generate with style references only.');
+      return { ...buildMcpStyleImageRequest(model, input, images), model, nodeType: 'imageGenNode', usage: 'generation', nodeData };
+    }
+    const config = FAL_MODELS[model];
     const settings = 'usesImageSize' in config
       ? { image_size: getCustomImageSize(input.aspect_ratio, input.resolution, config.pricing) }
       : { aspect_ratio: input.aspect_ratio, resolution: input.resolution, ...(model === 'nano-banana-3' ? { output_format: 'png' } : {}) };
     return {
       endpoint: input.operation === 'edit' ? config.editEndpoint : config.endpoint,
       model, nodeType: 'imageGenNode', usage: 'generation',
-      input: { prompt: input.prompt, ...settings, ...(images.length ? { image_urls: images } : {}) },
-      nodeData: {
-        status: 'processing', model, prompt: input.prompt, aspectRatio: input.aspect_ratio, resolution: input.resolution,
-        numImages: 1, outputFormat: 'png', imagePortCount: images.length, inputImageUrls: [],
-      },
+      input: model === 'gpt-image-2-6' ? buildMcpGptImage26Input(input, images)
+        : { prompt: input.prompt, ...settings, ...(images.length ? { image_urls: images } : {}) },
+      nodeData,
       ...(sourceUrl ? { inputKind: 'image' as const, targetHandle: 'ref_0' } : {}),
     };
   }
@@ -50,20 +58,28 @@ export function buildMcpImageOperation(input: ProcessImageInput, sourceUrl?: str
   };
 }
 
-export function buildMcpVideoOperation(input: ProcessVideoInput, sourceUrl?: string, referenceUrls: string[] = [], videoReferenceUrls: string[] = []): Operation {
-  const generateAudio = input.generate_audio ?? false;
+export function buildMcpVideoOperation(
+  input: ProcessVideoInput, sourceUrl?: string, referenceUrls: string[] = [], videoReferenceUrls: string[] = [], endFrameUrl?: string,
+): Operation {
+  const model = input.model ?? (input.operation === 'reference' ? 'seedance-2-5' : 'kling-3-pro');
+  const video = MCP_RUN_MODELS.video.find(option => option.id === model);
+  const defaults = input.operation === 'reference'
+    ? MCP_RUN_MODELS.reference_video.find(option => option.id === model) : video;
+  if (!defaults) throw new OperationError('Unsupported model for this video operation.');
+  const isVeo = model === 'veo-3-1';
+  const isWan = model === 'wan-3-prime';
+  const isMiniMax = model === 'minimax-h3' || model === 'minimax-h3-max';
+  const generateAudio = input.generate_audio ?? defaults.default_audio;
+  const videoResolution = input.video_resolution ?? defaults.default_resolution;
+  const duration = input.duration_seconds ?? defaults.default_duration_seconds;
+  const aspectRatio = input.aspect_ratio ?? (isVeo && sourceUrl ? 'auto' : defaults.default_aspect_ratio);
   if (input.operation === 'reference') {
     if (referenceUrls.length !== (input.reference_images?.length ?? 0) || videoReferenceUrls.length !== (input.reference_videos?.length ?? 0)) {
       throw new OperationError('Resolve all image and clip references before submitting.');
     }
-    const model = input.model ?? 'seedance-2-5';
-    // Canvas prompt tags are lowercase. Normalize Seedance's @Image1/@Video1
-    // spellings too, so the shared compiler checks every referenced index.
+    // The shared compiler validates lowercase canvas tags and emits each provider's spelling.
     const prompt = input.prompt?.replace(/(?<!\w)@(?:image|video)\d+(?!\w)/gi, tag => tag.toLowerCase());
-    const settings = {
-      model, prompt, aspectRatio: input.aspect_ratio, videoResolution: input.video_resolution ?? '720p',
-      referenceDuration: input.duration_seconds, generateAudio,
-    };
+    const settings = { model, prompt, aspectRatio, videoResolution, referenceDuration: duration, generateAudio };
     try {
       const request = buildReferenceVideoInput({ ...settings, referenceImageUrls: referenceUrls, referenceVideoUrls: videoReferenceUrls });
       return {
@@ -76,30 +92,58 @@ export function buildMcpVideoOperation(input: ProcessVideoInput, sourceUrl?: str
       throw new OperationError(error instanceof Error ? error.message : 'Invalid reference video inputs.');
     }
   }
-  if (!sourceUrl) throw new OperationError('A source file is required.');
   if (input.operation === 'generate') {
-    const model = input.model ?? 'kling-3-pro';
-    const videoResolution = input.video_resolution ?? (model === 'kling-3-pro' ? '1080p' : '720p');
-    return {
-      endpoint: FAL_MODELS[model].imageToVideoEndpoint, model, nodeType: 'videoGenNode', usage: 'generation',
-      input: {
-        prompt: input.prompt, duration: String(input.duration_seconds), generate_audio: generateAudio,
+    // An unresolved frame must never turn an image request into a paid text-only job.
+    if (!sourceUrl && (input.asset_id || input.upload_id || input.source || !video?.supports_text_to_video)) {
+      throw new OperationError('A source file is required.');
+    }
+    if (!!input.end_frame !== !!endFrameUrl || (endFrameUrl && (!sourceUrl || !video?.supports_end_frame))) {
+      throw new OperationError('Resolve both start and end frames before submitting to a model that supports them.');
+    }
+    const prompt = input.prompt ?? '';
+    let settings: Record<string, unknown>;
+    if (model === 'kling-4' || isWan || isMiniMax) {
+      settings = {
+        duration, resolution: videoResolution,
+        ...(sourceUrl ? { [isMiniMax ? 'image_url' : 'start_image_url']: sourceUrl } : { aspect_ratio: aspectRatio }),
+        ...(endFrameUrl ? { end_image_url: endFrameUrl } : {}),
+        ...(isWan ? { audio: generateAudio } : {}),
+      };
+    } else if (isVeo) {
+      settings = {
+        duration: `${duration}s`, resolution: videoResolution, aspect_ratio: aspectRatio, generate_audio: generateAudio,
+        ...(sourceUrl ? { image_url: sourceUrl } : {}),
+        ...(input.negative_prompt ? { negative_prompt: input.negative_prompt } : {}),
+      };
+    } else {
+      settings = {
+        duration: String(duration), generate_audio: generateAudio,
         ...(model === 'kling-3-pro' ? { start_image_url: sourceUrl } : { image_url: sourceUrl, resolution: videoResolution }),
+      };
+    }
+    return {
+      endpoint: sourceUrl ? FAL_MODELS[model].imageToVideoEndpoint : FAL_MODELS[model].endpoint,
+      model, nodeType: 'videoGenNode', usage: 'generation', input: { prompt, ...settings },
+      nodeData: {
+        status: 'processing', model, prompt, duration, generateAudio, videoResolution,
+        // Veo accepts 'auto' for the submitted start image, but saved video nodes require a concrete ratio.
+        aspectRatio: isVeo && aspectRatio === 'auto' ? '16:9' : aspectRatio,
+        ...(input.negative_prompt ? { negativePrompt: input.negative_prompt } : {}),
       },
-      nodeData: { status: 'processing', model, prompt: input.prompt, aspectRatio: input.aspect_ratio, duration: input.duration_seconds, generateAudio, videoResolution },
-      inputKind: 'image', targetHandle: 'start_frame',
+      ...(sourceUrl ? { inputKind: 'image' as const, targetHandle: 'start_frame' } : {}),
     };
   }
+  if (!sourceUrl) throw new OperationError('A source file is required.');
   if (input.operation === 'upscale') return {
     endpoint: FAL_NODE_ENDPOINTS.videoUpscale.endpoint, model: FAL_NODE_ENDPOINTS.videoUpscale.endpoint, nodeType: 'videoUpscaleNode', usage: 'video-upscale',
     input: { video_url: sourceUrl, upscale_factor: input.scale_factor, H264_output: true },
     nodeData: { status: 'processing', upscaleFactor: input.scale_factor }, inputKind: 'video', targetHandle: 'video_in',
   };
-  const outpaint = buildVideoOutpaintInput({ model: 'ltx-2.5', videoUrl: sourceUrl, aspectRatio: input.aspect_ratio, resolution: '720p',
+  const outpaint = buildVideoOutpaintInput({ model: 'ltx-2.5', videoUrl: sourceUrl, aspectRatio, resolution: '720p',
     duration: input.source_duration_seconds, sourceWidth: input.source_width, sourceHeight: input.source_height, anchor: 'center', sourceScale: 1 });
   return {
     endpoint: outpaint.model.endpoint, model: outpaint.model.endpoint, nodeType: 'modifyNode', usage: 'video-outpaint', input: outpaint.input,
-    nodeData: { status: 'processing', model: 'nano-banana-3', mode: 'expand', outpaintModel: 'ltx-2.5', outpaintAspectRatio: input.aspect_ratio, outpaintResolution: '720p', outpaintAnchor: 'center', outpaintSourceScale: 1 },
+    nodeData: { status: 'processing', model: 'nano-banana-3', mode: 'expand', outpaintModel: 'ltx-2.5', outpaintAspectRatio: aspectRatio, outpaintResolution: '720p', outpaintAnchor: 'center', outpaintSourceScale: 1 },
     inputKind: 'video', targetHandle: 'image',
   };
 }

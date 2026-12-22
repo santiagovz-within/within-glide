@@ -131,7 +131,7 @@ export function createGlideMcpServer(principal: McpPrincipal, implementations = 
       }));
     }
     server.registerTool('process_image', {
-      title: 'Generate or edit an image', description: 'Generate, edit, remove a background or upscale. Choose a run model and up to four separately billed variants. For edits, supply a primary image plus ordered reference_images. For QA before saving, set review_before_save. Reuse request_id on retries and follow each job with get_job.',
+      title: 'Generate or edit an image', description: 'Generate, edit, remove a background or upscale. For Recraft V4 or Krea 2 Large, use generate with optional reference_images for style only. For edits, supply a primary image plus ordered reference_images. Choose up to four separately billed variants. For QA before saving, set review_before_save. Reuse request_id on retries and follow each job with get_job.',
       inputSchema: ProcessImageInputSchema, annotations: generate,
     }, input => result(principal.userId, async () => {
       requireMcpScope(principal, 'glide:generate');
@@ -140,7 +140,7 @@ export function createGlideMcpServer(principal: McpPrincipal, implementations = 
       return implementations.processMcpImage(actor(), input);
     }));
     server.registerTool('process_video', {
-      title: 'Generate or edit a video', description: 'Generate from a start frame, use Seedance reference with ordered image and clip references, upscale or outpaint. Each variant is billed separately. Seedance charges for reference clip duration too, which can exceed the initial reservation. Reuse request_id on retries and poll each job with get_job.',
+      title: 'Generate or edit a video', description: 'Generate with a start frame or use Kling 4, Veo 3.1, Wan 3 Prime or either MiniMax H3 model for text alone. Use reference for Seedance, Kling 4, Veo 3.1, Wan 3 Prime or MiniMax H3 Max. Also supports upscale and outpaint. Check get_context.run_models for limits. Each variant is billed separately. References can increase the final charge. Reuse request_id on retries and poll each job with get_job.',
       inputSchema: ProcessVideoInputSchema, annotations: generate,
     }, input => result(principal.userId, async () => { requireMcpScope(principal, 'glide:generate'); requireMcpScope(principal, 'glide:write'); return implementations.processMcpVideo(actor(), input); }));
   }

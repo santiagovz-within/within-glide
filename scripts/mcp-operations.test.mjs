@@ -51,9 +51,16 @@ test('image edits preserve primary, product and style order without sending QA-o
   assert.throws(() => imageJob(input, 'signed-scene', ['signed-product']), /Resolve all/);
 });
 
-test('every listed image model has a runnable generation and edit mapping, with model-specific sizing and limits', () => {
-  for (const { id: model, max_images_including_source: maximum } of MCP_RUN_MODELS.image) {
+test('every listed image model can generate and accepts only its supported references and edits', () => {
+  for (const { id: model, max_images_including_source: maximum, supports_edit: editable } of MCP_RUN_MODELS.image) {
     const generated = imageJob(image.parse({ ...request, model }));
+    assert.equal(generated.model, model);
+    if (!editable) {
+      assert.equal(image.safeParse({ ...request, operation: 'edit', ...asset(), model }).success, false);
+      const style = image.parse({ ...request, model, reference_images: Array.from({ length: maximum }, upload) });
+      assert.equal(imageJob(style, undefined, style.reference_images.map((_, i) => 'style-' + i)).nodeData.imagePortCount, maximum);
+      continue;
+    }
     const edit = { ...request, operation: 'edit', ...asset(), model, reference_images: Array.from({ length: maximum - 1 }, upload) };
     const edited = imageJob(image.parse(edit), 'scene', edit.reference_images.map((_, index) => 'product-' + index));
     assert.equal(edited.model, model);
