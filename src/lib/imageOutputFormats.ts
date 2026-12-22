@@ -5,6 +5,7 @@ const LABELS: Record<ImageOutputFormat, string> = {
   png: 'PNG', jpeg: 'JPG', gif: 'GIF', webp: 'WebP', 'transparent-png': 'Transparent PNG', svg: 'SVG',
 };
 export function imageOutputFormats(model: string): ImageOutputFormat[] {
+  if (model === 'muse-image-2-0') return ['png', 'jpeg', 'webp'];
   if (model === 'nano-banana-3') return ['png', 'jpeg', 'webp', 'transparent-png', 'svg'];
   if (model === 'gpt-image-2-6') return ['png', 'jpeg', 'gif'];
   return ['png'];

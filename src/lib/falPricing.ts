@@ -8,6 +8,7 @@ export interface FalEndpointPrice {
 export type FalPricingRule =
   | {
       kind: 'fixed';
+      estimatedUnitPriceUsd?: number;
       /** Rate multiplier applied when at least one reference image is sent. */
       referenceMultiplier?: number;
     }
@@ -77,6 +78,7 @@ export type FalPricingRule =
   | { kind: 'video-frame-megapixels' }
   | {
       kind: 'seedance-reference';
+      estimatedUnitPriceUsd?: number;
       /** Resolution-specific video reference discount; defaults to 0.6. */
       referenceVideoRateMultipliers?: Record<string, number>;
       fps: number;
@@ -145,6 +147,7 @@ function parseAspectRatio(aspectRatio = '1:1'): number | null {
 export function getTieredImageSize(
   aspectRatio = '1:1',
   resolution = '1K',
+  multiple = 1,
 ): FalMediaMetadata | null {
   const ratio = parseAspectRatio(aspectRatio);
   if (!ratio) return null;
@@ -154,9 +157,10 @@ export function getTieredImageSize(
       ? 2048
       : 1024;
 
+  const round = (size: number) => Math.round(size / multiple) * multiple;
   return ratio >= 1
-    ? { width: baseSize, height: Math.round(baseSize / ratio) }
-    : { width: Math.round(baseSize * ratio), height: baseSize };
+    ? { width: baseSize, height: round(baseSize / ratio) }
+    : { width: round(baseSize * ratio), height: baseSize };
 }
 
 /**
@@ -292,7 +296,7 @@ export function estimateFalCost(
   }
   const unitPrice = price?.currency === 'USD' && positive(price.unitPrice)
     ? price.unitPrice
-    : rule.kind === 'custom-image-size' ? rule.estimatedUnitPriceUsd : undefined;
+    : 'estimatedUnitPriceUsd' in rule ? rule.estimatedUnitPriceUsd : undefined;
   if (!positive(unitPrice)) return null;
   let billableUnits: number | null = null;
 

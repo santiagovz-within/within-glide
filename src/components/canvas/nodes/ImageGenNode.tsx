@@ -106,6 +106,8 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
   const selectedModel = currentImageModel(data.model);
   const isGptImage26 = selectedModel === 'gpt-image-2-6';
   const isNanoBanana3 = selectedModel === 'nano-banana-3';
+  const formatOptions = imageOutputFormats(selectedModel);
+  const hasFormatOptions = formatOptions.length > 1;
   const isSoul = selectedModel === 'higgsfield-soul-2';
   const gcsOnly = currentFlow?.is_gcs_only ?? false;
   const higgsfield = useHiggsfieldOptions(isSoul && !readOnly && !gcsOnly);
@@ -167,7 +169,7 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
   useLayoutEffect(() => {
     if (!isMultiImageModel || !rowsListRef.current) return;
     setRowsStartTop(rowsListRef.current.offsetTop);
-  }, [isMultiImageModel, portCount, data.generatedImages?.length, data.status, isGptImage26, isNanoBanana3, isGif, outputFormat, soulStyles.length, soulCharacters.length, showCharacterPicker, tagError]);
+  }, [isMultiImageModel, portCount, data.generatedImages?.length, data.status, hasFormatOptions, isGif, outputFormat, soulStyles.length, soulCharacters.length, showCharacterPicker, tagError]);
 
   function updateData(updates: Partial<ImageGenNodeData>) {
     document.dispatchEvent(new CustomEvent('node:update', {
@@ -182,6 +184,11 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
 
   function handleModelChange(newModel: string) {
     const newModelConfig = IMAGE_MODELS.find((model) => model.id === newModel);
+    const newLimit = getImageReferenceLimit(newModel);
+    if (newModel === 'muse-image-2-0' && taggableInputs.some(input => input.portIndex >= newLimit)) {
+      setTagError(`Muse Image 2.0 accepts up to ${newLimit} references. Disconnect the extra inputs before switching.`);
+      return;
+    }
     if (newModel === 'higgsfield-soul-2' && taggableInputs.some(input => input.portIndex > 0)) {
       setTagError('Soul 2 accepts one reference. Keep only the first image input before switching.');
       return;
@@ -200,7 +207,6 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
       resolution: nextResolution,
     };
     const nowMulti = supportsMultipleImageReferences(newModel);
-    const newLimit = getImageReferenceLimit(newModel);
     const freshEdges = useFlowStore.getState().edges;
     const keptEdges = freshEdges.filter((edge) => {
       if (edge.target !== id) return true;
@@ -268,7 +274,7 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
 
     const payload = {
       model: selectedModel,
-      ...(isGptImage26 || isNanoBanana3 ? { outputFormat } : {}),
+      ...(hasFormatOptions ? { outputFormat } : {}),
       ...(styleId && !inputImageUrls.length ? { higgsfieldStyleId: styleId } : {}),
       ...(characterId && !inputImageUrls.length ? { higgsfieldSoulId: characterId } : {}),
       prompt: compiledPrompt,
@@ -381,7 +387,7 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
 
   useLayoutEffect(() => {
     updateNodeInternals(id);
-  }, [id, outputCount, outputTops, hasLegacyOutput, updateNodeInternals, isGptImage26, isNanoBanana3, isGif, outputFormat, soulStyles.length, soulCharacters.length, showCharacterPicker, rowsStartTop]);
+  }, [id, outputCount, outputTops, hasLegacyOutput, updateNodeInternals, hasFormatOptions, isGif, outputFormat, soulStyles.length, soulCharacters.length, showCharacterPicker, rowsStartTop]);
 
   const footer = (
     <div className={glassStyles.footerStack}>
@@ -615,12 +621,12 @@ export function ImageGenNode({ data, selected, id }: NodeProps & { data: ImageGe
         </div>
       )}
 
-      {(isGptImage26 || isNanoBanana3) && (
+      {hasFormatOptions && (
         <div className={glassStyles.sliderSection}>
           <label className={glassStyles.microLabel}>Output format</label>
           <NodeSelect
             label="Output format"
-            options={imageOutputFormats(selectedModel).map(imageFormatLabel)}
+            options={formatOptions.map(imageFormatLabel)}
             value={imageFormatLabel(outputFormat)}
             onChange={(value) => updateData({ outputFormat: imageFormatFromLabel(value) })}
             appearance="imageGenerationGlass"

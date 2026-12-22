@@ -34,7 +34,7 @@ import { SeedanceDraftActions, SeedanceDraftToggle } from './SeedanceDraftContro
 
 type VideoResolution = NonNullable<VideoGenNodeData['videoResolution']>;
 
-/** Seedance 2.0 / 2.5 runs estimated above this get a warning and a confirm step. */
+/** Seedance runs estimated above this get a warning and a confirm step. */
 const EXPENSIVE_VIDEO_COST_USD = 8;
 
 function gcd(a: number, b: number): number {
@@ -70,10 +70,10 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
   }, [data.prompt]);
 
 
-  const isSeedanceFull = data.model === 'seedance-2';
   const isSeedance25 = data.model === 'seedance-2-5';
   const videoSettings = getVideoGenerationSettings(data);
-  const { draftMode, lockedResolution, followsInputAspect, supportsEndFrame, supportsAudio } = videoSettings;
+  const { isSeedance, draftMode, lockedResolution, followsInputAspect, supportsEndFrame, supportsAudio } = videoSettings;
+  const autoAspect = isSeedance && followsInputAspect;
   const aspectRatios = videoSettings.model.supportedAspectRatios;
   const resolutionOptions = videoSettings.resolutions;
   const durationOptions = videoSettings.durations.map(duration => `${duration}s`);
@@ -82,13 +82,13 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
 
   const costEstimateInput = {
     endpoint: videoSettings.endpoint,
-    aspectRatio: data.aspectRatio,
+    aspectRatio: autoAspect ? 'auto' : data.aspectRatio,
     resolution: selectedResolution,
     duration: selectedDuration,
     generateAudio: data.generateAudio ?? true,
   };
   const estimatedCostUsd = useFalCostEstimateValue(costEstimateInput);
-  const needsCostConfirmation = (isSeedanceFull || isSeedance25)
+  const needsCostConfirmation = isSeedance
     && estimatedCostUsd !== null
     && estimatedCostUsd > EXPENSIVE_VIDEO_COST_USD;
   const [confirmingCost, setConfirmingCost] = useState(false);
@@ -161,7 +161,7 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
     const end = endFrameRowRef.current;
     if (start) setStartFrameHandleTop(start.offsetTop + start.offsetHeight / 2);
     if (end) setEndFrameHandleTop(end.offsetTop + end.offsetHeight / 2);
-  }, [showEndFrame, data.startFrameUrl, data.endFrameUrl, supportsAudio, isSeedanceFull, localPrompt, data.promptConnected]);
+  }, [showEndFrame, data.startFrameUrl, data.endFrameUrl, supportsAudio, isSeedance25, localPrompt, data.promptConnected]);
 
   function updateData(updates: Partial<VideoGenNodeData>) {
     document.dispatchEvent(new CustomEvent('node:update', {
@@ -396,7 +396,8 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
         <div className={glassStyles.field}>
           <NodeSelect
             options={currentAspectOptions}
-            value={data.aspectRatio}
+            value={autoAspect ? data.imageAspectRatio ?? 'Auto' : data.aspectRatio}
+            locked={autoAspect}
             onChange={(v) => updateData({ aspectRatio: v })}
             leadingIcon={<AspectRatioGlyph ratio={data.aspectRatio} />}
             optionIcon={(ratio) => <AspectRatioGlyph ratio={ratio} />}

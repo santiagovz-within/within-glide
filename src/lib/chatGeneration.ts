@@ -1,7 +1,7 @@
 import { MODELS, getDefaultImageModel, getDefaultVideoModel } from '@/lib/api/models';
 import { getVideoGenerationSettings } from '@/lib/videoGenerationSettings';
 import type { ChatMode, ChatSettings } from '@/types';
-import { normalizeImageFormat } from '@/lib/imageOutputFormats';
+import { imageOutputFormats, normalizeImageFormat } from '@/lib/imageOutputFormats';
 
 export function normalizeChatSettings(mode: ChatMode, settings: ChatSettings): ChatSettings {
   const candidate = settings.model === 'seedance-2-mini' ? undefined : MODELS[settings.model];
@@ -30,7 +30,7 @@ export function buildChatGenerationRequest(
     const soul = normalized.model === 'higgsfield-soul-2';
     if (soul && referenceImageUrls.length > 1) throw new Error('Soul 2 accepts one reference image. Remove the extra images to continue.');
     return { ...common, resolution: normalized.resolution, numImages: 1,
-      ...(['nano-banana-3', 'gpt-image-2-6'].includes(normalized.model) ? { outputFormat: normalized.outputFormat } : {}),
+      ...(imageOutputFormats(normalized.model).length > 1 ? { outputFormat: normalized.outputFormat } : {}),
       ...(soul && !referenceImageUrls.length && normalized.higgsfieldStyleId ? { higgsfieldStyleId: normalized.higgsfieldStyleId } : {}),
       ...(soul && !referenceImageUrls.length && normalized.higgsfieldSoulId ? { higgsfieldSoulId: normalized.higgsfieldSoulId } : {}),
       referenceImageUrls };

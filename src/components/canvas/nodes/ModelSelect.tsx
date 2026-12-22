@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Image from 'next/image';
 import { useStoreApi } from '@xyflow/react';
-import { Alibaba, Bfl, ByteDance, Fal, Flux, Gemini, Google, Kling, Krea, Minimax, NanoBanana, OpenAI, Qwen, Recraft, TopazLabs } from '@lobehub/icons';
+import { Alibaba, Bfl, ByteDance, Fal, Flux, Gemini, Google, Kling, Krea, Meta, Minimax, NanoBanana, OpenAI, Qwen, Recraft, TopazLabs } from '@lobehub/icons';
 import { AudioLines, Box, ChevronDown, Music } from 'lucide-react';
 import { cn } from '@/lib/utils/cn';
 import glassStyles from './ImageGenerationGlass.module.css';
@@ -62,6 +62,7 @@ const MODEL_SUBTITLES: Record<string, string> = {
   'nano-banana-2': 'BEST & MOST CREATIVE MODEL',
   'gpt-image-2-5': 'HIGH QUALITY IMAGE GENERATION & EDITING',
   'gpt-image-2-6': 'IMAGE GENERATION, EDITING & ANIMATED GIFS',
+  'muse-image-2-0': 'GENERATE & EDIT WITH UP TO 10 REFERENCES',
   'seedream-5': 'IMAGE GENERATION & EDITING (UP TO 2K)',
   'nano-banana-pro': 'VERY GOOD ALL-AROUND MODEL',
   'gpt-image-2': 'GOOD FOR TEXT & BRANDING DESIGN',
@@ -71,6 +72,7 @@ const MODEL_SUBTITLES: Record<string, string> = {
   'flux-2-pro': 'DRAFT QUALITY',
   'seedance-2': 'THE BEST VIDEO MODEL',
   'seedance-2-5': 'NEW BEST VIDEO MODEL (UP TO 4K)',
+  'seedance-2-6-flash': 'FAST VIDEO WITH AUDIO · 4–30s · UP TO 1080p',
   'veo-3-1': 'GOOGLE VIDEO WITH AUDIO (UP TO 4K)',
   'minimax-h3-max': 'ULTRA FAST (VIDEOS IN AS LITTLE AS 3s)',
   'flux-3': 'EXCELLENT ALL-AROUND VIDEO MODEL',
@@ -115,6 +117,8 @@ function ModelIcon({
         : <NanoBanana.Color size={size} />;
     case 'seedream-5':
       return <ByteDance.Color size={size} />;
+    case 'muse-image-2-0':
+      return <Meta.Color size={size} />;
     case 'gpt-image-2-5':
     case 'gpt-image-2-6':
     case 'gpt-image-2':
@@ -142,6 +146,7 @@ function ModelIcon({
       return <Alibaba.Color size={size} />;
     case 'seedance-2':
     case 'seedance-2-5':
+    case 'seedance-2-6-flash':
     case 'seedance-2-mini':
       return <ByteDance.Color size={size} />;
     case 'seedvr2':

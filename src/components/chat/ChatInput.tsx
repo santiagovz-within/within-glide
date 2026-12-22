@@ -60,18 +60,24 @@ export function ChatInput({ onSubmit, onCreateCharacter }: ChatInputProps) {
   const models = mode === 'image' ? IMAGE_MODELS : VIDEO_MODELS;
   const currentModel = MODELS[settings.model];
   const isSoul = mode === 'image' && settings.model === 'higgsfield-soul-2';
+  const isMuse = mode === 'image' && settings.model === 'muse-image-2-0';
   const higgsfield = useHiggsfieldOptions(isSoul);
   const video = getVideoGenerationSettings({ ...settings, startFrameUrl: referenceImages[0] });
-  const isSeedance = mode === 'video' && ['seedance-2', 'seedance-2-5'].includes(settings.model);
+  const isSeedance = mode === 'video' && video.isSeedance;
   const attachedImages = referenceImages.filter(Boolean).length;
-  const imageReferenceCount = Math.min(attachedImages, currentModel?.maxReferenceImages ?? 14);
-  const soulReferenceFull = isSoul && attachedImages >= 1;
+  const imageLimit = currentModel?.maxReferenceImages ?? 14;
+  const imageReferenceCount = Math.min(attachedImages, imageLimit);
+  const referencesFull = (isSoul || isMuse) && attachedImages >= imageLimit;
+  const museLimitMessage = `Muse Image 2.0 accepts up to ${imageLimit} reference images.`;
   const { styles: soulStyles, characters: soulCharacters, styleId, characterId, missing } =
     getSoulSelection(isSoul && !attachedImages, higgsfield, settings);
   const [confirmingCost, setConfirmingCost] = useState(false);
   const estimatedCost = useFalCostEstimateValue(mode === 'video' ? {
-    endpoint: video.endpoint, aspectRatio: settings.aspectRatio, resolution: video.resolution,
+    endpoint: video.endpoint, aspectRatio: isSeedance && video.followsInputAspect ? 'auto' : settings.aspectRatio, resolution: video.resolution,
     duration: video.duration, generateAudio: settings.generateAudio ?? true,
+  } : isMuse ? {
+    endpoint: attachedImages ? FAL_MODELS['muse-image-2-0'].editEndpoint : FAL_MODELS['muse-image-2-0'].endpoint,
+    outputCount: settings.numGenerations,
   } : settings.model === 'nano-banana-3' ? {
     endpoint: settings.outputFormat === 'svg' ? NANO_BANANA_SVG_ENDPOINT : imageReferenceCount > 0 ? FAL_MODELS['nano-banana-3'].editEndpoint : FAL_MODELS['nano-banana-3'].endpoint,
     resolution: settings.resolution, prompt, referenceImageCount: imageReferenceCount, outputCount: settings.numGenerations,
@@ -79,6 +85,7 @@ export function ChatInput({ onSubmit, onCreateCharacter }: ChatInputProps) {
   const validAspects = currentModel?.supportedAspectRatios ?? [];
   const inputWarning = isSoul && attachedImages > 1
     ? 'Soul 2 accepts one reference image. Remove the extra images to continue.'
+    : isMuse && attachedImages > imageLimit ? museLimitMessage
     : mode === 'video' && video.supportsEndFrame && referenceImages[1] && !referenceImages[0]
     ? 'Add a start frame to use an end frame.' : undefined;
 
@@ -101,6 +108,10 @@ export function ChatInput({ onSubmit, onCreateCharacter }: ChatInputProps) {
     if (!files.length) return;
     if (isSoul && files.length + attachedImages > 1) {
       setUploadError('Choose one reference image for Soul 2.');
+      return;
+    }
+    if (isMuse && files.length + attachedImages > imageLimit) {
+      setUploadError(museLimitMessage);
       return;
     }
     setUploadError(null);
@@ -176,9 +187,9 @@ export function ChatInput({ onSubmit, onCreateCharacter }: ChatInputProps) {
 
   const isUploading = imgUploadingCount > 0 || videoUploadingSlots.size > 0;
   const emptyFrameSlots = ([0, 1] as const).filter(slot => (slot === 0 || video.supportsEndFrame) && !referenceImages[slot]);
-  const canDropFiles = !isUploading && (mode === 'image' ? !soulReferenceFull : emptyFrameSlots.length > 0);
+  const canDropFiles = !isUploading && (mode === 'image' ? !referencesFull : emptyFrameSlots.length > 0);
   const dropMessage = isUploading ? 'Wait for the current uploads to finish'
-    : soulReferenceFull ? 'Remove the current reference before adding another'
+    : referencesFull ? 'Remove a reference before adding another'
     : isSoul ? 'Drop one reference image'
     : mode === 'image' ? 'Drop images to add references'
     : !emptyFrameSlots.length ? 'Remove a frame before adding another'
@@ -268,8 +279,8 @@ export function ChatInput({ onSubmit, onCreateCharacter }: ChatInputProps) {
         <button
           className={cn(glass.glassSurface, styles.iconButton)}
           onClick={() => mode === 'image' ? fileImageRef.current?.click() : fileStartRef.current?.click()}
-          disabled={isUploading || soulReferenceFull}
-          title={soulReferenceFull ? dropMessage : isSoul ? 'Add one reference image' : mode === 'image' ? 'Add images (up to 100 MB and 8K each)' : 'Add start frame (up to 100 MB and 8K)'}
+          disabled={isUploading || referencesFull}
+          title={referencesFull ? dropMessage : isSoul ? 'Add one reference image' : mode === 'image' ? 'Add images (up to 100 MB and 8K each)' : 'Add start frame (up to 100 MB and 8K)'}
           aria-label={isSoul ? 'Add reference image' : mode === 'image' ? 'Add images' : 'Add start frame'}
         >
           {isUploading ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
@@ -388,7 +399,7 @@ export function ChatInput({ onSubmit, onCreateCharacter }: ChatInputProps) {
         {mode === 'image' ? (
           <>
             <NodeSelect standalone size="large" placement="top" label="Resolution" options={currentModel?.supportedResolutions ?? ['1K']} value={settings.resolution} onChange={resolution => updateSettings({ resolution: resolution as typeof settings.resolution })} leadingIcon={<Maximize size={12} />} />
-            {settings.model === 'nano-banana-3' && <NodeSelect standalone size="large" placement="top" label="Output format"
+            {(settings.model === 'nano-banana-3' || isMuse) && <NodeSelect standalone size="large" placement="top" label="Output format"
               options={imageOutputFormats(settings.model).map(imageFormatLabel)} value={imageFormatLabel(normalizeImageFormat(settings.model, settings.outputFormat))}
               onChange={value => updateSettings({ outputFormat: imageFormatFromLabel(value) })} />}
             <div className={cn(glass.glassSurface, styles.stepper)} role="group" aria-label="Number of images">
@@ -411,7 +422,7 @@ export function ChatInput({ onSubmit, onCreateCharacter }: ChatInputProps) {
             <span className={cn(glass.glassContent, styles.generateContent)}>
               {isGenerating ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
               {isGenerating ? 'Generating...' : mode === 'video' && video.draftMode ? 'Generate draft' : 'Generate'}
-              {estimatedCost !== null && <span title={mode === 'image'
+              {estimatedCost !== null && <span title={settings.model === 'nano-banana-3'
                 ? 'Estimated USD cost based on output resolution and approximate prompt/reference image tokens. Excludes variable output text, thinking, and search costs; actual cost may be higher.'
                 : undefined}>{formatFalCostEstimate(estimatedCost)}</span>}
             </span>

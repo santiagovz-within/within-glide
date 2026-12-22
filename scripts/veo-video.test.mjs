@@ -305,3 +305,18 @@ test('Veo video controls omit end frames, but keep an existing end frame visible
   assert.equal(old.elements.find(el => el.type === 'button' && textContent(el).startsWith('Generate')).props.disabled, true);
   assert.match(textContent(old.tree), /Disconnect the end frame/);
 });
+
+test('Seedance 2.6 Flash canvas node submits both frames and clears incompatible draft and resolution settings', async () => {
+  const model = 'seedance-2-6-flash';
+  const node = renderNode('VideoGenNode', { model, withEndFrame: true,
+    settings: { draftMode: true, videoResolution: '4k', duration: 23, generateAudio: false } });
+  assert.equal(node.elements.some(el => el.type === 'SeedanceDraftToggle'), false);
+  assert.equal(node.elements.find(el => el.props?.id === 'end_frame').props.disabled, false);
+  assert.ok(node.elements.find(el => el.type === 'ModelSelect').props.options.some(option => option.id === model));
+  node.elements.find(el => el.type === 'button' && textContent(el).startsWith('Generate')).props.onClick();
+  const route = routeHarness();
+  assert.equal((await route.post(node.requests[0].payload)).status, 200);
+  assert.equal(route.submitted[0].endpoint, 'bytedance/seedance-2.6/flash/image-to-video');
+  assert.deepEqual(route.submitted[0].input, { prompt: base.prompt, image_url: images[0], end_image_url: images[1],
+    resolution: '720p', duration: '23', generate_audio: false });
+});

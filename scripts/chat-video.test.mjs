@@ -26,6 +26,7 @@ function load(file, dependencies = {}, cache = new Map()) {
 const models = load('src/lib/api/models.ts');
 const videoTools = load('src/lib/videoGenerationSettings.ts');
 const chat = load('src/lib/chatGeneration.ts');
+const { estimateFalCost } = load('src/lib/falPricing.ts');
 const defaults = { model: 'nano-banana-3', aspectRatio: '1:1', resolution: '1K', quality: 'medium',
   numGenerations: 1, duration: 5, videoResolution: '720p', generateAudio: true, draftMode: false };
 
@@ -443,9 +444,9 @@ for (const terminal of ['completed', 'failed']) {
   });
 }
 
-test('all selectable Seedance models submit to US endpoints; Mini cannot start new paid jobs', async () => {
+test('Seedance 2.0 and 2.5 keep US routing, Flash uses its own endpoints and Mini stays disabled', async () => {
   const selectable = models.VIDEO_MODELS.filter(model => model.id.startsWith('seedance'));
-  assert.deepEqual(selectable.map(model => model.id), ['seedance-2-5', 'seedance-2']);
+  assert.deepEqual(selectable.map(model => model.id), ['seedance-2-6-flash', 'seedance-2-5', 'seedance-2']);
   assert.equal(models.CHAT_VIDEO_MODELS.some(model => model.id === 'seedance-2-mini'), false);
   for (const [model, version] of [['seedance-2', '2.0'], ['seedance-2-5', '2.5']]) {
     const route = routeHarness();
@@ -460,6 +461,86 @@ test('all selectable Seedance models submit to US endpoints; Mini cannot start n
   assert.equal(route.submitted.length, 0);
   assert.equal(route.rows.length, 0);
   assert.equal(chat.normalizeChatSettings('video', { ...defaults, model: 'seedance-2-mini' }).model, 'seedance-2');
+});
+
+test('Flash uses the start frame ratio, optional end frame and audio, with no 2.5 draft settings', async () => {
+  const model = 'seedance-2-6-flash';
+  const settings = { ...defaults, model, duration: 30, draftMode: true, aspectRatio: '9:16', videoResolution: '1080p' };
+  const options = videoTools.getVideoGenerationSettings(settings);
+  assert.deepEqual(options.durations, Array.from({ length: 27 }, (_, i) => i + 4));
+  assert.deepEqual(options.resolutions, ['720p', '1080p']);
+  const route = routeHarness();
+  for (const references of [[], ['start.png', 'end.png']]) {
+    const c = composer(model, { draftMode: true, references, cost: 12 });
+    assert.equal(c.elements.some(el => el.type === 'DraftToggle'), false);
+    assert.ok(c.elements.some(el => el.props?.['aria-label'] === 'Generate audio'));
+    assert.equal(c.elements.find(el => el.props?.label === 'Aspect ratio').props.locked, !!references.length);
+    c.elements.find(el => el.type === 'button' && textContent(el).startsWith('Generate')).props.onClick();
+    assert.deepEqual(c.states, [true]);
+    const body = chat.buildChatGenerationRequest('video', settings, 'A scene', references, 'session');
+    assert.equal(body.draft, false);
+    assert.equal((await route.post(body)).status, 200);
+    const endpoint = `bytedance/seedance-2.6/flash/${references.length ? 'image' : 'text'}-to-video`;
+    assert.equal(route.submitted.at(-1).endpoint, endpoint);
+    assert.deepEqual(route.submitted.at(-1).input, {
+      prompt: 'A scene', duration: '30', resolution: '1080p', generate_audio: true,
+      ...(references.length ? { image_url: 'start.png', end_image_url: 'end.png' } : { aspect_ratio: '9:16' }),
+    });
+    assert.equal(route.rows.at(-1).parameters.aspectRatio, references.length ? 'auto' : '9:16');
+    const price = estimateFalCost(undefined, models.getFalPricingRule(endpoint),
+      { endpoint, duration: 30, resolution: '1080p', aspectRatio: '9:16' });
+    assert.ok(Math.abs(price - 12.2472) < 1e-6);
+  }
+});
+
+test('Muse offers ordered edits, multiple formats and valid 16-pixel sizes in both generation surfaces', async () => {
+  const model = 'muse-image-2-0';
+  const config = models.IMAGE_MODELS.find(option => option.id === model);
+  assert.equal(config.name, 'Muse Image 2.0');
+  assert.equal(models.getImageReferenceLimit(model), 10);
+  const tags = load('src/lib/promptTags.ts');
+  assert.equal(tags.compilePromptForModel('Use @image3', [{ label: 'image3', portIndex: 2 }],
+    ['first', '', 'third'], models.getPromptReferenceStyle(model)).prompt, 'Use @Image2');
+  const route = routeHarness();
+  const refs = Array.from({ length: 10 }, (_, i) => `image-${i}.png`);
+  for (const references of [[], refs]) {
+    const endpoint = references.length ? 'meta/muse-image-2/edit' : 'meta/muse-image-2';
+    const c = composer(model, { mode: 'image', references, numGenerations: 3 });
+    assert.ok(c.elements.find(el => el.type === 'ModelSelect').props.options.includes(config));
+    assert.deepEqual(c.elements.find(el => el.props?.label === 'Output format').props.options, ['PNG', 'JPG', 'WebP']);
+    assert.deepEqual(c.estimates[0], { endpoint, outputCount: 3 });
+    assert.equal(estimateFalCost(undefined, models.getFalPricingRule(endpoint), c.estimates[0]), 0.03);
+    for (const aspectRatio of config.supportedAspectRatios) for (const resolution of config.supportedResolutions) {
+      const settings = { ...defaults, model, aspectRatio, resolution, outputFormat: 'webp' };
+      const body = chat.buildChatGenerationRequest('image', settings, 'A poster', references, 'session');
+      assert.equal((await route.post(body)).status, 200);
+      const { width, height } = route.rows.at(-1);
+      assert.equal(width % 16 + height % 16, 0);
+      assert.ok(width * height >= 262144 && width * height <= 4608000);
+      assert.equal(Math.max(width, height), resolution === '1K' ? 1024 : 2048);
+      assert.equal(route.submitted.at(-1).endpoint, endpoint);
+      assert.deepEqual(route.submitted.at(-1).input, { prompt: 'A poster', output_format: 'webp', image_size: { width, height },
+        ...(references.length ? { image_urls: refs } : {}) });
+    }
+  }
+  const excess = composer(model, { mode: 'image', references: [...refs, 'extra.png'] });
+  assert.equal(excess.elements.find(el => el.type === 'button' && textContent(el).startsWith('Generate')).props.disabled, true);
+  assert.equal((await route.post({ model, prompt: 'A poster', sourceType: 'canvas' })).status, 200);
+  assert.equal(route.submitted.at(-1).input.output_format, 'png');
+});
+
+test('invalid Flash and Muse settings never reach the paid queue', async () => {
+  const route = routeHarness();
+  for (const [model, invalid] of [
+    ['seedance-2-6-flash', [{ duration: 3 }, { duration: 31 }, { duration: 5.5 }, { draft: true }, { videoResolution: '4k' },
+      { aspectRatio: '5:4' }, { endFrameUrl: 'end.png' }, { startFrameUrl: ' ' }, { generateAudio: 'false' }, { prompt: 42 }, { prompt: '' }]],
+    ['muse-image-2-0', [{ resolution: '4K' }, { aspectRatio: '8:1' }, { outputFormat: 'gif' }, { prompt: ' ' },
+      { referenceImageUrls: Array(11).fill('ref.png') }, { referenceImageUrls: [''] }]],
+  ]) for (const changes of invalid) {
+    assert.equal((await route.post({ model, prompt: 'A scene', sourceType: 'canvas', ...changes })).status, 400);
+  }
+  assert.deepEqual(route.submitted, []);
+  assert.deepEqual(route.rows, []);
 });
 
 test('chat completion sends the selected 4K resolution and shows 4K on the saved final', () => {

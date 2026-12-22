@@ -82,6 +82,10 @@ export function getProviderImagePolicy(
     maxBytes: 27 * MiB, providerMaxBytes: 30 * MiB, limitSource: 'documented',
     minDimension: 300, minAspectRatio: .4, maxAspectRatio: 2.5, maxImages: 10,
   });
+  if (endpoint.startsWith('bytedance/seedance-2.6/flash/')) return general('seedance-2.6-flash', {
+    // https://fal.ai/models/bytedance/seedance-2.6/flash/image-to-video/api
+    maxBytes: 27_000_000, providerMaxBytes: 30_000_000, limitSource: 'documented',
+  });
   if (endpoint.includes('seedance-2.5/')) return general('seedance-2.5', {
     // https://fal.ai/models/bytedance/seedance-2.5/us/reference-to-video/api
     maxBytes: 27_000_000, providerMaxBytes: 30_000_000, limitSource: 'documented', maxImages: 30,
@@ -95,6 +99,7 @@ export function getProviderImagePolicy(
   });
   if (endpoint.includes('nano-banana')) return general('nano-banana-reference', { maxImages: 14 });
   if (endpoint.includes('gpt-image')) return general('gpt-image-reference', { maxImages: 16 });
+  if (endpoint === 'meta/muse-image-2/edit') return general('muse-image-2', { maxImages: 10 });
   if (endpoint.includes('seedream')) return general('seedream-reference', { maxImages: 10 });
   if (endpoint.includes('veo3.1')) return general('veo-reference', { formats: ['jpeg', 'png'], maxImages: 3 });
   if (endpoint.startsWith('krea/')) return general('krea-style-reference', { maxImages: 1 });

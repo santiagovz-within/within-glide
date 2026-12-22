@@ -9,12 +9,12 @@ import { buildReferenceVideoInput } from '@/lib/api/referenceVideo';
 import { FAL_MODELS, MODELS } from '@/lib/api/models';
 import { getFalStorageHeaders } from '@/lib/falStorage';
 import { describeFalError } from '@/lib/falErrors';
-import { getCustomImageSize, type FalPricingRule } from '@/lib/falPricing';
+import { getCustomImageSize, getTieredImageSize, type FalPricingRule } from '@/lib/falPricing';
 import { currentImageModel, getGptImage26Size, gptImage26Output } from '@/lib/gptImage26';
 import type { GenerateImageRequest } from '@/types';
 import { validateSeedanceDraft } from '@/lib/seedanceDraft';
 import { readPromptSnapshot } from '@/lib/generationPromptHistory';
-import { nanoBananaOutput, NANO_BANANA_SVG_ENDPOINT } from '@/lib/imageOutputFormats';
+import { imageOutputFormats, nanoBananaOutput, NANO_BANANA_SVG_ENDPOINT } from '@/lib/imageOutputFormats';
 
 fal.config({ credentials: process.env.FAL_KEY });
 
@@ -38,18 +38,6 @@ interface GenerateRequestBody extends GenerateImageRequest, GenerationAttemptInp
   referenceVideoUrls?: string[];
 }
 
-function getImageSize(aspectRatio: string, resolution: string): { width: number; height: number } {
-  const baseSize = resolution === '4K' ? 3840 : resolution === '2K' ? 2048 : 1024;
-  const [w, h] = aspectRatio.split(':').map(Number);
-  const ratio = w / h;
-
-  if (ratio >= 1) {
-    return { width: baseSize, height: Math.round(baseSize / ratio) };
-  } else {
-    return { width: Math.round(baseSize * ratio), height: baseSize };
-  }
-}
-
 export async function POST(request: NextRequest) {
   try {
     const supabase = await createClient();
@@ -66,6 +54,23 @@ export async function POST(request: NextRequest) {
     }
     const modelConfig = FAL_MODELS[model as keyof typeof FAL_MODELS];
     if (!modelConfig) return NextResponse.json({ error: 'Unknown model' }, { status: 400 });
+    const isMuse = model === 'muse-image-2-0';
+    if (isMuse) {
+      const config = MODELS[model];
+      if (typeof prompt !== 'string' || !prompt.trim()) {
+        return NextResponse.json({ error: 'Enter a prompt.' }, { status: 400 });
+      }
+      if (!config.supportedAspectRatios.includes(aspectRatio) || !config.supportedResolutions.includes(resolution)) {
+        return NextResponse.json({ error: 'Invalid Muse Image 2.0 aspect ratio or resolution.' }, { status: 400 });
+      }
+      if (body.outputFormat !== undefined && !imageOutputFormats(model).includes(body.outputFormat)) {
+        return NextResponse.json({ error: 'Muse Image 2.0 output format must be PNG, JPG or WebP.' }, { status: 400 });
+      }
+      if (!Array.isArray(referenceImageUrls) || referenceImageUrls.length > FAL_MODELS[model].maxReferenceImages
+        || referenceImageUrls.some(url => typeof url !== 'string' || !url.trim())) {
+        return NextResponse.json({ error: 'Provide up to 10 valid Muse Image 2.0 reference images.' }, { status: 400 });
+      }
+    }
     if (model === 'nano-banana-3') {
       if (typeof prompt !== 'string' || prompt.trim().length < 3 || prompt.length > 50_000) {
         return NextResponse.json({ error: 'Nano Banana 3 prompts must be between 3 and 50,000 characters.' }, { status: 400 });
@@ -126,8 +131,9 @@ export async function POST(request: NextRequest) {
       const { startFrameUrl, endFrameUrl, generateAudio } = body;
       const hasImage = !!startFrameUrl;
       const isSeedance25 = model === 'seedance-2-5';
+      const isSeedanceFlash = model === 'seedance-2-6-flash';
       const isSeedanceMini = model === 'seedance-2-mini';
-      const isSeedance = model === 'seedance-2' || isSeedance25 || isSeedanceMini;
+      const isSeedance = model === 'seedance-2' || isSeedance25 || isSeedanceMini || isSeedanceFlash;
       const isOmni = model === 'google-omni-flash';
       const isKling = model === 'kling-3-pro';
       const isKling4 = model === 'kling-4';
@@ -146,9 +152,30 @@ export async function POST(request: NextRequest) {
         ? '720p'
         : requestedVideoResolution;
       const requestedDuration = body.duration ?? (isVeo31 ? 8 : 5);
-      const duration = isSeedance
+      const duration = isSeedance && !isSeedanceFlash
         ? Math.min(isSeedance25 ? 30 : 15, requestedDuration < 4 ? 5 : requestedDuration)
         : requestedDuration;
+
+      if (isSeedanceFlash) {
+        if ([startFrameUrl, endFrameUrl].some(url => url !== undefined && (typeof url !== 'string' || !url.trim()))) {
+          return NextResponse.json({ error: 'Provide valid frame URLs.' }, { status: 400 });
+        }
+        if (!Number.isInteger(duration) || duration < 4 || duration > 30) {
+          return NextResponse.json({ error: 'Seedance 2.6 Flash duration must be an integer from 4 to 30 seconds.' }, { status: 400 });
+        }
+        if (!hasImage && !MODELS[model].supportedAspectRatios.includes(aspectRatio)) {
+          return NextResponse.json({ error: 'Unsupported Seedance 2.6 Flash aspect ratio.' }, { status: 400 });
+        }
+        if ((prompt !== undefined && typeof prompt !== 'string') || (!hasImage && !prompt?.trim())) {
+          return NextResponse.json({ error: 'Enter a prompt.' }, { status: 400 });
+        }
+        if (endFrameUrl && !hasImage) {
+          return NextResponse.json({ error: 'Connect a start frame to use an end frame.' }, { status: 400 });
+        }
+        if (generateAudio !== undefined && typeof generateAudio !== 'boolean') {
+          return NextResponse.json({ error: 'Generate audio must be a boolean.' }, { status: 400 });
+        }
+      }
 
       if (isVeo31) {
         if (typeof prompt !== 'string' || !prompt.trim()) {
@@ -227,7 +254,7 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      const allowedResolutions = isFlux3 || isWan || isKling4
+      const allowedResolutions = isFlux3 || isWan || isKling4 || isSeedanceFlash
         ? ['720p', '1080p']
         : isMinimaxH3Max
           ? ['480P', '768P']
@@ -370,10 +397,10 @@ export async function POST(request: NextRequest) {
           model,
           prompt,
           parameters: {
-            generationRunId: body.generationRunId, aspectRatio: draft ? videoInput.aspect_ratio ?? 'auto' : videoAspectRatio,
+            generationRunId: body.generationRunId, aspectRatio: draft || isSeedanceFlash ? videoInput.aspect_ratio ?? 'auto' : videoAspectRatio,
             promptSnapshot: readPromptSnapshot(body.promptSnapshot),
             resolution: videoResolution, duration, endpoint,
-            ...(isVeo31 ? { generateAudio: generateAudio !== false } : {}),
+            ...(isVeo31 || isSeedanceFlash ? { generateAudio: generateAudio !== false } : {}),
             ...(draft ? { draft: true, input: videoInput, generateAudio: generateAudio !== false } : {}),
           },
           reference_image_urls: referenceImageUrls,
@@ -438,9 +465,11 @@ export async function POST(request: NextRequest) {
     if (isGptImage26 && !gptImageSize) {
       return NextResponse.json({ error: 'Invalid GPT Image 2.6 aspect ratio or resolution.' }, { status: 400 });
     }
-    const { width, height } = gptImageSize ?? (usesImageSize && pricingRule?.kind === 'custom-image-size'
+    const size = gptImageSize ?? (usesImageSize && pricingRule?.kind === 'custom-image-size'
       ? getCustomImageSize(aspectRatio, resolution, pricingRule)
-      : null) ?? getImageSize(aspectRatio, resolution);
+      : null) ?? getTieredImageSize(aspectRatio, resolution, 'imageSizeMultiple' in modelConfig ? modelConfig.imageSizeMultiple : 1);
+    if (!size) return NextResponse.json({ error: 'Invalid image aspect ratio.' }, { status: 400 });
+    const { width, height } = size;
 
     console.log('[fal/generate] endpoint:', endpoint, '| refs:', referenceImageUrls.length, '| usesAspectRatio:', usesAspectRatio, '| editImageParam:', editImageParam);
 
@@ -448,6 +477,7 @@ export async function POST(request: NextRequest) {
       prompt,
       ...outputSettings,
       ...nanoOutput,
+      ...(isMuse ? { output_format: body.outputFormat ?? 'png' } : {}),
       ...(usesAspectRatio
         ? { aspect_ratio: aspectRatio, ...(supportsResolution ? { resolution } : {}) }
         : usesImageSize
@@ -455,7 +485,7 @@ export async function POST(request: NextRequest) {
           : hasOwnQuality
             ? { image_size: { width, height }, quality: body.quality ?? 'high' }
             : { image_size: { width, height }, num_inference_steps: body.quality === 'high' ? 40 : body.quality === 'low' ? 20 : 28 }),
-      ...(body.negativePrompt ? { negative_prompt: body.negativePrompt } : {}),
+      ...(!isMuse && body.negativePrompt ? { negative_prompt: body.negativePrompt } : {}),
     };
 
     if (referenceImageUrls[0]) {
@@ -500,7 +530,7 @@ export async function POST(request: NextRequest) {
           parameters: {
             generationRunId: body.generationRunId, aspectRatio, resolution, endpoint, slotIndex: body.slotIndex,
             promptSnapshot: readPromptSnapshot(body.promptSnapshot),
-            ...(model === 'nano-banana-3' ? { outputFormat: body.outputFormat ?? 'png' } : {}),
+            ...(model === 'nano-banana-3' || isMuse ? { outputFormat: body.outputFormat ?? 'png' } : {}),
             ...(outputSettings ? { outputFormat: outputSettings.output_format,
               ...(outputSettings.output_format === 'gif' ? {
                 frameCount: outputSettings.frame_count, frameDurationMs: outputSettings.frame_duration_ms,

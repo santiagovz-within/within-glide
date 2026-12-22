@@ -84,6 +84,17 @@ export const FAL_MODELS = {
     pricing: undefined,
     type: 'image' as const,
   },
+  'muse-image-2-0': {
+    endpoint: 'meta/muse-image-2',
+    editEndpoint: 'meta/muse-image-2/edit',
+    editImageParam: 'image_urls',
+    maxReferenceImages: 10,
+    usesImageSize: true,
+    imageSizeMultiple: 16,
+    // https://fal.ai/models/meta/muse-image-2/edit/api
+    pricing: { kind: 'fixed', estimatedUnitPriceUsd: 0.01 },
+    type: 'image' as const,
+  },
   'seedream-5': {
     // Keep the saved model ID: this entry now displays its full Pro name.
     endpoint: 'bytedance/seedream/v5/pro/text-to-image',
@@ -221,6 +232,16 @@ export const FAL_MODELS = {
       kind: 'video-seconds-rates',
       resolutionRatesUsd: { '720p': 0.20, '1080p': 0.20, '4k': 0.40 },
       audioResolutionRatesUsd: { '720p': 0.40, '1080p': 0.40, '4k': 0.60 },
+    },
+    type: 'video' as const,
+  },
+  'seedance-2-6-flash': {
+    endpoint: 'bytedance/seedance-2.6/flash/text-to-video',
+    imageToVideoEndpoint: 'bytedance/seedance-2.6/flash/image-to-video',
+    // https://fal.ai/models/bytedance/seedance-2.6/flash/text-to-video/api
+    pricing: {
+      kind: 'seedance-reference', fps: 24, tokensPerUnit: 1000, estimatedUnitPriceUsd: 0.0094,
+      resolutionRateMultipliers: { '720p': 1, '1080p': 0.0084 / 0.0094 },
     },
     type: 'video' as const,
   },
@@ -506,6 +527,20 @@ export const MODELS: Record<string, ModelConfig> = {
     maxReferenceImages: 16,
     promptReference: { kind: 'plain', template: 'the {ordinal} image attached' },
   },
+  'muse-image-2-0': {
+    id: 'muse-image-2-0',
+    name: 'Muse Image 2.0',
+    provider: 'fal',
+    type: 'image',
+    supportedAspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4', '4:5', '5:4', '3:2', '2:3', '21:9', '4:1', '1:4'],
+    supportedResolutions: ['1K', '2K'],
+    maxBatchSize: 1,
+    supportsImageInput: true,
+    supportsNegativePrompt: false,
+    estimatedTimeSeconds: 8,
+    maxReferenceImages: FAL_MODELS['muse-image-2-0'].maxReferenceImages,
+    promptReference: { kind: 'native', template: '@Image{n}' },
+  },
   'seedream-5': {
     id: 'seedream-5',
     name: 'Seedream 5 Pro',
@@ -701,6 +736,18 @@ export const MODELS: Record<string, ModelConfig> = {
     supportsNegativePrompt: true,
     estimatedTimeSeconds: 120,
   },
+  'seedance-2-6-flash': {
+    id: 'seedance-2-6-flash',
+    name: 'Seedance 2.6 Flash',
+    provider: 'fal',
+    type: 'video',
+    supportedAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    supportedResolutions: ['720p', '1080p'],
+    maxBatchSize: 1,
+    supportsImageInput: true,
+    supportsNegativePrompt: false,
+    estimatedTimeSeconds: 60,
+  },
   'seedance-2-5': {
     id: 'seedance-2-5',
     name: 'Seedance 2.5',
@@ -791,6 +838,7 @@ export const IMAGE_MODELS = [
   MODELS['gpt-image-2-6'],
   MODELS['nano-banana-3'],
   MODELS['nano-banana-2-1'],
+  MODELS['muse-image-2-0'],
   MODELS['seedream-5'],
   MODELS['higgsfield-soul-2'],
   MODELS['nano-banana-2'],
@@ -803,6 +851,7 @@ export const IMAGE_MODELS = [
 ];
 export const VIDEO_MODELS = [
   MODELS['wan-3-prime'],
+  MODELS['seedance-2-6-flash'],
   MODELS['seedance-2-5'],
   MODELS['seedance-2'],
   MODELS['veo-3-1'],
