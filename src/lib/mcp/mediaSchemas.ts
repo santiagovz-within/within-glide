@@ -1,14 +1,14 @@
 import { z } from 'zod';
 import { MODELS, usesStyleReferences } from '@/lib/api/models';
 import { REFERENCE_VIDEO_MODELS, referenceDurationOptions } from '@/lib/api/referenceVideo';
+import { imageOutputFormats } from '@/lib/imageOutputFormats';
 import { getVideoGenerationSettings } from '@/lib/videoGenerationSettings';
 
 // Keep the executable catalog narrower than the list of models supported by saved canvases.
-const imageModels = ['nano-banana-3', 'nano-banana-2-1', 'nano-banana-2', 'nano-banana-pro', 'seedream-5', 'qwen-image-3', 'gpt-image-2-6', 'recraft-v4', 'krea-2-large'] as const;
+const imageModels = ['nano-banana-3', 'nano-banana-2-1', 'nano-banana-2', 'nano-banana-pro', 'muse-image-2-0', 'seedream-5', 'qwen-image-3', 'gpt-image-2-6', 'recraft-v4', 'krea-2-large'] as const;
 const referenceModels = ['seedance-2-5', 'seedance-2', 'kling-4', 'veo-3-1', 'wan-3-prime', 'minimax-h3-max'] as const;
-const videoModels = ['kling-3-pro', ...referenceModels, 'minimax-h3'] as const;
+const videoModels = ['kling-3-pro', ...referenceModels, 'minimax-h3', 'seedance-2-6-flash'] as const;
 const gptQualities = ['low', 'medium', 'high'] as const;
-const gptFormats = ['png', 'jpeg', 'gif'] as const;
 
 export const MCP_RUN_MODELS = {
   image: imageModels.map(id => ({
@@ -16,18 +16,22 @@ export const MCP_RUN_MODELS = {
     resolutions: MODELS[id].supportedResolutions, max_images_including_source: MODELS[id].maxReferenceImages,
     supports_edit: !usesStyleReferences(id),
     ...(usesStyleReferences(id) ? { reference_mode: 'style', max_style_references: MODELS[id].maxReferenceImages } : {}),
-    ...(id === 'gpt-image-2-6' ? { quality: gptQualities, output_formats: gptFormats, default_quality: 'high', default_output_format: 'png' } : {}),
+    ...(id === 'gpt-image-2-6' ? { quality: gptQualities, default_quality: 'high' } : {}),
+    ...(id === 'gpt-image-2-6' || id === 'muse-image-2-0' ? { output_formats: imageOutputFormats(id), default_output_format: 'png' } : {}),
+    ...(id === 'muse-image-2-0' ? { prompt_hint: 'For edits, use @Image1 for the primary source and @Image2 onward for reference_images.' } : {}),
+    ...(id === 'seedream-5' ? { prompt_hint: 'For edits, use Figure 1 for the primary source and Figure 2 onward for reference_images.' } : {}),
   })),
   video: videoModels.map(id => {
     const options = getVideoGenerationSettings({ model: id });
     const textToVideo = id !== 'kling-3-pro' && id !== 'seedance-2' && id !== 'seedance-2-5';
     return {
-      id, duration_seconds: options.durations, resolutions: options.resolutions,
+      id, name: options.model.name, duration_seconds: options.durations, resolutions: options.resolutions,
       aspect_ratios: options.model.supportedAspectRatios, default_duration_seconds: options.duration,
       default_resolution: id === 'kling-4' ? '1080p' : id.startsWith('seedance-') ? '720p' : options.resolution,
-      default_aspect_ratio: '16:9', default_audio: id === 'veo-3-1' || id === 'wan-3-prime',
+      default_aspect_ratio: '16:9', default_audio: id === 'veo-3-1' || id === 'wan-3-prime' || id === 'seedance-2-6-flash',
       supports_text_to_video: textToVideo, supports_end_frame: textToVideo && options.supportsEndFrame,
       supports_audio: options.supportsAudio,
+      ...(id === 'seedance-2-6-flash' ? { start_frame_aspect_ratios: ['auto'] } : {}),
       ...(id === 'veo-3-1' ? { supports_negative_prompt: true, start_frame_aspect_ratios: ['auto', ...options.model.supportedAspectRatios] } : {}),
     };
   }),
@@ -79,10 +83,10 @@ const common = {
 export const ProcessImageInputSchema = z.object({
   ...common,
   operation: z.enum(['generate', 'edit', 'remove_background', 'upscale']),
-  model: z.enum(imageModels).optional().describe('For generate/edit. Default nano-banana-3. See get_context for model limits.'),
+  model: z.enum(imageModels).optional().describe('For generate/edit. Use muse-image-2-0 for Muse Image 2.0 or seedream-5 for Seedream 5 Pro. Default nano-banana-3. See get_context for model limits.'),
   reference_images: z.array(imageReference).min(1).max(15).optional().describe('For edit, additional images after the primary source. For Recraft V4 and Krea 2 Large, use generate with style references only (up to 10 and 1 respectively), without a primary source.'),
   quality: z.enum(gptQualities).optional().describe('GPT Image 2.6 only. Defaults to high.'),
-  output_format: z.enum(gptFormats).optional().describe('GPT Image 2.6 only. Defaults to png. GIF cannot be held for still-image review.'),
+  output_format: z.enum(['png', 'jpeg', 'gif', 'webp']).optional().describe('Muse Image 2.0 accepts png, jpeg or webp. GPT Image 2.6 accepts png, jpeg or gif. Both default to png. GIF cannot be held for still-image review.'),
   review_before_save: z.boolean().optional().describe('Hold the output for Claude to inspect before adding it to the gallery or canvas.'),
   qa_reference_images: z.array(imageReference).min(1).max(8).optional().describe('High-resolution product references for review only. Not sent to the generation model. Implies review_before_save.'),
   prompt: z.string().trim().min(3).max(10_000).optional(),
@@ -99,7 +103,10 @@ export const ProcessImageInputSchema = z.object({
   } else if (sourceCount(input) !== 1) issue('Choose exactly one source image using asset_id, source, or upload_id.');
   if (input.source && input.source.media_type !== 'image') issue('The source must be an image.');
   if (input.qa_reference_images && input.review_before_save === false) issue('QA references require review_before_save.');
-  if (input.model !== 'gpt-image-2-6' && (input.quality || input.output_format)) issue('quality and output_format require GPT Image 2.6.');
+  if (input.model !== 'gpt-image-2-6' && input.quality) issue('quality requires GPT Image 2.6.');
+  if (input.output_format && !MCP_RUN_MODELS.image.find(model => model.id === input.model)?.output_formats?.includes(input.output_format)) {
+    issue('Unsupported output_format for this image model. See get_context.run_models.image for options.');
+  }
   if (input.output_format === 'gif' && (input.review_before_save || input.qa_reference_images)) issue('Review requires a still image. Choose png or jpeg.');
   if (!style && input.operation !== 'edit' && input.reference_images) issue('Use edit with a primary source and additional reference_images.');
   if (input.aspect_ratio === '2.35:1' && input.model !== 'krea-2-large') issue('Only Krea 2 Large supports 2.35:1.');
@@ -119,15 +126,15 @@ export const ProcessImageInputSchema = z.object({
 export const ProcessVideoInputSchema = z.object({
   ...common,
   operation: z.enum(['generate', 'reference', 'upscale', 'outpaint']),
-  model: z.enum(videoModels).optional().describe('generate defaults to kling-3-pro. For text alone use kling-4, veo-3-1, wan-3-prime, minimax-h3 or minimax-h3-max. reference defaults to seedance-2-5.'),
-  end_frame: imageReference.optional().describe('For Kling 4, Wan 3 Prime and both MiniMax H3 models with generate. Supply a start image on the request and a second owned image here.'),
+  model: z.enum(videoModels).optional().describe('generate defaults to kling-3-pro. For text alone use seedance-2-6-flash, kling-4, veo-3-1, wan-3-prime, minimax-h3 or minimax-h3-max. reference defaults to seedance-2-5.'),
+  end_frame: imageReference.optional().describe('For Seedance 2.6 Flash, Kling 4, Wan 3 Prime and both MiniMax H3 models with generate. Supply a start image on the request and a second owned image here.'),
   negative_prompt: z.string().trim().max(20_000).optional().describe('Veo 3.1 generate only. Describe what to avoid.'),
   reference_images: z.array(imageReference).min(1).max(30).optional().describe('For reference only. Refer to images as @Image1, @Image2, etc. in array order.'),
   reference_videos: z.array(videoReference).min(1).max(10).optional().describe('For reference only. Refer to clips as @Video1, @Video2, etc. in array order.'),
   video_resolution: z.enum(['480p', '720p', '1080p', '4k', '480P', '768P', '1080P', '2K']).optional().describe('For generate/reference only. Use the exact case from get_context.run_models. MiniMax uses uppercase P.'),
-  generate_audio: z.boolean().optional().describe('Defaults to true for Veo and Wan, false for Seedance and Kling 3 Pro. Kling 4 and MiniMax have no audio toggle.'),
-  prompt: z.string().trim().max(20_000).optional().describe('Required except Kling 4 with a start frame, upscale and outpaint. Veo accepts up to 20,000 characters, other models 10,000.'),
-  aspect_ratio: z.enum(['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'auto', 'adaptive']).optional().describe('Defaults to 16:9, or adaptive for Wan and MiniMax reference jobs. With a start frame, Kling inherits the source image ratio as do Wan and MiniMax. Veo defaults to auto with a start frame.'),
+  generate_audio: z.boolean().optional().describe('Defaults to true for Seedance 2.6 Flash, Veo and Wan, false for earlier Seedance models and Kling 3 Pro. Kling 4 and MiniMax have no audio toggle.'),
+  prompt: z.string().trim().max(20_000).optional().describe('Optional for Kling 4 or Seedance 2.6 Flash with a start frame, upscale and outpaint. Otherwise required. Veo accepts up to 20,000 characters, other models 10,000.'),
+  aspect_ratio: z.enum(['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'auto', 'adaptive']).optional().describe('Defaults to 16:9, or adaptive for Wan and MiniMax reference jobs. With a start frame, the video inherits the source image ratio for Seedance 2.6 Flash, Kling, Wan and MiniMax. Veo defaults to auto with a start frame.'),
   duration_seconds: z.number().int().min(3).max(30).optional().describe('Defaults to 8 seconds for Veo 3.1 and 5 otherwise. See get_context for model-specific options.'),
   scale_factor: z.union([z.literal(2), z.literal(3), z.literal(4)]).default(2),
   source_duration_seconds: z.number().positive().max(60).optional().describe('Actual source video duration, required for outpaint.'),
@@ -138,11 +145,12 @@ export const ProcessVideoInputSchema = z.object({
   // Preserve canonical defaults used by existing jobs and their retry hashes.
   duration_seconds: input.duration_seconds ?? (input.model === 'veo-3-1' ? 8 : 5),
   aspect_ratio: input.aspect_ratio ?? (input.operation === 'reference' && (input.model === 'wan-3-prime' || input.model === 'minimax-h3-max')
-    ? 'adaptive' : input.model === 'veo-3-1' && input.operation === 'generate' && sourceCount(input) ? 'auto' : '16:9'),
+    ? 'adaptive' : (input.model === 'veo-3-1' || input.model === 'seedance-2-6-flash') && input.operation === 'generate' && sourceCount(input) ? 'auto' : '16:9'),
 })).superRefine((input, ctx) => {
   const issue = (message: string) => ctx.addIssue({ code: 'custom', message });
   const sources = sourceCount(input);
   const kling = input.model === 'kling-4';
+  const flash = input.model === 'seedance-2-6-flash';
   const veo = input.model === 'veo-3-1';
   const video = MCP_RUN_MODELS.video.find(option => option.id === (input.model ?? 'kling-3-pro'))!;
   if (input.end_frame && (!video.supports_end_frame || input.operation !== 'generate' || sources !== 1)) issue('end_frame requires generate with one start image and a supported model.');
@@ -173,7 +181,7 @@ export const ProcessVideoInputSchema = z.object({
     const kind = input.operation === 'generate' ? 'image' : 'video';
     if (input.source && input.source.media_type !== kind) issue(`The source must be ${kind}.`);
     if (input.operation === 'generate') {
-      const autoFromStart = veo && sources === 1 && input.aspect_ratio === 'auto';
+      const autoFromStart = (veo || flash) && sources === 1 && input.aspect_ratio === 'auto';
       if (!autoFromStart && !video.aspect_ratios.includes(input.aspect_ratio!)) issue('Unsupported aspect ratio for this video model. See get_context for options.');
       if (!video.duration_seconds.includes(input.duration_seconds!)) issue('Unsupported video duration for this model.');
       if (input.video_resolution && !video.resolutions.includes(input.video_resolution)) issue('Unsupported generation resolution for this model.');
@@ -181,7 +189,7 @@ export const ProcessVideoInputSchema = z.object({
       issue('Model, video_resolution, and generate_audio are only available for generate and reference.');
     }
   }
-  if ((input.operation === 'reference' || (input.operation === 'generate' && !(kling && sources === 1))) && !input.prompt) issue('A motion prompt is required.');
+  if ((input.operation === 'reference' || (input.operation === 'generate' && !((kling || flash) && sources === 1))) && !input.prompt) issue('A motion prompt is required.');
   if (input.operation === 'outpaint' && !['16:9', '9:16', '1:1'].includes(input.aspect_ratio!)) issue('Outpaint supports 16:9, 9:16, or 1:1.');
   if (input.operation === 'outpaint' && (!input.source_duration_seconds || !input.source_width || !input.source_height)) {
     ctx.addIssue({ code: 'custom', message: 'Source duration, width and height are required for video outpaint.' });

@@ -1,7 +1,7 @@
 import { FAL_MODELS, FAL_NODE_ENDPOINTS } from '@/lib/api/models';
 import { buildReferenceVideoInput } from '@/lib/api/referenceVideo';
 import { buildVideoOutpaintInput } from '@/lib/api/videoOutpaint';
-import { getCustomImageSize } from '@/lib/falPricing';
+import { getCustomImageSize, getTieredImageSize } from '@/lib/falPricing';
 import type { FlowNode } from '@/types';
 import { MCP_RUN_MODELS, type ProcessImageInput, type ProcessVideoInput } from './mediaSchemas';
 import { buildMcpGptImage26Input } from './gptImage26';
@@ -35,9 +35,11 @@ export function buildMcpImageOperation(input: ProcessImageInput, sourceUrl?: str
       return { ...buildMcpStyleImageRequest(model, input, images), model, nodeType: 'imageGenNode', usage: 'generation', nodeData };
     }
     const config = FAL_MODELS[model];
-    const settings = 'usesImageSize' in config
-      ? { image_size: getCustomImageSize(input.aspect_ratio, input.resolution, config.pricing) }
-      : { aspect_ratio: input.aspect_ratio, resolution: input.resolution, ...(model === 'nano-banana-3' ? { output_format: 'png' } : {}) };
+    const settings = 'imageSizeMultiple' in config
+      ? { image_size: getTieredImageSize(input.aspect_ratio, input.resolution, config.imageSizeMultiple), output_format: nodeData.outputFormat }
+      : 'usesImageSize' in config
+        ? { image_size: getCustomImageSize(input.aspect_ratio, input.resolution, config.pricing) }
+        : { aspect_ratio: input.aspect_ratio, resolution: input.resolution, ...(model === 'nano-banana-3' ? { output_format: 'png' } : {}) };
     return {
       endpoint: input.operation === 'edit' ? config.editEndpoint : config.endpoint,
       model, nodeType: 'imageGenNode', usage: 'generation',
@@ -115,10 +117,13 @@ export function buildMcpVideoOperation(
         ...(sourceUrl ? { image_url: sourceUrl } : {}),
         ...(input.negative_prompt ? { negative_prompt: input.negative_prompt } : {}),
       };
+    } else if (model === 'kling-3-pro') {
+      settings = { duration: String(duration), generate_audio: generateAudio, start_image_url: sourceUrl };
     } else {
       settings = {
-        duration: String(duration), generate_audio: generateAudio,
-        ...(model === 'kling-3-pro' ? { start_image_url: sourceUrl } : { image_url: sourceUrl, resolution: videoResolution }),
+        duration: String(duration), generate_audio: generateAudio, resolution: videoResolution,
+        ...(sourceUrl ? { image_url: sourceUrl } : { aspect_ratio: aspectRatio }),
+        ...(endFrameUrl ? { end_image_url: endFrameUrl } : {}),
       };
     }
     return {
@@ -126,8 +131,8 @@ export function buildMcpVideoOperation(
       model, nodeType: 'videoGenNode', usage: 'generation', input: { prompt, ...settings },
       nodeData: {
         status: 'processing', model, prompt, duration, generateAudio, videoResolution,
-        // Veo accepts 'auto' for the submitted start image, but saved video nodes require a concrete ratio.
-        aspectRatio: isVeo && aspectRatio === 'auto' ? '16:9' : aspectRatio,
+        // Saved video nodes require a concrete fallback when a start frame determines the ratio.
+        aspectRatio: aspectRatio === 'auto' ? '16:9' : aspectRatio,
         ...(input.negative_prompt ? { negativePrompt: input.negative_prompt } : {}),
       },
       ...(sourceUrl ? { inputKind: 'image' as const, targetHandle: 'start_frame' } : {}),

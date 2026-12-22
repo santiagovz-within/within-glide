@@ -69,6 +69,10 @@ test('every listed image model can generate and accepts only its supported refer
     assert.notEqual(generated.endpoint, edited.endpoint);
     assert.equal(image.safeParse({ ...edit, reference_images: [...edit.reference_images, upload()] }).success, false);
   }
+  assert.equal(MCP_RUN_MODELS.image.find(m => m.id === 'seedream-5').name, 'Seedream 5 Pro');
+  const generated = imageJob(image.parse({ ...request, model: 'seedream-5' }));
+  assert.equal(generated.endpoint, 'bytedance/seedream/v5/pro/text-to-image');
+  assert.deepEqual(generated.input, { prompt: request.prompt, image_size: { width: 1024, height: 1024 } });
   const seedream = imageJob(image.parse({ ...request, operation: 'edit', ...asset(), model: 'seedream-5', aspect_ratio: '16:9' }), 'scene');
   assert.equal(seedream.endpoint, 'bytedance/seedream/v5/pro/edit');
   const { width, height } = seedream.input.image_size;
@@ -79,6 +83,52 @@ test('every listed image model can generate and accepts only its supported refer
   for (const options of [{ model: 'seedream-5', resolution: '8K' }, { model: 'qwen-image-3', aspect_ratio: '5:4' },
     { model: 'arbitrary-provider' }, { operation: 'upscale', ...asset(), model: 'nano-banana-3' }]) {
     assert.equal(image.safeParse({ ...request, ...options }).success, false);
+  }
+});
+
+test('Muse generates and edits at provider-aligned sizes and limits formats to the selected model', () => {
+  const model = 'muse-image-2-0';
+  const entry = MCP_RUN_MODELS.image.find(m => m.id === model);
+  assert.deepEqual(entry.output_formats, ['png', 'jpeg', 'webp']);
+  assert.equal(entry.max_images_including_source, 10);
+  const generated = imageJob(image.parse({ ...request, model }));
+  assert.equal(generated.endpoint, 'meta/muse-image-2');
+  assert.deepEqual(generated.input, { prompt: request.prompt, image_size: { width: 1024, height: 1024 }, output_format: 'png' });
+  for (const output_format of entry.output_formats) {
+    const edit = image.parse({ ...request, model, operation: 'edit', ...asset(), reference_images: [upload()],
+      prompt: 'Place @Image2 in @Image1', output_format, aspect_ratio: '4:5', resolution: '2K' });
+    const job = imageJob(edit, 'scene', ['product']);
+    assert.equal(job.endpoint, 'meta/muse-image-2/edit');
+    assert.deepEqual(job.input, { prompt: edit.prompt, image_size: { width: 1632, height: 2048 }, output_format, image_urls: ['scene', 'product'] });
+    assert.equal(job.nodeData.outputFormat, output_format);
+  }
+  for (const extra of [{ quality: 'high' }, { output_format: 'gif' }, { resolution: '4K' }, { aspect_ratio: '8:1' },
+    { model: 'seedream-5', output_format: 'webp' }, { model: 'gpt-image-2-6', output_format: 'webp' }]) {
+    assert.equal(image.safeParse({ ...request, model, ...extra }).success, false);
+  }
+});
+
+test('Seedance 2.6 Flash supports text or frames and rejects invalid jobs before submission', () => {
+  const base = { ...request, model: 'seedance-2-6-flash' };
+  const entry = MCP_RUN_MODELS.video.find(m => m.id === base.model);
+  assert.equal(entry.name, 'Seedance 2.6 Flash');
+  assert.equal(entry.supports_text_to_video && entry.supports_end_frame && entry.supports_audio, true);
+  assert.deepEqual(entry.duration_seconds, Array.from({ length: 27 }, (_, i) => i + 4));
+  assert.deepEqual(entry.resolutions, ['720p', '1080p']);
+  const text = videoJob(video.parse(base));
+  assert.equal(text.endpoint, 'bytedance/seedance-2.6/flash/text-to-video');
+  assert.deepEqual(text.input, { prompt: base.prompt, aspect_ratio: '16:9', duration: '5', resolution: '720p', generate_audio: true });
+  const framed = video.parse({ ...base, ...upload(), end_frame: asset(), prompt: undefined, video_resolution: '1080p', duration_seconds: 30, generate_audio: false });
+  assert.throws(() => videoJob(framed), /source/);
+  assert.throws(() => videoJob(framed, 'first'), /both start and end/);
+  const job = videoJob(framed, 'first', [], [], 'last');
+  assert.equal(job.endpoint, 'bytedance/seedance-2.6/flash/image-to-video');
+  assert.deepEqual(job.input, { prompt: '', image_url: 'first', end_image_url: 'last', duration: '30', resolution: '1080p', generate_audio: false });
+  assert.equal(job.nodeData.aspectRatio, '16:9');
+  for (const extra of [{ duration_seconds: 3 }, { duration_seconds: 4.5 }, { duration_seconds: 31 }, { video_resolution: '4k' },
+    { video_resolution: '480p' }, { aspect_ratio: 'auto' }, { prompt: '' }, { end_frame: upload() },
+    { ...upload(), end_frame: node('video') }, { operation: 'reference', reference_images: [upload()] }]) {
+    assert.equal(video.safeParse({ ...base, ...extra }).success, false);
   }
 });
 

@@ -260,6 +260,24 @@ function variantKey(requestId: string, index: number) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
+// Keep Glide's history fields in their native units. Never persist signed provider URLs.
+function generationHistory({ model, input: payload }: Operation, input: RunInput, inputs: Inputs) {
+  const aspectRatio = model === 'seedance-2-6-flash' && inputs.sourceRef ? 'auto' : input.aspect_ratio;
+  if (usesStyleReferences(model) || model === 'seedream-5') return { aspectRatio };
+  if (model === 'muse-image-2-0' || model === 'gpt-image-2-6') return {
+    aspectRatio, outputFormat: payload.output_format,
+    ...(model === 'gpt-image-2-6' ? { quality: payload.quality } : {}),
+    ...(payload.output_format === 'gif' ? { frameCount: payload.frame_count, frameDurationMs: payload.frame_duration_ms } : {}),
+  };
+  if (['kling-4', 'veo-3-1', 'wan-3-prime', 'minimax-h3', 'minimax-h3-max', 'seedance-2-6-flash'].includes(model)) return {
+    aspectRatio, duration: (input as ProcessVideoInput).duration_seconds, resolution: payload.resolution,
+    ...(model === 'veo-3-1' || model === 'seedance-2-6-flash' ? { generateAudio: payload.generate_audio } : {}),
+    ...(model === 'wan-3-prime' ? { generateAudio: payload.audio } : {}),
+    ...(input.operation === 'reference' ? { generationMode: 'reference-to-video', referenceVideoUrls: inputs.videoReferenceRefs } : {}),
+  };
+  return {};
+}
+
 async function submit(actor: McpMediaActor, kind: Kind, input: RunInput, index: number, snapshot?: Inputs): Promise<Job> {
   const requestKey = variantKey(input.request_id, index);
   const hash = mediaRequestHash(kind, input);
@@ -280,16 +298,7 @@ async function submit(actor: McpMediaActor, kind: Kind, input: RunInput, index: 
   const operation = kind === 'image' ? buildMcpImageOperation(input as ProcessImageInput, sourceUrl, referenceUrls)
     : buildMcpVideoOperation(input as ProcessVideoInput, sourceUrl, referenceUrls, await Promise.all(inputs.videoReferenceRefs.map(sign)),
       inputs.endFrameRef ? await sign(inputs.endFrameRef) : undefined);
-  // Keep Glide's history fields in their native units. Never persist signed provider URLs.
-  const history = usesStyleReferences(operation.model) ? { aspectRatio: input.aspect_ratio } : operation.model === 'gpt-image-2-6' ? {
-    aspectRatio: input.aspect_ratio, quality: operation.input.quality, outputFormat: operation.input.output_format,
-    ...(operation.input.output_format === 'gif' ? { frameCount: operation.input.frame_count, frameDurationMs: operation.input.frame_duration_ms } : {}),
-  } : ['kling-4', 'veo-3-1', 'wan-3-prime', 'minimax-h3', 'minimax-h3-max'].includes(operation.model) ? {
-    aspectRatio: input.aspect_ratio, duration: (input as ProcessVideoInput).duration_seconds, resolution: operation.input.resolution,
-    ...(operation.model === 'veo-3-1' ? { generateAudio: operation.input.generate_audio } : {}),
-    ...(operation.model === 'wan-3-prime' ? { generateAudio: operation.input.audio } : {}),
-    ...(input.operation === 'reference' ? { generationMode: 'reference-to-video', referenceVideoUrls: inputs.videoReferenceRefs } : {}),
-  } : {};
+  const history = generationHistory(operation, input, inputs);
   const hold = kind === 'image' && ((input as ProcessImageInput).review_before_save || inputs.qaReferenceRefs.length > 0);
   const jobId = randomUUID();
   const job = {
@@ -432,7 +441,7 @@ async function downloadOutput(url: string, kind: Kind, model: string) {
   const rawType = (response.headers.get('content-type') ?? '').split(';')[0];
   let contentType = kind === 'video' ? 'video/mp4' : ['image/png', 'image/jpeg', 'image/webp'].includes(rawType) ? rawType : 'image/png';
   // Some results arrive as application/octet-stream. Preserve the actual bytes and file type.
-  if (model === 'gpt-image-2-6' || usesStyleReferences(model)) {
+  if (model === 'gpt-image-2-6' || model === 'muse-image-2-0' || usesStyleReferences(model)) {
     const signature = buffer.toString('ascii', 0, 6);
     if (signature === 'GIF87a' || signature === 'GIF89a') contentType = 'image/gif';
     else if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) contentType = 'image/jpeg';

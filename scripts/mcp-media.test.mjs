@@ -433,6 +433,27 @@ test('Kling verifies both frames, reuses originals for variants and never persis
   assert.equal(h.calls.submissions, 2);
 });
 
+test('Flash keeps the frame pair and audio choice when a job completes and retries without resubmission', async t => {
+  const h = harness();
+  t.mock.method(globalThis, 'fetch', h.fetch);
+  const first = upload(h), last = upload(h);
+  const request = { ...input(), ...first, end_frame: last, model: 'seedance-2-6-flash', duration_seconds: 17, video_resolution: '1080p', generate_audio: false };
+  const job = await h.api.processMcpVideo(h.actor, request);
+  const result = await h.api.getMcpJob(h.actor, { job_id: job.job_id });
+  assert.equal(result.attachment, 'attached');
+  const refs = [first, last].map(item => h.state.uploads[item.upload_id].ref);
+  const { nodes, edges } = h.db.flows[0].flow_data;
+  const { data } = nodes.find(n => n.id === job.node_id);
+  assert.deepEqual([data.startFrameUrl, data.endFrameUrl], refs);
+  assert.deepEqual(edges.map(e => e.targetHandle), ['start_frame', 'end_frame']);
+  const row = h.db.generations[0];
+  assert.deepEqual(row.reference_image_urls, refs);
+  assert.deepEqual([row.parameters.aspectRatio, row.parameters.duration, row.parameters.resolution, row.parameters.generateAudio], ['auto', 17, '1080p', false]);
+  assert.doesNotMatch(JSON.stringify(h.db), /storage\.example/);
+  await h.api.processMcpVideo(h.actor, request);
+  assert.equal(h.calls.submissions, 1);
+});
+
 test('Veo text and reference video jobs keep numeric history and complete without a start node', async t => {
   const h = harness();
   t.mock.method(globalThis, 'fetch', h.fetch);
@@ -476,6 +497,26 @@ test('GPT Image 2.6 preserves GIF bytes, file type, animation metadata and all 1
     source: e.source, target: e.target, source_handle: e.sourceHandle, target_handle: e.targetHandle,
   })));
   assert.equal(rebuilt.nodes.find(n => n.id === job.node_id).data.imagePortCount, 16);
+});
+
+test('Muse edits retain ordered references, WebP output and aspect ratio on the canvas and in history', async t => {
+  const h = harness();
+  const buffer = Buffer.from('RIFF0000WEBP');
+  t.mock.method(globalThis, 'fetch', async () => new Response(buffer, { headers: { 'Content-Type': 'application/octet-stream' } }));
+  const images = Array.from({ length: 10 }, () => upload(h));
+  const job = await h.api.processMcpImage(h.actor, { ...input(), model: 'muse-image-2-0', operation: 'edit', output_format: 'webp',
+    aspect_ratio: '4:5', ...images[0], reference_images: images.slice(1) });
+  const result = await h.api.getMcpJob(h.actor, { job_id: job.job_id });
+  assert.match(result.media_url, /\.webp$/);
+  assert.deepEqual(h.calls.saved, { buffer, contentType: 'image/webp' });
+  const row = h.db.generations[0];
+  const refs = images.map(item => h.state.uploads[item.upload_id].ref);
+  assert.deepEqual(row.reference_image_urls, refs);
+  assert.deepEqual([row.parameters.aspectRatio, row.parameters.outputFormat], ['4:5', 'webp']);
+  const { data } = h.db.flows[0].flow_data.nodes.find(n => n.id === job.node_id);
+  assert.deepEqual(data.inputImageUrls, refs);
+  assert.equal(data.outputFormat, 'webp');
+  assert.doesNotMatch(JSON.stringify(h.db), /storage\.example/);
 });
 
 test('GPT Image 2.6 keeps JPEG output when the download has a generic MIME type', async t => {
