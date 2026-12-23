@@ -83,9 +83,8 @@ for (const [id, endpoint, imageField, videoField, audioField] of expected) {
   });
 }
 
-test('Happy Wan Prime appears directly above Seedance 2.5 and accepts automatic or 2–45 second outputs with up to 60 references', () => {
-  const options = config.REFERENCE_VIDEO_OPTIONS;
-  const model = options[options.findIndex(option => option.id === 'seedance-2-5') - 1];
+test('Happy Wan Prime leads the reference dropdown and accepts automatic or 2–45 second outputs with up to 60 references', () => {
+  const [model] = config.REFERENCE_VIDEO_OPTIONS;
   assert.equal(model.id, 'happy-wan-prime');
   assert.equal(model.name, 'Happy Wan Prime');
   assert.deepEqual(model.resolutions, ['480p', '720p', '1080p', '4k']);
@@ -116,9 +115,9 @@ test('Happy Wan Prime checks individual and combined clip durations when known',
   assert.match(config.happyWanClipError([clip(23), clip(22.1)]), /total.*45 seconds/);
 });
 
-test('Seedance 2.6 reference video offers 4K above Happy Wan Prime and excludes draft mode and 480p', () => {
+test('Seedance 2.6 follows Happy Wan Prime and offers 4K without draft mode or 480p', () => {
   const options = config.REFERENCE_VIDEO_OPTIONS;
-  const model = options[options.findIndex(option => option.id === 'happy-wan-prime') - 1];
+  const model = options[1];
   assert.equal(model.id, 'seedance-2-6');
   assert.equal(model.name, 'Seedance 2.6');
   assert.deepEqual(model.resolutions, ['720p', '1080p', '4k']);

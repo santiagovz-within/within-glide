@@ -55,9 +55,9 @@ function routeHarness() {
   return { rows, submitted, attempts: () => attempts, post: body => POST({ json: async () => body }) };
 }
 
-test('Veo follows Seedance 2.0 in the Fal reference catalog and normalizes incompatible saved settings', () => {
+test('Veo follows Wan 3.0 Prime in the Fal reference catalog and normalizes incompatible saved settings', () => {
   const menu = reference.REFERENCE_VIDEO_MODELS;
-  assert.equal(menu[menu.findIndex(model => model.id === 'seedance-2') + 1].id, 'veo-3-1');
+  assert.equal(menu[menu.findIndex(model => model.id === 'wan-3-prime') + 1].id, 'veo-3-1');
   const video = settings({ model: 'veo-3-1', duration: 15, videoResolution: '480p', aspectRatio: '1:1', draftMode: true });
   assert.equal(video.duration, 8);
   assert.equal(video.resolution, '720p');
@@ -223,7 +223,7 @@ test('Genjutsu exposes only clip editing settings and submits exclusively throug
   const model = 'higgsfield-genjutsu';
   const menu = reference.REFERENCE_VIDEO_OPTIONS.map(option => option.id);
   const seedance = menu.indexOf('seedance-2');
-  assert.deepEqual(menu.slice(seedance, seedance + 3), ['seedance-2', model, 'veo-3-1']);
+  assert.deepEqual(menu.slice(seedance, seedance + 4), ['seedance-2', model, 'wan-3-prime', 'veo-3-1']);
   assert.equal(menu.filter(id => id === model).length, 1);
   assert.throws(() => reference.buildReferenceVideoInput({ model }), /Unknown/);
   assert.ok(!models.getFalPricingEndpointIds().includes('higgsfield/genjutsu'));

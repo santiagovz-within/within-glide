@@ -849,13 +849,14 @@ export const IMAGE_MODELS = [
   MODELS['krea-2-large'],
   MODELS['flux-2-pro'],
 ];
+export const DEFAULT_VIDEO_MODEL_ID = 'happy-wan-prime';
 export const VIDEO_MODELS = [
-  MODELS['wan-3-prime'],
+  MODELS[DEFAULT_VIDEO_MODEL_ID],
   MODELS['seedance-2-6'],
-  MODELS['happy-wan-prime'],
   MODELS['seedance-2-5'],
   MODELS['seedance-2'],
   MODELS['seedance-2-6-flash'],
+  MODELS['wan-3-prime'],
   MODELS['veo-3-1'],
   MODELS['kling-4'],
   MODELS['minimax-h3-max'],
@@ -922,8 +923,6 @@ export function getModel(id: string): ModelConfig | undefined {
 export function getDefaultImageModel(): ModelConfig {
   return MODELS['nano-banana-3'];
 }
-
-export const DEFAULT_VIDEO_MODEL_ID = 'seedance-2';
 
 export function getDefaultVideoModel(): ModelConfig {
   return MODELS[DEFAULT_VIDEO_MODEL_ID];

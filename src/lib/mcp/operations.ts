@@ -1,9 +1,9 @@
-import { DEFAULT_VIDEO_MODEL_ID, FAL_MODELS, FAL_NODE_ENDPOINTS, isWanPrime } from '@/lib/api/models';
+import { FAL_MODELS, FAL_NODE_ENDPOINTS, isWanPrime } from '@/lib/api/models';
 import { buildReferenceVideoInput, supportsVideoHdr } from '@/lib/api/referenceVideo';
 import { buildVideoOutpaintInput } from '@/lib/api/videoOutpaint';
 import { getCustomImageSize, getTieredImageSize } from '@/lib/falPricing';
 import type { FlowNode } from '@/types';
-import { MCP_RUN_MODELS, type ProcessImageInput, type ProcessVideoInput } from './mediaSchemas';
+import { DEFAULT_MCP_VIDEO_MODEL_ID, MCP_RUN_MODELS, type ProcessImageInput, type ProcessVideoInput } from './mediaSchemas';
 import { buildMcpGptImage26Input } from './gptImage26';
 import { buildMcpStyleImageRequest } from './extraImageModels';
 
@@ -63,7 +63,7 @@ export function buildMcpImageOperation(input: ProcessImageInput, sourceUrl?: str
 export function buildMcpVideoOperation(
   input: ProcessVideoInput, sourceUrl?: string, referenceUrls: string[] = [], videoReferenceUrls: string[] = [], endFrameUrl?: string,
 ): Operation {
-  const model = input.model ?? (input.operation === 'reference' ? 'seedance-2-5' : DEFAULT_VIDEO_MODEL_ID);
+  const model = input.model ?? (input.operation === 'reference' ? 'seedance-2-5' : DEFAULT_MCP_VIDEO_MODEL_ID);
   const video = MCP_RUN_MODELS.video.find(option => option.id === model);
   const defaults = input.operation === 'reference'
     ? MCP_RUN_MODELS.reference_video.find(option => option.id === model) : video;

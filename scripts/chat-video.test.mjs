@@ -1,4 +1,5 @@
 import { withBudgetStubs } from './helpers/budget-stubs.mjs';
+import { canvas } from './helpers/canvas-harness.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -48,10 +49,12 @@ function routeHarness() {
   return { rows, submitted, post: body => POST({ json: async () => body }) };
 }
 
-test('chat defaults to Nano Banana 3 on first load and after switching back from video', () => {
+test('switching chat modes defaults to Happy Wan Prime for video and Nano Banana 3 for images', () => {
   const { useChatStore } = load('src/lib/stores/chatStore.ts');
   assert.equal(useChatStore.getState().settings.model, 'nano-banana-3');
   useChatStore.getState().setMode('video');
+  assert.equal(useChatStore.getState().settings.model, 'happy-wan-prime');
+  assert.equal(useChatStore.getState().settings.hdr, false);
   useChatStore.getState().updateSettings({ model: 'seedance-2-5', draftMode: true, videoResolution: '4k', duration: 30 });
   assert.equal(useChatStore.getState().settings.draftMode, true);
   useChatStore.getState().updateSettings({ model: 'minimax-h3-max' });
@@ -446,11 +449,29 @@ for (const terminal of ['completed', 'failed']) {
   });
 }
 
-test('canvas and chat offer the same video choices with Flash between Seedance 2.0 and Veo', () => {
-  const order = ['wan-3-prime', 'seedance-2-6', 'happy-wan-prime', 'seedance-2-5', 'seedance-2', 'seedance-2-6-flash', 'veo-3-1',
+test('canvas and chat default to Happy Wan Prime and list Wan 3.0 Prime immediately after Flash', () => {
+  const order = ['happy-wan-prime', 'seedance-2-6', 'seedance-2-5', 'seedance-2', 'seedance-2-6-flash', 'wan-3-prime', 'veo-3-1',
     'kling-4', 'minimax-h3-max', 'flux-3', 'minimax-h3'];
+  assert.equal(models.getDefaultVideoModel().id, order[0]);
+  assert.equal(videoTools.getVideoGenerationSettings({}).model.id, order[0]);
   for (const menu of [models.VIDEO_MODELS, models.CHAT_VIDEO_MODELS]) {
     assert.deepEqual(menu.map(model => model.id), order);
+  }
+  for (const model of order) {
+    assert.equal(chat.normalizeChatSettings('video', { ...defaults, model }).model, model);
+    assert.equal(videoTools.getVideoGenerationSettings({ model }).model.id, model);
+  }
+});
+
+test('new canvas video and reference nodes default to Happy Wan Prime without changing saved choices', () => {
+  for (const type of ['videoGenNode', 'referenceVideoNode']) {
+    const h = canvas([{ id: 'saved', type, position: { x: 0, y: 0 }, data: { model: 'wan-3-prime' } }]);
+    h.wrapper.onContextMenu({ clientX: 500, clientY: 100, preventDefault() {} });
+    h.render().picker.onAdd(type);
+    const [saved, added] = h.state().nodes;
+    assert.equal(saved.data.model, 'wan-3-prime');
+    assert.equal(added.type, type);
+    assert.equal(added.data.model, 'happy-wan-prime');
   }
 });
 
@@ -569,7 +590,7 @@ test('Seedance 2.0 and 2.5 keep US routing, Flash uses its own endpoints and Min
   assert.equal((await route.post({ model: 'seedance-2-mini', prompt: 'Old tab still open' })).status, 400);
   assert.equal(route.submitted.length, 0);
   assert.equal(route.rows.length, 0);
-  assert.equal(chat.normalizeChatSettings('video', { ...defaults, model: 'seedance-2-mini' }).model, 'seedance-2');
+  assert.equal(chat.normalizeChatSettings('video', { ...defaults, model: 'seedance-2-mini' }).model, 'happy-wan-prime');
 });
 
 for (const [model, path, resolutions, priceAt30s] of [

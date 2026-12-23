@@ -1,8 +1,11 @@
 import { z } from 'zod';
-import { DEFAULT_VIDEO_MODEL_ID, MODELS, isSeedance26, isWanPrime, usesStyleReferences } from '@/lib/api/models';
+import { MODELS, isSeedance26, isWanPrime, usesStyleReferences } from '@/lib/api/models';
 import { HAPPY_WAN_PROMPT_LIMIT, REFERENCE_VIDEO_MODELS, referenceDurationOptions, supportsVideoHdr } from '@/lib/api/referenceVideo';
 import { imageOutputFormats } from '@/lib/imageOutputFormats';
 import { getVideoGenerationSettings } from '@/lib/videoGenerationSettings';
+
+// Omitted models in existing process_video calls must stay independent of the UI dropdown.
+export const DEFAULT_MCP_VIDEO_MODEL_ID = 'seedance-2';
 
 // Keep the executable catalog narrower than the list of models supported by saved canvases.
 const imageModels = ['nano-banana-3', 'nano-banana-2-1', 'nano-banana-2', 'nano-banana-pro', 'muse-image-2-0', 'seedream-5', 'qwen-image-3', 'gpt-image-2-6', 'recraft-v4', 'krea-2-large'] as const;
@@ -138,7 +141,7 @@ export const ProcessImageInputSchema = z.object({
 export const ProcessVideoInputSchema = z.object({
   ...common,
   operation: z.enum(['generate', 'reference', 'upscale', 'outpaint']),
-  model: z.enum(videoModels).optional().describe(`For generate, the default model ${DEFAULT_VIDEO_MODEL_ID} requires a start image. For text alone use seedance-2-6, seedance-2-6-flash, kling-4, veo-3-1, wan-3-prime, happy-wan-prime, minimax-h3 or minimax-h3-max. reference defaults to seedance-2-5.`),
+  model: z.enum(videoModels).optional().describe(`For generate, the default model ${DEFAULT_MCP_VIDEO_MODEL_ID} requires a start image. For text alone use seedance-2-6, seedance-2-6-flash, kling-4, veo-3-1, wan-3-prime, happy-wan-prime, minimax-h3 or minimax-h3-max. reference defaults to seedance-2-5.`),
   end_frame: imageReference.optional().describe('For generate only. Happy Wan Prime accepts an end image alone or with a start image. Both Seedance 2.6 models, Kling 4, Wan 3 Prime and both MiniMax H3 models require a start image to use end_frame.'),
   negative_prompt: z.string().trim().max(20_000).optional().describe('Veo 3.1 generate only. Describe what to avoid.'),
   reference_images: z.array(imageReference).min(1).max(50).optional().describe('For reference only. Refer to images as @Image1, @Image2, etc. in array order.'),
@@ -155,7 +158,7 @@ export const ProcessVideoInputSchema = z.object({
   source_height: z.number().int().positive().max(8192).optional(),
 }).strict().overwrite(({ hdr, ...input }) => {
   // Preserve canonical defaults used by existing jobs and their retry hashes.
-  const model = input.model ?? DEFAULT_VIDEO_MODEL_ID;
+  const model = input.model ?? DEFAULT_MCP_VIDEO_MODEL_ID;
   const hasStart = input.operation === 'generate' && sourceCount(input) === 1;
   const adaptive = (input.operation === 'reference' && (isWanPrime(model) || model === 'minimax-h3-max'))
     || (model === 'happy-wan-prime' && (hasStart || input.end_frame));
@@ -171,7 +174,7 @@ export const ProcessVideoInputSchema = z.object({
   const sources = sourceCount(input);
   const kling = input.model === 'kling-4';
   const veo = input.model === 'veo-3-1';
-  const video = MCP_RUN_MODELS.video.find(option => option.id === (input.model ?? DEFAULT_VIDEO_MODEL_ID))!;
+  const video = MCP_RUN_MODELS.video.find(option => option.id === (input.model ?? DEFAULT_MCP_VIDEO_MODEL_ID))!;
   const seedance26 = isSeedance26(video.id);
   const happyWan = video.id === 'happy-wan-prime';
   if (input.end_frame && (!video.supports_end_frame || input.operation !== 'generate' || (sources !== 1 && !video.supports_end_frame_only))) {

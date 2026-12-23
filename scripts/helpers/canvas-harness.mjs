@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
+import { loadTypeScript } from './load-typescript.mjs';
 
 const require = createRequire(import.meta.url);
 const compiled = new Map();
@@ -17,11 +18,13 @@ function load(path, dependencies = {}, globals = {}) {
   return mod.exports;
 }
 const character = load('lib/characterNodes.ts');
+const models = loadTypeScript('src/lib/api/models.ts');
 const handles = load('components/canvas/nodes/TypedHandle.tsx');
 const media = load('components/canvas/mediaOutputs.ts', {
   './nodes/TypedHandle': handles, '@/lib/imageEdits': { resolveEditedImageUrl: (_, url) => url },
 });
-const references = load('components/canvas/referenceVideoInputs.ts', { './mediaOutputs': media });
+const promptTags = load('lib/promptTags.ts');
+const references = load('components/canvas/referenceVideoInputs.ts', { './mediaOutputs': media, '@/lib/promptTags': promptTags });
 
 // Run the actual canvas callbacks against the production store. Only the
 // renderer, DOM events, camera and child components are replaced here.
@@ -61,11 +64,9 @@ function canvas(nodes, props = {}) {
     './nodes/CreateCharacterNode': { CreateCharacterNode: 'trainer' }, './NodeToolbar': { NodeToolbar: 'picker' },
     '@/lib/stores/flowStore': { useFlowStore }, '@/lib/canvasHistory': load('lib/canvasHistory.ts'),
     '@/lib/stores/themeStore': { useThemeStore: () => 'dark' }, '@/lib/stores/mediaLodStore': { useMediaLodStore: () => () => {} },
-    '@/lib/api/models': { getDefaultImageModel: () => ({ id: 'default' }) },
+    '@/lib/api/models': models,
     '@/lib/characterNodes': character, './mediaOutputs': media, './nodes/TypedHandle': handles,
-    './referenceVideoInputs': references, '@/lib/promptTags': {
-      reconcilePromptTags: () => null, reconcilePositionalTags: () => null, remapCopiedPromptTags: tags => tags,
-    },
+    './referenceVideoInputs': references, '@/lib/promptTags': promptTags,
     '@/lib/imageEdits': { isImageEditorNode: () => false }, '@/lib/utils/pendingFiles': { setPendingFile() {} },
   }, { document: dom, window: dom, navigator: { platform: 'MacIntel' }, setTimeout: () => 0 });
   function render() {
