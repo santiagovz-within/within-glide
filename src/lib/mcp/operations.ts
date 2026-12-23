@@ -1,4 +1,4 @@
-import { DEFAULT_VIDEO_MODEL_ID, FAL_MODELS, FAL_NODE_ENDPOINTS } from '@/lib/api/models';
+import { DEFAULT_VIDEO_MODEL_ID, FAL_MODELS, FAL_NODE_ENDPOINTS, isWanPrime } from '@/lib/api/models';
 import { buildReferenceVideoInput } from '@/lib/api/referenceVideo';
 import { buildVideoOutpaintInput } from '@/lib/api/videoOutpaint';
 import { getCustomImageSize, getTieredImageSize } from '@/lib/falPricing';
@@ -69,7 +69,7 @@ export function buildMcpVideoOperation(
     ? MCP_RUN_MODELS.reference_video.find(option => option.id === model) : video;
   if (!defaults) throw new OperationError('Unsupported model for this video operation.');
   const isVeo = model === 'veo-3-1';
-  const isWan = model === 'wan-3-prime';
+  const isWan = isWanPrime(model);
   const isMiniMax = model === 'minimax-h3' || model === 'minimax-h3-max';
   const generateAudio = input.generate_audio ?? defaults.default_audio;
   const videoResolution = input.video_resolution ?? defaults.default_resolution;
@@ -99,15 +99,18 @@ export function buildMcpVideoOperation(
     if (!sourceUrl && (input.asset_id || input.upload_id || input.source || !video?.supports_text_to_video)) {
       throw new OperationError('A source file is required.');
     }
-    if (!!input.end_frame !== !!endFrameUrl || (endFrameUrl && (!sourceUrl || !video?.supports_end_frame))) {
-      throw new OperationError('Resolve both start and end frames before submitting to a model that supports them.');
+    if (!!input.end_frame !== !!endFrameUrl || (endFrameUrl && (!video?.supports_end_frame || (!sourceUrl && !video.supports_end_frame_only)))) {
+      throw new OperationError(video?.supports_end_frame_only ? 'Resolve the requested end frame before submitting.'
+        : 'Resolve both start and end frames before submitting to a model that supports them.');
     }
+    const hasFrame = !!(sourceUrl || endFrameUrl);
     const prompt = input.prompt ?? '';
     let settings: Record<string, unknown>;
     if (model === 'kling-4' || isWan || isMiniMax) {
       settings = {
         duration, resolution: videoResolution,
-        ...(sourceUrl ? { [isMiniMax ? 'image_url' : 'start_image_url']: sourceUrl } : { aspect_ratio: aspectRatio }),
+        ...(!hasFrame ? { aspect_ratio: aspectRatio } : {}),
+        ...(sourceUrl ? { [isMiniMax ? 'image_url' : 'start_image_url']: sourceUrl } : {}),
         ...(endFrameUrl ? { end_image_url: endFrameUrl } : {}),
         ...(isWan ? { audio: generateAudio } : {}),
       };
@@ -125,15 +128,15 @@ export function buildMcpVideoOperation(
       };
     }
     return {
-      endpoint: sourceUrl ? FAL_MODELS[model].imageToVideoEndpoint : FAL_MODELS[model].endpoint,
+      endpoint: hasFrame ? FAL_MODELS[model].imageToVideoEndpoint : FAL_MODELS[model].endpoint,
       model, nodeType: 'videoGenNode', usage: 'generation', input: { prompt, ...settings },
       nodeData: {
         status: 'processing', model, prompt, duration, generateAudio, videoResolution,
-        // Saved video nodes require a concrete fallback when a start frame determines the ratio.
-        aspectRatio: aspectRatio === 'auto' ? '16:9' : aspectRatio,
+        // Saved video nodes require a concrete fallback when the frame determines the ratio.
+        aspectRatio: aspectRatio === 'auto' || aspectRatio === 'adaptive' ? '16:9' : aspectRatio,
         ...(input.negative_prompt ? { negativePrompt: input.negative_prompt } : {}),
       },
-      ...(sourceUrl ? { inputKind: 'image' as const, targetHandle: 'start_frame' } : {}),
+      ...(hasFrame ? { inputKind: 'image' as const, targetHandle: sourceUrl ? 'start_frame' : 'end_frame' } : {}),
     };
   }
   if (!sourceUrl) throw new OperationError('A source file is required.');

@@ -27,7 +27,8 @@ function load(path) {
   new Function('require', 'module', 'exports', outputText)(name => {
     if (name === '@/lib/mcp/uploads') return { resolveMcpUpload: async (actor, id) => ({ ref: `gcs:${actor.userId}/mcp-uploads/${id}`, mediaType: 'image' }) };
     if (name === '@/lib/mcp/mediaSchemas') return { MCP_RUN_MODELS: { max_variants: 4 } };
-    if (name === '@/lib/api/models') return { MODELS: models, VIDEO_MODELS: Object.values(models).filter(model => model.type === 'video'), FAL_MODELS: Object.fromEntries(Object.keys(models).map(key => [key, { endpoint: `fal/${key}` }])) };
+    if (name === '@/lib/api/models') return { MODELS: models, isWanPrime: id => id === 'wan-3-prime' || id === 'happy-wan-prime',
+      VIDEO_MODELS: Object.values(models).filter(model => model.type === 'video'), FAL_MODELS: Object.fromEntries(Object.keys(models).map(key => [key, { endpoint: `fal/${key}` }])) };
     if (name === '@/lib/gcs') return { getSignedReadUrl: async path => `https://preview.example/${path}` };
     if (name === './flowSchema') return load('src/lib/mcp/flowSchema.ts');
     if (name.startsWith('@/')) return load(`src/${name.slice(2)}.ts`);
@@ -256,6 +257,23 @@ test('saved MCP flows can use verified uploads and round-trip ordered Seedance r
   assert.deepEqual(result.edges.map(e => e.source), ['scene', 'pack']);
   assert.equal(schema.CreateFlowInputSchema.safeParse(createInput({ nodes: [{ id: 'upload', type: 'imageInputNode',
     asset_id: ASSET, upload_id: REQUEST }], edges: [] })).success, false);
+});
+
+test('Happy Wan Prime reference flows can save and read all 60 inputs without truncating the graph', async () => {
+  const db = fakeDb();
+  const refs = Array.from({ length: 60 }, (_, i) => ({ id: 'ref' + i, type: i < 50 ? 'imageInputNode' : 'videoInputNode' }));
+  const settings = { model: 'happy-wan-prime', referenceDuration: 45, prompt: 'x'.repeat(25_000) };
+  const nodes = [...refs, { id: 'motion', type: 'referenceVideoNode', settings }];
+  const edges = refs.map(({ id }, i) => i < 50 ? edge(id, 'motion', 'image', 'reference_images') : edge(id, 'motion', 'video', 'reference_videos'));
+  const { flow_id } = await service.createMcpFlow(actor(db), createInput({ nodes, edges }));
+  const saved = await service.getMcpFlow(actor(db), { flow_id });
+  assert.equal(saved.graph_truncated, false);
+  assert.equal(saved.nodes.length, 61);
+  assert.deepEqual(saved.nodes.at(-1).settings, { ...settings, videoResolution: '1080p', aspectRatio: 'adaptive' });
+  assert.deepEqual(saved.edges, edges);
+  const revised = await service.updateMcpFlow(actor(db), { flow_id, expected_updated_at: saved.updated_at, nodes, edges });
+  assert.deepEqual(revised.nodes, saved.nodes);
+  assert.equal(schema.CreateFlowInputSchema.safeParse(createInput({ nodes: [...nodes, ...refs.slice(0, 4)], edges })).success, false);
 });
 
 test('connector replacements cannot discard private character cards or Higgsfield model settings', async () => {

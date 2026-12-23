@@ -14,8 +14,8 @@ import { buildMcpImageOperation, buildMcpVideoOperation, type Operation } from '
 import { RecordImageReviewInputSchema, validateImageReview, type ImageReview } from './review';
 export { buildMcpImageOperation, buildMcpVideoOperation } from './operations';
 import { resolveMcpAsset } from '@/lib/mcp/flows';
-import { getMcpNodeMedia, MCP_MAX_EDGES, MCP_MAX_NODES } from '@/lib/mcp/flowSchema';
-import { isSeedance26, usesStyleReferences } from '@/lib/api/models';
+import { getMcpNodeMedia, MCP_MAX_EDGES, mcpNodeLimit } from '@/lib/mcp/flowSchema';
+import { isSeedance26, isWanPrime, usesStyleReferences } from '@/lib/api/models';
 import { ProcessImageInputSchema, ProcessVideoInputSchema, GetJobInputSchema, type MediaReference, type ProcessImageInput, type ProcessVideoInput } from './mediaSchemas';
 import type { FlowData, FlowNode } from '@/types';
 
@@ -101,6 +101,7 @@ function referenceCostNote(job: Job) {
   }
   if (job.model === 'krea-2-large' && referenceRefs.length) return 'Krea 2 Large charges extra for a style reference.';
   if (!videoReferenceRefs.length) return;
+  if (job.model === 'happy-wan-prime') return 'Happy Wan Prime bills input clips and output duration. The final charge can exceed the initial reservation.';
   if (job.model === 'kling-4') return 'Kling 4 reference video pricing depends on the input clips and output duration. The final charge can exceed the initial reservation.';
   if (job.model.startsWith('seedance-')) return 'Seedance bills both input clips and output duration. The final charge can exceed the initial reservation.';
 }
@@ -169,7 +170,7 @@ function graphWithJob(flow: FlowRow, job: Job, operation: Operation, input: RunI
     ...(endFrameRef ? { endFrameUrl: endFrameRef } : {}),
   };
   nodes.push({ id: job.node_id, type: operation.nodeType, position: { x: added ? x + 400 : x, y: 80 }, data: nodeData as FlowNode['data'] });
-  if (nodes.length > MCP_MAX_NODES || edges.length > MCP_MAX_EDGES) throw new McpMediaError('This flow is too large for another MCP media operation.');
+  if (nodes.length > mcpNodeLimit(nodes) || edges.length > MCP_MAX_EDGES) throw new McpMediaError('This flow is too large for another MCP media operation.');
   return { nodes, edges };
 }
 
@@ -245,7 +246,7 @@ async function resolveInputs(actor: McpMediaActor, kind: Kind, input: RunInput):
 
 function generationFields(job: Job) {
   const { sourceRef, endFrameRef, referenceRefs } = savedInputs(job);
-  const images = sourceRef && (job.media_type === 'image' || job.operation === 'generate') ? [sourceRef, ...referenceRefs] : referenceRefs;
+  const images = sourceRef && (job.media_type === 'image' || job.operation === 'generate') ? [sourceRef, ...referenceRefs] : [...referenceRefs];
   if (endFrameRef) images.push(endFrameRef);
   // QA-only product originals and review notes stay in the private MCP job.
   const parameters = { ...job.parameters };
@@ -263,17 +264,18 @@ function variantKey(requestId: string, index: number) {
 // Keep Glide's history fields in their native units. Never persist signed provider URLs.
 function generationHistory({ model, input: payload }: Operation, input: RunInput, inputs: Inputs) {
   const seedance26 = isSeedance26(model);
-  const aspectRatio = seedance26 && inputs.sourceRef ? 'auto' : input.aspect_ratio;
+  const aspectRatio = seedance26 && inputs.sourceRef ? 'auto'
+    : model === 'happy-wan-prime' && (inputs.sourceRef || inputs.endFrameRef) ? 'adaptive' : input.aspect_ratio;
   if (usesStyleReferences(model) || model === 'seedream-5') return { aspectRatio };
   if (model === 'muse-image-2-0' || model === 'gpt-image-2-6') return {
     aspectRatio, outputFormat: payload.output_format,
     ...(model === 'gpt-image-2-6' ? { quality: payload.quality } : {}),
     ...(payload.output_format === 'gif' ? { frameCount: payload.frame_count, frameDurationMs: payload.frame_duration_ms } : {}),
   };
-  if (seedance26 || ['kling-4', 'veo-3-1', 'wan-3-prime', 'minimax-h3', 'minimax-h3-max'].includes(model)) return {
+  if (seedance26 || isWanPrime(model) || ['kling-4', 'veo-3-1', 'minimax-h3', 'minimax-h3-max'].includes(model)) return {
     aspectRatio, duration: (input as ProcessVideoInput).duration_seconds, resolution: payload.resolution,
     ...(model === 'veo-3-1' || seedance26 ? { generateAudio: payload.generate_audio } : {}),
-    ...(model === 'wan-3-prime' ? { generateAudio: payload.audio } : {}),
+    ...(isWanPrime(model) ? { generateAudio: payload.audio } : {}),
     ...(input.operation === 'reference' ? { generationMode: 'reference-to-video', referenceVideoUrls: inputs.videoReferenceRefs } : {}),
   };
   return {};
@@ -317,7 +319,7 @@ async function submit(actor: McpMediaActor, kind: Kind, input: RunInput, index: 
   // Validate capacity before spending, including when publication is deferred for QA.
   const planned = graphWithJob(flow, job, operation, input);
   const remaining = (input.variant_count ?? 1) - index - 1;
-  if (planned.nodes.length + remaining > MCP_MAX_NODES
+  if (planned.nodes.length + remaining > mcpNodeLimit(planned.nodes)
     || planned.edges.length + remaining * (planned.edges.length - flow.flow_data.edges.length) > MCP_MAX_EDGES) {
     throw new McpMediaError('There is not enough room in this flow for the requested variants. Choose a smaller batch or a new flow.');
   }

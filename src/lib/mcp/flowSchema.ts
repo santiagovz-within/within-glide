@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MODELS } from '@/lib/api/models';
-import { REFERENCE_VIDEO_MODELS, referenceDurationOptions } from '@/lib/api/referenceVideo';
+import { HAPPY_WAN_PROMPT_LIMIT, REFERENCE_VIDEO_MODELS, referenceDurationOptions } from '@/lib/api/referenceVideo';
 import { getVideoGenerationSettings } from '@/lib/videoGenerationSettings';
 import { resolveEditedImageUrl } from '@/lib/imageEdits';
 import type { FlowData, FlowEdge, FlowNode, NodeData, VideoGenNodeData } from '@/types';
@@ -10,6 +10,8 @@ export class McpFlowError extends Error {
 }
 
 export const MCP_MAX_NODES = 32;
+// A single Happy Wan Prime reference job can connect 50 images and 10 clips.
+export const MCP_HAPPY_WAN_REFERENCE_MAX_NODES = 64;
 export const MCP_MAX_EDGES = 64;
 export const MCP_NODE_TYPES = ['promptNode', 'imageInputNode', 'videoInputNode', 'imageGenNode',
   'videoGenNode', 'referenceVideoNode', 'modifyNode', 'upscaleNode', 'removeBgNode', 'videoUpscaleNode',
@@ -20,11 +22,11 @@ const id = z.string().min(1).max(80).regex(/^[A-Za-z0-9_-]+$/);
 const uuid = z.string().uuid();
 const position = z.object({ x: z.number().finite().min(-100000).max(100000), y: z.number().finite().min(-100000).max(100000) }).strict();
 const settings = z.object({
-  label: z.string().max(120).optional(), prompt: z.string().max(20_000).optional(),
+  label: z.string().max(120).optional(), prompt: z.string().max(HAPPY_WAN_PROMPT_LIMIT).optional(),
   model: z.string().max(80).optional(), aspectRatio: z.string().max(20).optional(),
   resolution: z.string().max(20).optional(), numImages: z.number().int().min(1).max(4).optional(),
-  duration: z.number().int().min(1).max(30).optional(), generateAudio: z.boolean().optional(),
-  referenceDuration: z.union([z.literal('auto'), z.number().int().min(1).max(30)]).optional(),
+  duration: z.number().int().min(1).max(45).optional(), generateAudio: z.boolean().optional(),
+  referenceDuration: z.union([z.literal('auto'), z.number().int().min(1).max(45)]).optional(),
   videoResolution: z.enum(['480p', '720p', '1080p', '4k', '480P', '768P', '1080P', '2K']).optional(),
   mode: z.enum(['prompt', 'expand']).optional(), scaleFactor: z.number().int().min(2).max(4).optional(),
   upscaleFactor: z.number().int().min(2).max(4).optional(),
@@ -45,27 +47,40 @@ export const McpNodeInputSchema = z.object({
     context.addIssue({ code: 'custom', message: 'Assets can only be attached to imageInputNode or videoInputNode. Connect other nodes with edges.' });
   }
   const allowed = EDITABLE_SETTINGS[node.type];
-  const veo = (node.type === 'videoGenNode' || node.type === 'referenceVideoNode') && node.settings?.model === 'veo-3-1';
-  if (!veo && (node.settings?.prompt?.length ?? 0) > 12_000) {
-    context.addIssue({ code: 'custom', message: 'Only Veo 3.1 nodes support prompts over 12,000 characters.' });
+  const videoModel = node.type === 'videoGenNode' || node.type === 'referenceVideoNode' ? node.settings?.model : undefined;
+  const promptLimit = videoModel === 'happy-wan-prime' ? HAPPY_WAN_PROMPT_LIMIT : videoModel === 'veo-3-1' ? 20_000 : 12_000;
+  if ((node.settings?.prompt?.length ?? 0) > promptLimit) {
+    context.addIssue({ code: 'custom', message: `This node accepts up to ${promptLimit.toLocaleString('en-US')} prompt characters.` });
+  }
+  if (videoModel !== 'happy-wan-prime' && (Number(node.settings?.duration) > 30 || Number(node.settings?.referenceDuration) > 30)) {
+    context.addIssue({ code: 'custom', message: 'Only Happy Wan Prime nodes support durations over 30 seconds.' });
   }
   for (const key of Object.keys(node.settings ?? {})) {
     if (!allowed.includes(key)) context.addIssue({ code: 'custom', message: `${key} is not editable on ${node.type}.` });
   }
 });
+
+export function mcpNodeLimit(nodes: (FlowNode | McpNodeInput)[]) {
+  return nodes.some(node => node.type === 'referenceVideoNode'
+    && ('data' in node ? node.data?.model : node.settings?.model) === 'happy-wan-prime')
+    ? MCP_HAPPY_WAN_REFERENCE_MAX_NODES : MCP_MAX_NODES;
+}
+
+const graphNodes = z.array(McpNodeInputSchema).min(1).max(MCP_HAPPY_WAN_REFERENCE_MAX_NODES)
+  .refine(nodes => nodes.length <= mcpNodeLimit(nodes), 'Only flows with a Happy Wan Prime reference node can exceed 32 nodes.');
 export const McpEdgeInputSchema = z.object({ source: id, target: id, source_handle: id, target_handle: id }).strict();
 export const McpContextInputSchema = z.object({ query: z.string().max(100).optional(), limit: z.number().int().min(1).max(30).default(10) }).strict();
 export const GetFlowInputSchema = z.object({ flow_id: uuid }).strict();
 export const CreateFlowInputSchema = z.object({
   request_id: uuid.describe('A new UUID for each intended new flow; reuse it on retries.'),
   client_id: uuid, title: z.string().trim().min(1).max(160), description: z.string().max(2000).optional(),
-  nodes: z.array(McpNodeInputSchema).min(1).max(MCP_MAX_NODES),
+  nodes: graphNodes,
   edges: z.array(McpEdgeInputSchema).max(MCP_MAX_EDGES).default([]),
 }).strict();
 export const UpdateFlowInputSchema = z.object({
   flow_id: uuid, expected_updated_at: z.string().datetime({ offset: true }).describe('Copy updated_at from get_flow; stale edits are rejected.'),
   title: z.string().trim().min(1).max(160).optional(), description: z.string().max(2000).optional(),
-  nodes: z.array(McpNodeInputSchema).min(1).max(MCP_MAX_NODES).optional(),
+  nodes: graphNodes.optional(),
   edges: z.array(McpEdgeInputSchema).max(MCP_MAX_EDGES).optional(),
 }).strict().refine(input => input.title !== undefined || input.description !== undefined || input.nodes !== undefined || input.edges !== undefined,
   { message: 'Provide title, description, nodes, or edges to update.' });
@@ -130,8 +145,8 @@ export function buildMcpNode(input: McpNodeInput, previous?: FlowNode): FlowNode
   if (input.type === 'referenceVideoNode') {
     const model = REFERENCE_VIDEO_MODELS.find(option => option.id === data.model);
     if (!previous && input.settings?.referenceDuration === undefined && model?.id === 'veo-3-1') data.referenceDuration = model.defaultDuration;
-    if (!previous && model?.id === 'minimax-h3-max' && input.settings?.videoResolution === undefined) {
-      data.videoResolution = settings.shape.videoResolution.parse(model.defaultResolution);
+    if (!previous && (model?.id === 'happy-wan-prime' || (model?.id === 'minimax-h3-max' && input.settings?.videoResolution === undefined))) {
+      data.videoResolution = input.settings?.videoResolution ?? settings.shape.videoResolution.parse(model.defaultResolution);
       data.aspectRatio = input.settings?.aspectRatio ?? model.defaultAspectRatio;
     }
     if (!model || !model.aspectRatios.includes(String(data.aspectRatio)) || !model.resolutions.includes(String(data.videoResolution))
@@ -155,6 +170,7 @@ export function buildMcpNode(input: McpNodeInput, previous?: FlowNode): FlowNode
     if (input.type === 'videoGenNode') {
       const options = getVideoGenerationSettings(data as Partial<VideoGenNodeData>);
       if (input.settings?.duration === undefined && !previous) data.duration = options.duration;
+      if (model.id === 'happy-wan-prime' && data.videoResolution === undefined) data.videoResolution = options.resolution;
       if (!options.durations.includes(Number(data.duration))) throw new McpFlowError(`Unsupported duration for ${model.id}. Allowed: ${options.durations.join(', ')} seconds.`);
       if (data.videoResolution !== undefined && !options.resolutions.includes(data.videoResolution as VideoGenNodeData['videoResolution'] & string)) throw new McpFlowError(`Unsupported videoResolution for ${model.id}.`);
       if (data.generateAudio === true && !options.supportsAudio) throw new McpFlowError(`Audio generation is not supported by ${model.id}.`);
@@ -192,7 +208,8 @@ export function getMcpNodeMedia(node: FlowNode, mediaType: 'image' | 'video'): s
 
 /** Validate actual canvas handles, assign a readable DAG layout, and derive connected input values. */
 export function buildMcpGraph(nodes: FlowNode[], inputs: McpEdgeInput[], autoLayout: Set<string> = new Set()): FlowData {
-  if (!nodes.length || nodes.length > MCP_MAX_NODES || inputs.length > MCP_MAX_EDGES) throw new McpFlowError('The connector supports 1–32 nodes and at most 64 edges per flow.');
+  const nodeLimit = mcpNodeLimit(nodes);
+  if (!nodes.length || nodes.length > nodeLimit || inputs.length > MCP_MAX_EDGES) throw new McpFlowError(`This flow supports 1–${nodeLimit} nodes and at most ${MCP_MAX_EDGES} edges.`);
   const byId = new Map(nodes.map(node => [node.id, node]));
   if (byId.size !== nodes.length) throw new McpFlowError('Node IDs must be unique.');
   if (nodes.some(node => !supportedNodeType(node.type))) throw new McpFlowError('This flow contains node types not yet editable through the connector.');
@@ -239,8 +256,11 @@ export function buildMcpGraph(nodes: FlowNode[], inputs: McpEdgeInput[], autoLay
         throw new McpFlowError('Too many references for the selected video model.');
       }
     }
-    if (node.type === 'videoGenNode' && occupied.has(`${node.id}:end_frame`) && !occupied.has(`${node.id}:start_frame`)) throw new McpFlowError('End Frame requires a Start Frame connection.');
-    if (node.type === 'videoGenNode' && occupied.has(`${node.id}:end_frame`) && !getVideoGenerationSettings(node.data as Partial<VideoGenNodeData>).supportsEndFrame) throw new McpFlowError('This video model does not support End Frame input.');
+    if (node.type === 'videoGenNode' && occupied.has(`${node.id}:end_frame`)) {
+      const video = getVideoGenerationSettings(node.data as Partial<VideoGenNodeData>);
+      if (!video.supportsEndFrame) throw new McpFlowError('This video model does not support End Frame input.');
+      if (!video.supportsEndFrameOnly && !occupied.has(`${node.id}:start_frame`)) throw new McpFlowError('End Frame requires a Start Frame connection.');
+    }
     if (node.type === 'outputNode' && edges.filter(edge => edge.target === node.id).length > 1) throw new McpFlowError('Output nodes accept one media source. Use galleryOutputNode for multiple outputs.');
     if (node.type === 'modifyNode') {
       const incoming = edges.find(edge => edge.target === node.id && edge.targetHandle === 'image');

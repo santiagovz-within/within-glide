@@ -7,7 +7,7 @@ import Image from 'next/image';
 import type { ReferenceVideoNodeData } from '@/types';
 import { reconcileMediaPromptTags, missingPromptTags, syncTagsWithText, compileMediaPromptTags } from '@/lib/promptTags';
 import {
-  buildReferenceVideoInput, GENJUTSU_MODES, genjutsuInputError, getReferenceVideoModel,
+  buildReferenceVideoInput, GENJUTSU_MODES, genjutsuInputError, getReferenceVideoModel, happyWanClipError,
   REFERENCE_VIDEO_MODELS, REFERENCE_VIDEO_OPTIONS, referenceDurationOptions,
 } from '@/lib/api/referenceVideo';
 import { useHiggsfieldOptions } from '@/lib/useHiggsfieldOptions';
@@ -168,8 +168,10 @@ export function ReferenceVideoNode({ data, selected, id }: NodeProps & { data: R
         sourceClip, presetOnly ? '' : prompt, higgsfield.presets.some(preset => preset.id === data.genjutsuPreset));
     }
   } else {
-    try { buildReferenceVideoInput(generationPayload()); }
-    catch (error) { validationMessage = error instanceof Error ? error.message : 'Check the references.'; }
+    try {
+      buildReferenceVideoInput(generationPayload());
+      if (config.id === 'happy-wan-prime') validationMessage = happyWanClipError(costEstimateInput.referenceVideos);
+    } catch (error) { validationMessage = error instanceof Error ? error.message : 'Check the references.'; }
   }
 
   function generate() {
@@ -209,6 +211,8 @@ export function ReferenceVideoNode({ data, selected, id }: NodeProps & { data: R
             unavailableDescription={duration === 'auto' ? 'Select a duration to estimate the cost. Auto duration is chosen during generation.' : undefined}
             description={config.id === 'kling-4'
               ? 'Estimated USD cost using published Fal rates. Video references bill input plus output duration, with a minimum of twice the output duration.'
+              : config.id === 'happy-wan-prime'
+              ? 'Estimated USD cost using published Fal rates. Reference clips and generated video are billed separately at the selected output resolution.'
               : config.id === 'minimax-h3-max'
               ? 'Estimated USD cost including the shared reference allowance. Video references use Fal’s 24 fps, 16:9 examples, capped at output duration; other frame rates and shapes may differ.'
               : 'Estimated USD cost using live Fal pricing when available, otherwise published endpoint rates. Auto aspect ratio uses a 16:9 estimate. Seedance includes input video duration and the video-reference discount.'} />}

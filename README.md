@@ -84,6 +84,7 @@ Run `npm run test:higgsfield` for offline checks.
 | Krea 2 Large | Image generation with style references |
 | Recraft V4 | Image generation with style references |
 | FLUX 2 Pro | Image generation |
+| Happy Wan Prime (Alibaba) | Text, image and reference to video at 480p, 720p, 1080p or 4K for 2–45 seconds |
 | Seedance 2.6 (ByteDance) | Text, image and reference to video at 720p, 1080p or 4K for 4–30 seconds |
 | Seedance 2.5 / 2.0 / 2.6 Flash (ByteDance) | Video generation |
 | Veo 3.1 (Google) | Video generation |

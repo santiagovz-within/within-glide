@@ -6,7 +6,7 @@ import { prepareProviderImage } from '@/lib/providerImages';
 
 const SINGLE_IMAGES = ['image_url', 'start_image_url', 'end_image_url', 'first_frame_url', 'last_frame_url', 'start_frame_url', 'end_frame_url', 'mask_url'] as const;
 const IMAGE_ARRAYS = ['image_urls', 'reference_image_urls'] as const;
-const MAX_REQUEST_IMAGES = 32;
+const DEFAULT_MAX_REQUEST_IMAGES = 32;
 type ImageField = { field: string; policyField: string; source: string; replace: (url: string) => void };
 
 /** Only declared image fields are transformed. Video/audio URLs, prompts, output
@@ -18,8 +18,10 @@ export async function prepareFalImageInput(userId: string, endpoint: string, inp
     if (typeof value !== 'string' || !value.trim()) throw new FlowClientError(`Provide a valid ${field.replaceAll('_', ' ')}.`);
     images.push({ field, policyField, source: value, replace });
   };
+  let maxRequestImages = DEFAULT_MAX_REQUEST_IMAGES;
   const checkCount = (field: string, count: number) => {
     const maximum = getProviderImagePolicy(endpoint, field, input)?.maxImages;
+    if (maximum !== undefined) maxRequestImages = Math.max(maxRequestImages, maximum);
     if (maximum !== undefined && count > maximum) throw new FlowClientError(`This model accepts up to ${maximum} reference images.`);
   };
   for (const field of SINGLE_IMAGES) {
@@ -43,7 +45,7 @@ export async function prepareFalImageInput(userId: string, endpoint: string, inp
     prepared.image_style_references = references;
     references.forEach(reference => add('image_style_references', reference.image_url, url => { reference.image_url = url; }));
   }
-  if (images.length > MAX_REQUEST_IMAGES) throw new FlowClientError(`Use no more than ${MAX_REQUEST_IMAGES} input images per request.`);
+  if (images.length > maxRequestImages) throw new FlowClientError(`Use no more than ${maxRequestImages} input images per request.`);
   if (!images.length) return input;
 
   let base: { width: number; height: number } | undefined;

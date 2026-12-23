@@ -137,7 +137,8 @@ verified `upload_id`, an owned `asset_id`, or a node `source` from `get_flow`.
 
 Use an owned standard flow with a client assigned. GCS-only flows cannot run
 connector jobs. `create_flow` saves a graph without running it. Flow edits allow
-32 nodes and 64 edges. Claude runs individual operations, with no unattended
+32 nodes, or 64 if the flow contains a Happy Wan Prime reference node. The
+64-edge limit applies to all flows. Claude runs individual operations, with no unattended
 graph execution, regional masking or timeline editing.
 
 Choose `model` per run from `get_context.run_models`. Check its aspect ratios,
@@ -160,11 +161,13 @@ describes saved canvas nodes.
 | Video `generate` | `kling-4` | Text alone or a start image with an optional end frame. 3–30 seconds at 720p or 1080p |
 | Video `generate` | `veo-3-1` | Text alone or a start image. 4, 6 or 8 seconds at 720p, 1080p or 4k |
 | Video `generate` | `wan-3-prime` | 3, 5, 8, 10, 15, 20, 25 or 30 seconds at `720p` (default) or `1080p` |
+| Video `generate` | `happy-wan-prime` (Happy Wan Prime) | Text alone, a start image, an end image or both. 2–45 seconds at `480p`, `720p`, `1080p` (default) or `4k` |
 | Video `generate` | `minimax-h3-max` | 5, 8, 10 or 15 seconds at `768P` (default) or `480P` |
 | Video `generate` | `minimax-h3` | 5, 8, 10 or 15 seconds at `2K` (default) or `768P` |
 | Video `reference` | `kling-4` | Up to 10 images and 5 clips. Each clip must be 3–30 seconds, with 30 seconds combined |
 | Video `reference` | `veo-3-1` | 1–3 images, up to 8 MB each. 8 seconds of output |
 | Video `reference` | `wan-3-prime` | Up to 10 images and 5 clips, 15 seconds of clips combined. `480p`, `720p` or `1080p` (default) |
+| Video `reference` | `happy-wan-prime` | Up to 50 images and 10 clips, 45 seconds of clips combined. Each clip must be 2–45 seconds, 24–60 fps and at most 100 MB |
 | Video `reference` | `minimax-h3-max` | Up to 9 images and 3 clips, 2–15 seconds each and 15 seconds combined. `480P`, `768P` (default) or `1080P` |
 | Video `reference` | `seedance-2-5` (default) | Up to 30 images and 10 clips, 30.2 seconds of input clips combined |
 | Video `reference` | `seedance-2-6` | Up to 30 images and 10 clips, 30.2 seconds of input clips combined. 4–30 seconds of output at 720p, 1080p or 4K |
@@ -203,8 +206,15 @@ the ratio. All three default to 5 seconds. Wan enables audio by default in
 both modes. Set `generate_audio` to false for silent video. MiniMax has no
 audio toggle. Use the exact case shown for `video_resolution`.
 
-Wan and MiniMax H3 Max default to `adaptive` aspect ratio in `reference` mode.
-Wan offers 4, 5, 8, 10, 12, 15, 20, 25 or 30 seconds in this mode. MiniMax
+Happy Wan Prime requires a prompt of up to 25,000 characters. With `generate`,
+put the start image on the request and the final image in `end_frame`. Either
+image can be omitted. Text alone defaults to `16:9`. A frame sets the aspect
+ratio automatically. Both `generate` and `reference` support whole seconds from
+2 to 45 and default to 5 seconds at 1080p with audio enabled. Set `generate_audio`
+to false for silent video. Input clips add to the cost of the output.
+
+Both Wan models and MiniMax H3 Max default to `adaptive` in `reference` mode.
+Wan 3 Prime offers 4, 5, 8, 10, 12, 15, 20, 25 or 30 seconds in this mode. MiniMax
 H3 Max accepts any whole number of seconds from 5 to 15. Its reference
 images and clips may increase the final charge.
 

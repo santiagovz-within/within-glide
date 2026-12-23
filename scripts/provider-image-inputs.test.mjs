@@ -43,6 +43,20 @@ test('all frame/reference fields prepare independently while video/audio and out
   assert.deepEqual(input, snapshot, 'saved original references are never mutated');
 });
 
+test('Happy Wan allows 50 ordered images, leaving smaller model limits and the default cap intact', async () => {
+  const h = harness({ actualPolicies: true });
+  const endpoint = 'alibaba/happy-wan/prime/reference-to-video';
+  const urls = Array.from({ length: 50 }, (_, i) => 'image-' + i);
+  const input = { reference_image_urls: urls, reference_video_urls: ['clip'] };
+  await assert.rejects(h.prepareFalImageInput('owner', endpoint, { reference_image_urls: [...urls, 'excess'] }), /50/);
+  await assert.rejects(h.prepareFalImageInput('owner', 'alibaba/wan-3.0-prime/reference-to-video', input), /10/);
+  await assert.rejects(h.prepareFalImageInput('owner', 'other-model', input), /32/);
+  assert.equal(h.calls.length, 0);
+  const result = await h.prepareFalImageInput('owner', endpoint, input);
+  assert.deepEqual(result.reference_image_urls, urls.map(url => 'prepared:' + url));
+  assert.deepEqual(result.reference_video_urls, ['clip']);
+});
+
 test('weighted style references preserve order and weights without transforming unrelated URLs', async () => {
   const h = harness();
   const input = { image_style_references: [{ image_url: 'style1', strength: .25 }, { image_url: 'style2', strength: .9 }], output_url: 'leave-this' };

@@ -410,6 +410,46 @@ test('Wan and MiniMax persist reference settings, clips, prices and history unde
   assert.equal(h.calls.submissions, 2);
 });
 
+test('Happy Wan Prime keeps a standalone end frame distinct from references across variants and retries', async () => {
+  const h = harness();
+  const last = upload(h);
+  const request = { ...input(), model: 'happy-wan-prime', end_frame: last, variant_count: 2, duration_seconds: 45, video_resolution: '4k', generate_audio: false };
+  const ref = h.state.uploads[last.upload_id].ref;
+  const batch = await h.api.processMcpVideo(h.actor, request);
+  const { nodes, edges } = h.db.flows[0].flow_data;
+  assert.deepEqual(edges.map(edge => edge.targetHandle), ['end_frame', 'end_frame']);
+  for (const job of batch.jobs) {
+    const { data } = nodes.find(node => node.id === job.node_id);
+    assert.equal(data.startFrameUrl, undefined);
+    assert.equal(data.endFrameUrl, ref);
+  }
+  for (const row of h.db.generations) {
+    assert.deepEqual(row.reference_image_urls, [ref]);
+    assert.deepEqual(row.parameters.referenceRefs, []);
+    assert.deepEqual([row.parameters.aspectRatio, row.parameters.duration, row.parameters.resolution, row.parameters.generateAudio], ['adaptive', 45, '4k', false]);
+  }
+  await h.api.processMcpVideo(h.actor, request);
+  assert.equal(h.calls.submissions, 2);
+  assert.doesNotMatch(JSON.stringify(h.db), /storage\.example/);
+});
+
+test('Happy Wan Prime can submit a full reference set and warns about input video costs', async t => {
+  const h = harness();
+  t.mock.method(globalThis, 'fetch', h.fetch);
+  const request = { ...input(), operation: 'reference', model: 'happy-wan-prime', prompt: 'Move @Image50 like @Video10',
+    reference_images: Array.from({ length: 50 }, () => upload(h)), reference_videos: Array.from({ length: 10 }, () => upload(h, 'video')) };
+  const job = await h.api.processMcpVideo(h.actor, request);
+  assert.match(job.cost_note, /input clips/);
+  assert.equal((await h.api.getMcpJob(h.actor, { job_id: job.job_id })).attachment, 'attached');
+  const graph = h.db.flows[0].flow_data;
+  assert.equal(graph.edges.length, 60);
+  assert.equal(h.calls.payloads[0].input.prompt, 'Move Image 50 like Video 10');
+  const { parameters } = h.db.generations[0];
+  assert.deepEqual([parameters.generationMode, parameters.generateAudio, parameters.resolution], ['reference-to-video', true, '1080p']);
+  assert.deepEqual(parameters.referenceVideoUrls, request.reference_videos.map(clip => h.state.uploads[clip.upload_id].ref));
+  assert.doesNotMatch(JSON.stringify(h.db), /storage\.example/);
+});
+
 test('Kling verifies both frames, reuses originals for variants and never persists signed URLs', async () => {
   const h = harness();
   const first = upload(h), last = upload(h);

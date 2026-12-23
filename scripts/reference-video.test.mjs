@@ -34,6 +34,7 @@ const expected = [
   ['seedance-2', 'bytedance/seedance-2.0/us/reference-to-video', 'image_urls', 'video_urls', 'generate_audio'],
   ['minimax-h3-max', 'minimax/h3-max/reference-to-video', 'reference_image_urls', 'reference_video_urls', null],
   ['wan-3-prime', 'alibaba/wan-3.0-prime/reference-to-video', 'reference_image_urls', 'reference_video_urls', 'audio'],
+  ['happy-wan-prime', 'alibaba/happy-wan/prime/reference-to-video', 'reference_image_urls', 'reference_video_urls', 'audio'],
 ];
 function request(model, changes = {}) {
   return { model, prompt: 'Use the subject from the image and motion from the video.',
@@ -81,6 +82,40 @@ for (const [id, endpoint, imageField, videoField, audioField] of expected) {
     assert.doesNotThrow(() => build(request(id, { referenceVideoUrls: [] })));
   });
 }
+
+test('Happy Wan Prime follows Wan 3 Prime and accepts automatic or 2–45 second outputs with up to 60 references', () => {
+  const options = config.REFERENCE_VIDEO_OPTIONS;
+  const model = options[options.findIndex(option => option.id === 'wan-3-prime') + 1];
+  assert.equal(model.id, 'happy-wan-prime');
+  assert.equal(model.name, 'Happy Wan Prime');
+  assert.deepEqual(model.resolutions, ['480p', '720p', '1080p', '4k']);
+  assert.deepEqual(model.aspectRatios, ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16']);
+  assert.deepEqual(config.referenceDurationOptions(model), ['auto', ...Array.from({ length: 44 }, (_, i) => i + 2)]);
+  const { input } = build(request(model.id, {
+    referenceImageUrls: Array(50).fill('https://example.com/a.png'),
+    referenceVideoUrls: Array(10).fill('https://example.com/clip.mp4'),
+    prompt: 'Use @image50 with @video10.',
+  }));
+  assert.equal(input.prompt, 'Use Image 50 with Video 10.');
+  assert.equal(input.aspect_ratio, 'adaptive');
+  assert.equal(input.resolution, '1080p');
+  assert.equal(input.duration, 5);
+  assert.equal(input.audio, true);
+  assert.equal(build(request(model.id, { referenceDuration: 'auto' })).input.duration, null);
+  assert.equal(build(request(model.id, { referenceDuration: 2 })).input.duration, 2);
+  assert.doesNotThrow(() => build(request(model.id, { prompt: 'a'.repeat(25_000) })));
+  assert.throws(() => build(request(model.id, { prompt: 'a'.repeat(25_001) })), /25,000/);
+});
+
+test('Happy Wan Prime checks individual and combined clip durations when known', () => {
+  const clip = duration => ({ width: 1280, height: 720, duration });
+  assert.equal(config.happyWanClipError([clip(2), null, clip(43)]), undefined);
+  assert.equal(config.happyWanClipError([clip(45)]), undefined);
+  assert.match(config.happyWanClipError([null, clip(1.99)]), /Video 2/);
+  assert.match(config.happyWanClipError([clip(45.01)]), /Video 1/);
+  assert.match(config.happyWanClipError([clip(23), clip(22.1)]), /total.*45 seconds/);
+});
+
 test('Seedance 2.6 reference video offers 4K above 2.5 and excludes draft mode and 480p', () => {
   const options = config.REFERENCE_VIDEO_OPTIONS;
   const model = options[options.findIndex(option => option.id === 'seedance-2-5') - 1];
@@ -257,6 +292,7 @@ for (const [model, expectedPrompt] of [
   ['seedance-2', 'Use @Image2 with @Video1 and @Image1.'],
   ['minimax-h3-max', 'Use Image 2 with Video 1 and Image 1.'],
   ['wan-3-prime', 'Use Image 2 with Video 1 and Image 1.'],
+  ['happy-wan-prime', 'Use Image 2 with Video 1 and Image 1.'],
 ]) {
   test(`${model}: UI tags compile to API references while sending the actual files`, () => {
     const { input } = build(request(model, { prompt: 'Use @image2 with @video1 and @image1.' }));
@@ -293,7 +329,7 @@ const pricingModels = load('src/lib/api/models.ts', {
 const basePrices = {
   'kling-4': 0.235,
   'seedance-2-6': 0.0234, 'seedance-2-5': 0.0214, 'seedance-2': 0.014,
-  'minimax-h3-max': 0.08, 'wan-3-prime': 0.28,
+  'minimax-h3-max': 0.08, 'wan-3-prime': 0.28, 'happy-wan-prime': 0.28,
 };
 function estimate(modelId, changes = {}) {
   const model = models.find(model => model.id === modelId);
@@ -315,6 +351,17 @@ test('All reference models are registered for pricing and estimate resolutions w
       }
     }
     assert.equal(estimate(model.id, { duration: undefined }), null);
+  }
+});
+
+test('Happy Wan Prime uses the published output rates across all three endpoints', () => {
+  for (const mode of ['text', 'image', 'reference']) {
+    const endpoint = `alibaba/happy-wan/prime/${mode}-to-video`;
+    const rule = pricingModels.getFalPricingRule(endpoint);
+    assert.ok(pricingModels.getFalPricingEndpointIds().includes(endpoint));
+    for (const [resolution, rate] of [['480p', 0.068], ['720p', 0.14], ['1080p', 0.28], ['4k', 0.51]]) {
+      assert.equal(estimateFalCost(undefined, rule, { endpoint, resolution, duration: 45 }), 45 * rate);
+    }
   }
 });
 

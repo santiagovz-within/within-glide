@@ -171,10 +171,10 @@ function textContent(tree) {
   return tree?.props ? textContent(tree.props.children) + textContent(tree.props.footer) : '';
 }
 function renderNode(kind, { model = 'veo-3-1', withVideo = false, withEndFrame = false,
-  withImage = true, settings = {}, connected = true, clip } = {}) {
-  const data = { ...base, model, aspectRatio: '16:9', status: 'idle', startFrameUrl: images[0],
+  withStartFrame = true, withImage = true, settings = {}, connected = true, clip } = {}) {
+  const data = { ...base, model, aspectRatio: '16:9', status: 'idle', ...(withStartFrame && { startFrameUrl: images[0] }),
     ...(withEndFrame ? { endFrameUrl: images[1] } : {}), ...settings };
-  const edges = [{ id: 'start', target: 'node', source: 'image', targetHandle: 'start_frame' },
+  const edges = [...(withStartFrame ? [{ id: 'start', target: 'node', source: 'image', targetHandle: 'start_frame' }] : []),
     ...(withEndFrame ? [{ id: 'end', target: 'node', source: 'end', targetHandle: 'end_frame' }] : [])];
   const state = { currentFlow: { id: 'flow' }, nodes: [], edges };
   const useFlowStore = selector => selector(state);
@@ -277,6 +277,46 @@ test('Genjutsu prevents incompatible references, stale styles and disconnected s
     assert.match(reference.genjutsuInputError(mode, config.maxImages + 1, 1, null, '', true), /up to/);
     assert.match(reference.genjutsuInputError(mode, config.maxImages, 2, null, '', true), /one source/);
   }
+});
+
+test('Happy Wan Prime reference node sends a 45s 4K request and blocks invalid clips', async () => {
+  const options = { model: 'happy-wan-prime', withVideo: true,
+    settings: { aspectRatio: '21:9', referenceDuration: 45, videoResolution: '4k', generateAudio: false } };
+  const node = renderNode('ReferenceVideoNode', { ...options, clip: { duration: 5 } });
+  assert.equal(node.elements.find(el => el.props?.label === 'Seconds to generate').props.value, '45s');
+  const generate = node.elements.find(el => el.type === 'button' && textContent(el).startsWith('Generate'));
+  assert.equal(generate.props.disabled, false);
+  generate.props.onClick();
+  const route = routeHarness();
+  assert.equal((await route.post(node.requests[0].payload)).status, 200);
+  assert.equal(route.submitted[0].endpoint, 'alibaba/happy-wan/prime/reference-to-video');
+  assert.deepEqual(route.submitted[0].input, {
+    prompt: base.prompt, aspect_ratio: '21:9', duration: 45, resolution: '4k', audio: false,
+    reference_image_urls: [images[0]], reference_video_urls: ['https://example.com/clip.mp4'],
+  });
+  const invalid = renderNode('ReferenceVideoNode', { ...options, clip: { duration: 1 } });
+  assert.match(textContent(invalid.tree), /between 2 and 45 seconds/);
+  assert.equal(invalid.elements.find(el => el.type === 'button' && textContent(el).startsWith('Generate')).props.disabled, true);
+});
+
+test('Happy Wan Prime canvas can animate into an end frame without a start frame', async () => {
+  const node = renderNode('VideoGenNode', { model: 'happy-wan-prime', withStartFrame: false, withEndFrame: true,
+    settings: { videoResolution: '4k', duration: 45, generateAudio: false } });
+  assert.equal(node.elements.find(el => el.props?.id === 'end_frame').props.disabled, false);
+  const generate = node.elements.find(el => el.type === 'button' && textContent(el).startsWith('Generate'));
+  assert.equal(generate.props.disabled, false);
+  generate.props.onClick();
+  const route = routeHarness();
+  const request = node.requests[0];
+  assert.equal(request.endpoint, 'alibaba/happy-wan/prime/image-to-video');
+  assert.equal((await route.post(request.payload)).status, 200);
+  assert.equal(route.submitted[0].endpoint, request.endpoint);
+  assert.deepEqual(route.submitted[0].input, {
+    prompt: base.prompt, end_image_url: images[1], duration: 45, resolution: '4k', audio: false,
+  });
+  const oldWan = renderNode('VideoGenNode', { model: 'wan-3-prime', withStartFrame: false, withEndFrame: true });
+  assert.equal(oldWan.elements.find(el => el.props?.id === 'end_frame').props.disabled, true);
+  assert.ok(oldWan.elements.find(el => el.type === 'button' && textContent(el).startsWith('Generate')).props.disabled);
 });
 
 test('Seedance 2.6 reference node submits a 4K clip with both media types and ignores stale draft settings', async () => {

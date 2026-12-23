@@ -77,6 +77,10 @@ export function getProviderImagePolicy(
     // Confirmed by production reference_image_urls file_too_large responses.
     maxBytes: 18_000_000, providerMaxBytes: 20_000_000, limitSource: 'observed', maxImages: 10,
   });
+  if (endpoint.startsWith('alibaba/happy-wan/prime/')) return general('happy-wan-prime', {
+    // https://fal.ai/models/alibaba/happy-wan/prime/reference-to-video/api
+    maxImages: 50,
+  });
   if (endpoint.startsWith('kling/v4/')) return general('kling-v4', {
     // https://fal.ai/models/kling/v4/image-to-video/api (OpenAPI)
     maxBytes: 27 * MiB, providerMaxBytes: 30 * MiB, limitSource: 'documented',

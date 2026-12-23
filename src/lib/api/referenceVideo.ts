@@ -30,6 +30,7 @@ export interface ReferenceVideoModel {
   maxImages: number;
   maxVideos: number;
   maxReferences: number;
+  maxPromptLength?: number;
   referenceHint: string;
   videoHint: string;
 }
@@ -54,6 +55,14 @@ export const SEEDANCE_26_PRICING = {
   referenceVideoRateMultipliers: { '720p': 0.0140 / 0.0234, '1080p': 0.0154 / 0.0256, '4k': 0.0064 / 0.0104 },
 } satisfies FalPricingRule;
 
+// https://fal.ai/models/alibaba/happy-wan/prime/reference-to-video/api
+export const HAPPY_WAN_PROMPT_LIMIT = 25_000;
+export const HAPPY_WAN_PRIME_PRICING = {
+  kind: 'video-seconds-rates',
+  resolutionRatesUsd: { '480p': 0.068, '720p': 0.14, '1080p': 0.28, '4k': 0.51 },
+  inputVideoRatesUsd: { '480p': 0.0408, '720p': 0.084, '1080p': 0.168, '4k': 0.31 },
+} satisfies FalPricingRule;
+
 export const REFERENCE_VIDEO_MODELS: ReferenceVideoModel[] = [
   {
     id: 'wan-3-prime', name: 'Wan 3 Prime',
@@ -70,6 +79,20 @@ export const REFERENCE_VIDEO_MODELS: ReferenceVideoModel[] = [
     maxImages: 10, maxVideos: 5, maxReferences: 15,
     referenceHint: 'Refer to images as Image 1, Image 2 and videos as Video 1, Video 2.',
     videoHint: 'At most 15 seconds combined; each clip must be at least 16 fps.',
+  },
+  {
+    id: 'happy-wan-prime', name: 'Happy Wan Prime',
+    endpoint: 'alibaba/happy-wan/prime/reference-to-video',
+    estimatedUnitPrice: HAPPY_WAN_PRIME_PRICING.resolutionRatesUsd['1080p'],
+    pricing: HAPPY_WAN_PRIME_PRICING,
+    aspectRatios: ['adaptive', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'],
+    resolutions: ['480p', '720p', '1080p', '4k'],
+    minDuration: 2, maxDuration: 45, defaultDuration: 5,
+    defaultAspectRatio: 'adaptive', defaultResolution: '1080p', autoDuration: 'null',
+    audioParam: 'audio', imageParam: 'reference_image_urls', videoParam: 'reference_video_urls',
+    maxImages: 50, maxVideos: 10, maxReferences: 60, maxPromptLength: HAPPY_WAN_PROMPT_LIMIT,
+    referenceHint: 'Refer to images as Image 1, Image 2 and videos as Video 1, Video 2.',
+    videoHint: 'Each clip must be 2–45 seconds, 24–60 fps and at most 100 MB. Use up to 45 seconds of video in total.',
   },
   {
     ...seedance25And26References,
@@ -126,7 +149,7 @@ export const REFERENCE_VIDEO_MODELS: ReferenceVideoModel[] = [
     minDuration: 8, maxDuration: 8, defaultDuration: 8, durationOptions: [8], durationSuffix: 's',
     defaultAspectRatio: '16:9', defaultResolution: '720p',
     audioParam: 'generate_audio', imageParam: 'image_urls',
-    maxImages: 3, maxVideos: 0, maxReferences: 3,
+    maxImages: 3, maxVideos: 0, maxReferences: 3, maxPromptLength: 20_000,
     referenceHint: 'Use up to 3 images for consistent subjects. Images must be at most 8 MB each.',
     videoHint: 'Google Veo 3.1 accepts image references only. Disconnect video references to generate.',
   },
@@ -255,6 +278,19 @@ export function referenceDurationOptions(model: ReferenceVideoModel): Array<numb
   ];
 }
 
+/** Check available metadata without blocking submissions while clips are loading. */
+export function happyWanClipError(clips: (FalMediaMetadata | null)[]) {
+  let total = 0;
+  for (const [index, clip] of clips.entries()) {
+    if (clip?.duration === undefined || !Number.isFinite(clip.duration)) continue;
+    if (clip.duration < 2 || clip.duration > 45) {
+      return `Video ${index + 1} must be between 2 and 45 seconds long.`;
+    }
+    total += clip.duration;
+  }
+  if (total > 45) return 'Shorten or remove clips to keep the total reference video duration at or below 45 seconds.';
+}
+
 /** Shared by the node and the API so invalid requests never reach the paid queue. */
 export function buildReferenceVideoInput(body: Record<string, unknown>) {
   const model = REFERENCE_VIDEO_MODELS.find(option => option.id === body.model);
@@ -262,7 +298,6 @@ export function buildReferenceVideoInput(body: Record<string, unknown>) {
   const draft = validateSeedanceDraft(model.id, body.draft);
   const prompt = body.prompt;
   if (typeof prompt !== 'string' || !prompt.trim()) throw new Error('Enter a prompt.');
-  if (model.id === 'veo-3-1' && prompt.length > 20_000) throw new Error('Google Veo 3.1 prompts must be at most 20,000 characters.');
   const aspectRatio = body.aspectRatio ?? model.defaultAspectRatio;
   const resolution = draft ? '480p' : body.videoResolution ?? model.defaultResolution;
   const duration = body.referenceDuration ?? model.defaultDuration;
@@ -295,9 +330,13 @@ export function buildReferenceVideoInput(body: Record<string, unknown>) {
   if (imageUrls.length + videoUrls.length > model.maxReferences) {
     throw new Error(`${model.name} accepts up to ${model.maxReferences} references in total.`);
   }
+  const compiledPrompt = compileReferenceVideoPrompt(prompt, model.id, imageUrls, videoUrls);
+  if (model.maxPromptLength && compiledPrompt.length > model.maxPromptLength) {
+    throw new Error(`${model.name} prompts must be at most ${model.maxPromptLength.toLocaleString('en-US')} characters.`);
+  }
   const input: Record<string, unknown> = {
     ...(draft ? { draft: true } : {}),
-    prompt: compileReferenceVideoPrompt(prompt, model.id, imageUrls, videoUrls),
+    prompt: compiledPrompt,
     aspect_ratio: aspectRatio,
     resolution,
     duration: duration === 'auto' ? (model.autoDuration === 'null' ? null : 'auto')

@@ -55,6 +55,9 @@ export type FalPricingRule =
       resolutionRatesUsd: Record<string, number>;
       /** Rates with generated audio enabled (the provider default). */
       audioResolutionRatesUsd?: Record<string, number>;
+      /** Separate per-second charge for input clips, based on output resolution. */
+      inputVideoRatesUsd?: Record<string, number>;
+      /** Single rate for combined input and output seconds when clips are supplied. */
       referenceVideoRatesUsd?: Record<string, number>;
       minimumOutputDurationMultiplier?: number;
       roundSecondsUp?: boolean;
@@ -273,15 +276,22 @@ export function estimateFalCost(
     if (!positive(input.duration) || (rule.maxEstimateDuration && input.duration > rule.maxEstimateDuration)) return null;
     const referenceDuration = referenceVideoDuration(input.referenceVideos);
     if (referenceDuration === null) return null;
-    const hasVideoReferences = referenceDuration > 0;
-    const rates = hasVideoReferences ? rule.referenceVideoRatesUsd
+    const resolution = input.resolution ?? '';
+    const combineDurations = referenceDuration > 0 && !rule.inputVideoRatesUsd;
+    const rates = combineDurations ? rule.referenceVideoRatesUsd
       : input.generateAudio !== false && rule.audioResolutionRatesUsd ? rule.audioResolutionRatesUsd : rule.resolutionRatesUsd;
-    const rate = rates?.[input.resolution ?? ''];
+    const rate = rates?.[resolution];
     if (!positive(rate)) return null;
-    const seconds = hasVideoReferences
+    const seconds = combineDurations
       ? Math.max(input.duration + referenceDuration, input.duration * (rule.minimumOutputDurationMultiplier ?? 1))
       : input.duration;
-    return (rule.roundSecondsUp ? Math.ceil(seconds) : seconds) * rate * outputCount;
+    let cost = (rule.roundSecondsUp ? Math.ceil(seconds) : seconds) * rate;
+    if (referenceDuration > 0 && rule.inputVideoRatesUsd) {
+      const inputRate = rule.inputVideoRatesUsd[resolution];
+      if (!positive(inputRate)) return null;
+      cost += referenceDuration * inputRate;
+    }
+    return cost * outputCount;
   }
   if (rule.kind === 'image-tokens') {
     const imageTokens = rule.outputTokens[input.resolution ?? '1K'];

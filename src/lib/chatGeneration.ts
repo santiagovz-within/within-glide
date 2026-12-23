@@ -35,7 +35,7 @@ export function buildChatGenerationRequest(
       ...(soul && !referenceImageUrls.length && normalized.higgsfieldSoulId ? { higgsfieldSoulId: normalized.higgsfieldSoulId } : {}),
       referenceImageUrls };
   }
-  const video = getVideoGenerationSettings({ ...normalized, startFrameUrl: referenceImages[0] });
+  const video = getVideoGenerationSettings({ ...normalized, startFrameUrl: referenceImages[0], endFrameUrl: referenceImages[1] });
   return { ...common, duration: video.duration, videoResolution: video.resolution,
     draft: video.draftMode, generateAudio: video.supportsAudio ? normalized.generateAudio ?? true : undefined,
     startFrameUrl: referenceImages[0] || undefined,

@@ -34,7 +34,7 @@ import { SeedanceDraftActions, SeedanceDraftToggle } from './SeedanceDraftContro
 
 type VideoResolution = NonNullable<VideoGenNodeData['videoResolution']>;
 
-/** Seedance runs estimated above this get a warning and a confirm step. */
+/** Models with high-cost confirmation show a warning above this estimate. */
 const EXPENSIVE_VIDEO_COST_USD = 8;
 
 function gcd(a: number, b: number): number {
@@ -73,9 +73,9 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
   const isSeedance25 = data.model === 'seedance-2-5';
   const videoSettings = getVideoGenerationSettings(data);
   const modelAvailable = data.model === videoSettings.model.id;
-  const { isSeedance, draftMode, lockedResolution, supportsEndFrame, supportsAudio } = videoSettings;
+  const { isSeedance, draftMode, lockedResolution, supportsEndFrame, supportsEndFrameOnly, supportsAudio } = videoSettings;
   const followsInputAspect = modelAvailable && videoSettings.followsInputAspect;
-  const autoAspect = isSeedance && followsInputAspect;
+  const autoAspect = (isSeedance || supportsEndFrameOnly) && followsInputAspect;
   const aspectRatios = videoSettings.model.supportedAspectRatios;
   const resolutionOptions = videoSettings.resolutions;
   const durationOptions = videoSettings.durations.map(duration => `${duration}s`);
@@ -90,12 +90,12 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
     generateAudio: data.generateAudio ?? true,
   };
   const estimatedCostUsd = useFalCostEstimateValue(modelAvailable ? costEstimateInput : null);
-  const needsCostConfirmation = isSeedance
+  const needsCostConfirmation = videoSettings.confirmHighCost
     && estimatedCostUsd !== null
     && estimatedCostUsd > EXPENSIVE_VIDEO_COST_USD;
   const [confirmingCost, setConfirmingCost] = useState(false);
 
-  // Read start-frame source node directly from store (reactive, zero-latency)
+  // Read the frame source node directly from store (reactive, zero-latency)
   const storeEdges = useFlowStore(state => state.edges);
   const promptEdge = storeEdges.find(edge => edge.target === id && edge.targetHandle === 'prompt');
   const storeNodes = useFlowStore(state => state.nodes);
@@ -103,7 +103,8 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
   const endFrameEdge = storeEdges.find(e => e.target === id && e.targetHandle === 'end_frame');
   const hasUnsupportedEndFrame = !supportsEndFrame && (!!endFrameEdge || !!data.endFrameUrl);
   const showEndFrame = supportsEndFrame || hasUnsupportedEndFrame;
-  const startFrameSource = startFrameEdge ? storeNodes.find(n => n.id === startFrameEdge.source) : undefined;
+  const aspectEdge = startFrameEdge ?? (supportsEndFrameOnly ? endFrameEdge : undefined);
+  const frameSource = aspectEdge ? storeNodes.find(n => n.id === aspectEdge.source) : undefined;
   const taggableInputs = getVideoFrameTaggableInputs(id, storeEdges, data);
   const promptTags = syncTagsWithText(data.prompt ?? '', data.promptTags ?? [], taggableInputs);
   const missingTags = missingPromptTags(promptTags, taggableInputs);
@@ -114,6 +115,8 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
     ? 'This model is no longer available. Select a video model to generate again.'
     : hasUnsupportedEndFrame
     ? `${videoSettings.model.name} accepts a start frame only. Disconnect the end frame to generate.`
+    : data.endFrameUrl && !data.startFrameUrl && !supportsEndFrameOnly
+    ? 'Connect a start frame to use this end frame.'
     : missingTags.length
     ? `Missing reference: ${missingTags.map(tag => `@${tag.label}`).join(', ')}. Reconnect it, wait for its upload, or edit the tag.`
     : hasPendingInputs ? 'Waiting for connected image uploads' : undefined;
@@ -121,16 +124,16 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
 
   // Derive aspect ratio from source node data synchronously
   const derivedAspect = (() => {
-    if (!followsInputAspect || !startFrameSource) return undefined;
-    if (startFrameSource.type === 'imageInputNode' || startFrameSource.type === 'mediaInputNode') {
-      const { naturalWidth, naturalHeight } = startFrameSource.data as ImageInputNodeData | MediaInputNodeData;
+    if (!followsInputAspect || !frameSource) return undefined;
+    if (frameSource.type === 'imageInputNode' || frameSource.type === 'mediaInputNode') {
+      const { naturalWidth, naturalHeight } = frameSource.data as ImageInputNodeData | MediaInputNodeData;
       if (naturalWidth && naturalHeight) {
         const g = gcd(naturalWidth, naturalHeight);
         return `${naturalWidth / g}:${naturalHeight / g}`;
       }
     }
-    if (startFrameSource.type === 'imageGenNode') {
-      return (startFrameSource.data as ImageGenNodeData).aspectRatio;
+    if (frameSource.type === 'imageGenNode') {
+      return (frameSource.data as ImageGenNodeData).aspectRatio;
     }
     return undefined;
   })();
@@ -343,7 +346,7 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
           portType="image"
           offset={`${endFrameHandleTop}px`}
           connected={!!endFrameEdge}
-          disabled={!supportsEndFrame || !startFrameEdge}
+          disabled={!supportsEndFrame || (!supportsEndFrameOnly && !startFrameEdge)}
           disabledReason={!supportsEndFrame ? `${videoSettings.model.name} accepts a start frame only`
             : 'Connect a Start Frame first — End Frame requires a Start Frame'}
         />

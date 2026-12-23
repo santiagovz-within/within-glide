@@ -80,6 +80,7 @@ const MODEL_SUBTITLES: Record<string, string> = {
   'kling-4': 'VIDEO GENERATION UP TO 30s (720p / 1080p)',
   'minimax-h3': 'HIGH QUALITY AND FAST',
   'wan-3-prime': 'HIGH QUALITY WITH AUDIO (UP TO 1080p)',
+  'happy-wan-prime': 'VIDEO WITH AUDIO · 2–45s · UP TO 4K',
   'seedance-2-mini': 'DRAFT QUALITY (720p)',
   'seedvr2-seamless': 'KEEPS SEAMLESS TILING',
   'topaz-precision': 'FAITHFUL DETAIL, CHOOSE A TOPAZ MODEL',
@@ -140,6 +141,7 @@ function ModelIcon({
     case 'minimax-h3-max':
       return <Minimax.Color size={size} />;
     case 'wan-3-prime':
+    case 'happy-wan-prime':
       return <Alibaba.Color size={size} />;
     case 'seedance-2':
     case 'seedance-2-5':

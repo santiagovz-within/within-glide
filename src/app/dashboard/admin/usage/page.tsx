@@ -63,6 +63,7 @@ const MODEL_COLOR_MAP: Record<string, string> = {
   'krea-2-large':    '#2dd4bf',
   'recraft-v4':      '#e879f9',
   'flux-2-pro':      '#f59e0b',
+  'happy-wan-prime': '#f97316',
   'seedance-2':      '#60a5fa',
   'seedance-2-5':    '#818cf8',
   'seedance-2-6':    '#6366f1',

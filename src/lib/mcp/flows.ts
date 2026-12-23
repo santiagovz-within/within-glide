@@ -9,8 +9,8 @@ import { resolveMcpUpload } from '@/lib/mcp/uploads';
 import { MCP_RUN_MODELS } from '@/lib/mcp/mediaSchemas';
 import {
   CreateFlowInputSchema, GetFlowInputSchema, McpContextInputSchema, UpdateFlowInputSchema,
-  MCP_MAX_EDGES, MCP_MAX_NODES, MCP_NODE_TYPES, MCP_PORTS, McpFlowError,
-  buildMcpGraph, buildMcpNode, editableNodeSettings, getMcpNodeMedia,
+  MCP_HAPPY_WAN_REFERENCE_MAX_NODES, MCP_MAX_EDGES, MCP_MAX_NODES, MCP_NODE_TYPES, MCP_PORTS, McpFlowError,
+  buildMcpGraph, buildMcpNode, editableNodeSettings, getMcpNodeMedia, mcpNodeLimit,
   type CreateFlowInput, type McpAssetSource, type McpContextInput, type McpNodeInput, type UpdateFlowInput,
 } from './flowSchema';
 
@@ -100,7 +100,8 @@ export function mcpFlowId(userId: string, requestId: string) {
 function creationHash(input: unknown) { return createHash('sha256').update(stableMcpJson(input)).digest('hex'); }
 
 async function flowResponse(actor: McpFlowActor, flow: FlowRecord) {
-  const nodes = await Promise.all((flow.flow_data.nodes ?? []).slice(0, MCP_MAX_NODES).map(async node => {
+  const nodeLimit = mcpNodeLimit(flow.flow_data.nodes ?? []);
+  const nodes = await Promise.all((flow.flow_data.nodes ?? []).slice(0, nodeLimit).map(async node => {
     const media = await Promise.all((['image', 'video'] as const).flatMap(mediaType =>
       getMcpNodeMedia(node, mediaType).slice(0, 4).map(async (value, index) => {
         let ref: string;
@@ -115,7 +116,7 @@ async function flowResponse(actor: McpFlowActor, flow: FlowRecord) {
     flow_id: flow.id, title: flow.title, description: flow.description, client_id: flow.client_id,
     updated_at: flow.updated_at, url: flowUrl(flow.id), nodes,
     edges: (flow.flow_data.edges ?? []).slice(0, MCP_MAX_EDGES).map(edge => ({ source: edge.source, target: edge.target, source_handle: edge.sourceHandle, target_handle: edge.targetHandle })),
-    graph_truncated: flow.flow_data.nodes.length > MCP_MAX_NODES || flow.flow_data.edges.length > MCP_MAX_EDGES,
+    graph_truncated: flow.flow_data.nodes.length > nodeLimit || flow.flow_data.edges.length > MCP_MAX_EDGES,
   };
 }
 
@@ -149,7 +150,8 @@ export async function getMcpContext(actor: McpFlowActor, rawInput: McpContextInp
       resolutions: model.supportedResolutions, max_images: model.maxBatchSize, max_reference_images: model.maxReferenceImages ?? 0,
     })),
     run_models: MCP_RUN_MODELS,
-    limits: { max_nodes: MCP_MAX_NODES, max_edges: MCP_MAX_EDGES, max_variants_per_run: MCP_RUN_MODELS.max_variants },
+    limits: { max_nodes: MCP_MAX_NODES, max_nodes_with_happy_wan_reference: MCP_HAPPY_WAN_REFERENCE_MAX_NODES,
+      max_edges: MCP_MAX_EDGES, max_variants_per_run: MCP_RUN_MODELS.max_variants },
     instructions: 'Use run_models for process_image and process_video. The larger models list describes saved canvas nodes only. Use upload_media or request_upload_link for new files, asset_id for completed generations or get_flow for node sources. Creating a flow saves its canvas without running it. For image QA, use review_before_save, inspect_images and record_image_review.',
   };
 }

@@ -31,6 +31,29 @@ function pricing(fetch) {
   return { ...api, advance(ms) { now += ms; } };
 }
 
+test('Happy Wan Prime bills input clips separately at the selected output resolution', () => {
+  const { estimateFalCost, formatFalCostEstimate } = load('src/lib/falPricing.ts');
+  const { HAPPY_WAN_PRIME_PRICING: rule } = load('src/lib/api/referenceVideo.ts', {
+    '@/lib/seedanceDraft': load('src/lib/seedanceDraft.ts'),
+  });
+  const clip = duration => ({ width: 1280, height: 720, duration });
+  const input = { endpoint: 'alibaba/happy-wan/prime/reference-to-video', resolution: '4k', duration: 5 };
+  const estimate = overrides => estimateFalCost(undefined, rule, { ...input, ...overrides });
+  assert.equal(formatFalCostEstimate(estimate({ referenceVideos: [clip(5)] })), '~$4.10');
+  assert.equal(formatFalCostEstimate(estimate({ referenceImages: [null] })), '~$2.55');
+  for (const [resolution, outputRate, inputRate] of [
+    ['480p', 0.068, 0.0408], ['720p', 0.14, 0.084], ['1080p', 0.28, 0.168], ['4k', 0.51, 0.31],
+  ]) {
+    const options = { resolution, referenceVideos: [clip(2.5), clip(4)], outputCount: 2 };
+    const expected = 2 * (5 * outputRate + 6.5 * inputRate);
+    assert.equal(estimate(options), expected);
+    assert.equal(estimate({ ...options, generateAudio: false }), expected);
+  }
+  assert.equal(estimate({ referenceVideos: [clip(5), null] }), null);
+  assert.equal(estimateFalCost(undefined, { ...rule, inputVideoRatesUsd: {} },
+    { ...input, referenceVideos: [clip(5)] }), null);
+});
+
 test('a missing Topaz price never prevents billing another model; missing prices are cached', async () => {
   const calls = [];
   const api = pricing(async url => {

@@ -62,8 +62,8 @@ export function ChatInput({ onSubmit, onCreateCharacter }: ChatInputProps) {
   const isSoul = mode === 'image' && settings.model === 'higgsfield-soul-2';
   const isMuse = mode === 'image' && settings.model === 'muse-image-2-0';
   const higgsfield = useHiggsfieldOptions(isSoul);
-  const video = getVideoGenerationSettings({ ...settings, startFrameUrl: referenceImages[0] });
-  const isSeedance = mode === 'video' && video.isSeedance;
+  const video = getVideoGenerationSettings({ ...settings, startFrameUrl: referenceImages[0], endFrameUrl: referenceImages[1] });
+  const confirmHighCost = mode === 'video' && video.confirmHighCost;
   const attachedImages = referenceImages.filter(Boolean).length;
   const imageLimit = currentModel?.maxReferenceImages ?? 14;
   const imageReferenceCount = Math.min(attachedImages, imageLimit);
@@ -73,7 +73,7 @@ export function ChatInput({ onSubmit, onCreateCharacter }: ChatInputProps) {
     getSoulSelection(isSoul && !attachedImages, higgsfield, settings);
   const [confirmingCost, setConfirmingCost] = useState(false);
   const estimatedCost = useFalCostEstimateValue(mode === 'video' ? {
-    endpoint: video.endpoint, aspectRatio: isSeedance && video.followsInputAspect ? 'auto' : settings.aspectRatio, resolution: video.resolution,
+    endpoint: video.endpoint, aspectRatio: video.isSeedance && video.followsInputAspect ? 'auto' : settings.aspectRatio, resolution: video.resolution,
     duration: video.duration, generateAudio: settings.generateAudio ?? true,
   } : isMuse ? {
     endpoint: attachedImages ? FAL_MODELS['muse-image-2-0'].editEndpoint : FAL_MODELS['muse-image-2-0'].endpoint,
@@ -83,10 +83,11 @@ export function ChatInput({ onSubmit, onCreateCharacter }: ChatInputProps) {
     resolution: settings.resolution, prompt, referenceImageCount: imageReferenceCount, outputCount: settings.numGenerations,
   } : null);
   const validAspects = currentModel?.supportedAspectRatios ?? [];
+  const frameAspectLabel = referenceImages[0] ? 'From start frame' : 'From end frame';
   const inputWarning = isSoul && attachedImages > 1
     ? 'Soul 2 accepts one reference image. Remove the extra images to continue.'
     : isMuse && attachedImages > imageLimit ? museLimitMessage
-    : mode === 'video' && video.supportsEndFrame && referenceImages[1] && !referenceImages[0]
+    : mode === 'video' && video.supportsEndFrame && !video.supportsEndFrameOnly && referenceImages[1] && !referenceImages[0]
     ? 'Add a start frame to use an end frame.' : undefined;
 
   // ── Shared upload pipeline: validate → direct upload → lossless preparation ──
@@ -219,7 +220,7 @@ export function ChatInput({ onSubmit, onCreateCharacter }: ChatInputProps) {
     && (!isSoul || (higgsfield.connected && !higgsfield.loading && !higgsfield.error && !missing));
   function submit() {
     if (!canGenerate) return;
-    if (isSeedance && estimatedCost !== null && estimatedCost > 8) setConfirmingCost(true);
+    if (confirmHighCost && estimatedCost !== null && estimatedCost > 8) setConfirmingCost(true);
     else onSubmit(isSoul ? { ...settings, higgsfieldStyleId: styleId, higgsfieldSoulId: characterId } : settings);
   }
 
@@ -395,7 +396,7 @@ export function ChatInput({ onSubmit, onCreateCharacter }: ChatInputProps) {
         <div className={styles.model}>
           <ModelSelect standalone size="large" compact placement="top" options={models} value={settings.model} onChange={handleModelChange} />
         </div>
-        <NodeSelect standalone size="large" placement="top" label="Aspect ratio" options={validAspects} value={mode === 'video' && video.followsInputAspect ? 'From start frame' : settings.aspectRatio} locked={mode === 'video' && video.followsInputAspect} onChange={aspectRatio => updateSettings({ aspectRatio })} leadingIcon={<AspectRatioGlyph ratio={settings.aspectRatio} />} optionIcon={value => <AspectRatioGlyph ratio={value} />} />
+        <NodeSelect standalone size="large" placement="top" label="Aspect ratio" options={validAspects} value={mode === 'video' && video.followsInputAspect ? frameAspectLabel : settings.aspectRatio} locked={mode === 'video' && video.followsInputAspect} onChange={aspectRatio => updateSettings({ aspectRatio })} leadingIcon={<AspectRatioGlyph ratio={settings.aspectRatio} />} optionIcon={value => <AspectRatioGlyph ratio={value} />} />
         {mode === 'image' ? (
           <>
             <NodeSelect standalone size="large" placement="top" label="Resolution" options={currentModel?.supportedResolutions ?? ['1K']} value={settings.resolution} onChange={resolution => updateSettings({ resolution: resolution as typeof settings.resolution })} leadingIcon={<Maximize size={12} />} />
@@ -415,7 +416,7 @@ export function ChatInput({ onSubmit, onCreateCharacter }: ChatInputProps) {
               onChange={videoResolution => updateSettings({ videoResolution: videoResolution as typeof settings.videoResolution })} leadingIcon={<Maximize size={12} />} />
           </>
         )}
-        {isSeedance && estimatedCost !== null && estimatedCost > 8 && <span className={styles.warning} title="Estimated cost exceeds $8"><AlertTriangle size={13} />Expensive</span>}
+        {confirmHighCost && estimatedCost !== null && estimatedCost > 8 && <span className={styles.warning} title="Estimated cost exceeds $8"><AlertTriangle size={13} />Expensive</span>}
         <div className={styles.actions}>
           <button className={cn(glass.glassSurface, styles.iconButton)} onClick={handleEnhance} disabled={!prompt.trim()} title="Enhance prompt" aria-label="Enhance prompt"><Sparkles size={15} /></button>
           <button className={cn(glass.glassSurface, glass.button, glass.generateButton, styles.generate)} onClick={submit} disabled={!canGenerate}>

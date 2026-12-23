@@ -7,7 +7,7 @@ const cache = new Map();
 const load = name => loadTypeScript(`src/lib/mcp/${name}.ts`, {}, cache);
 const { ProcessVideoInputSchema: video, MCP_RUN_MODELS } = load('mediaSchemas');
 const { buildMcpVideoOperation: build } = load('operations');
-const { buildMcpNode, editableNodeSettings } = load('flowSchema');
+const { buildMcpGraph, buildMcpNode, editableNodeSettings, McpNodeInputSchema } = load('flowSchema');
 const base = { request_id: randomUUID(), flow_id: randomUUID(), operation: 'generate', prompt: 'Shift focus to the vase' };
 const upload = () => ({ upload_id: randomUUID() });
 
@@ -21,6 +21,72 @@ function checkCanvas(job) {
   assert.equal(rebuilt.data.aspectRatio, job.nodeData.aspectRatio);
   assert.equal(rebuilt.data.generateAudio, job.input.audio ?? false);
 }
+
+test('Happy Wan Prime routes text and any combination of first and last frames to the correct endpoint', () => {
+  const request = { ...base, model: 'happy-wan-prime' };
+  const entry = MCP_RUN_MODELS.video.find(option => option.id === request.model);
+  assert.equal(entry.name, 'Happy Wan Prime');
+  assert.equal(entry.supports_end_frame_only, true);
+  assert.equal(entry.default_resolution, '1080p');
+  const text = build(video.parse(request));
+  assert.equal(text.endpoint, 'alibaba/happy-wan/prime/text-to-video');
+  assert.deepEqual(text.input, { prompt: base.prompt, aspect_ratio: '16:9', duration: 5, resolution: '1080p', audio: true });
+  checkCanvas(text);
+  const wide = build(video.parse({ ...request, video_resolution: '4k', duration_seconds: 2, aspect_ratio: '21:9' }));
+  assert.deepEqual(wide.input, { prompt: base.prompt, aspect_ratio: '21:9', duration: 2, resolution: '4k', audio: true });
+  for (const [start, end] of [[true, false], [false, true], [true, true]]) {
+    const parsed = video.parse({ ...request, ...(start ? upload() : {}), ...(end ? { end_frame: upload() } : {}),
+      duration_seconds: 45, prompt: 'a'.repeat(25_000), video_resolution: '4k', generate_audio: false });
+    assert.equal(parsed.aspect_ratio, 'adaptive');
+    assert.throws(() => build(parsed), /source|end frame/);
+    const motion = build(parsed, start ? 'signed-first' : undefined, [], [], end ? 'signed-last' : undefined);
+    assert.equal(motion.endpoint, 'alibaba/happy-wan/prime/image-to-video');
+    assert.equal(motion.targetHandle, start ? 'start_frame' : 'end_frame');
+    assert.deepEqual(motion.input, { prompt: parsed.prompt, duration: 45, resolution: '4k', audio: false,
+      ...(start ? { start_image_url: 'signed-first' } : {}), ...(end ? { end_image_url: 'signed-last' } : {}) });
+    checkCanvas(motion);
+    const videoNode = { id: 'video', type: motion.nodeType, settings: editableNodeSettings({ type: motion.nodeType, data: motion.nodeData }) };
+    const graph = buildMcpGraph([buildMcpNode(McpNodeInputSchema.parse(videoNode)), buildMcpNode({ id: 'photo', type: 'imageInputNode' })],
+      [{ source: 'photo', source_handle: 'image', target: 'video', target_handle: motion.targetHandle }]);
+    assert.equal(graph.nodes[0].data.duration, 45);
+  }
+});
+
+test('Happy Wan Prime exposes 2–45 seconds, 4K and long prompts only on the supported models', () => {
+  const request = { ...base, model: 'happy-wan-prime' };
+  for (const list of [MCP_RUN_MODELS.video, MCP_RUN_MODELS.reference_video]) {
+    const model = list.find(entry => entry.id === request.model);
+    assert.deepEqual(model.duration_seconds, Array.from({ length: 44 }, (_, i) => i + 2));
+    assert.deepEqual(model.resolutions, ['480p', '720p', '1080p', '4k']);
+    assert.equal(model.default_audio && model.supports_audio, true);
+  }
+  const refs = { ...request, operation: 'reference', reference_images: [upload()], reference_videos: [upload()] };
+  const job = build(video.parse({ ...refs, prompt: 'Use @Image1 like @Video1', duration_seconds: 45, video_resolution: '4k' }),
+    undefined, ['signed-image'], ['signed-clip']);
+  assert.equal(job.endpoint, 'alibaba/happy-wan/prime/reference-to-video');
+  assert.deepEqual(job.input, { prompt: 'Use Image 1 like Video 1', reference_image_urls: ['signed-image'], reference_video_urls: ['signed-clip'],
+    aspect_ratio: 'adaptive', duration: 45, resolution: '4k', audio: true });
+  checkCanvas(job);
+  for (const valid of [request, refs]) {
+    assert.ok(video.safeParse({ ...valid, prompt: 'a'.repeat(25_000), duration_seconds: 2, video_resolution: '480p' }).success);
+    for (const invalid of [{ duration_seconds: 1 }, { duration_seconds: 46 }, { duration_seconds: 2.5 }, { prompt: 'a'.repeat(25_001) },
+      { prompt: '' }, { video_resolution: '4K' }, { model: 'wan-3-prime', duration_seconds: 45 },
+      { model: 'wan-3-prime', prompt: 'a'.repeat(10_001) }, { model: 'veo-3-1', prompt: 'a'.repeat(20_001) }]) {
+      assert.equal(video.safeParse({ ...valid, ...invalid }).success, false);
+    }
+  }
+  for (const invalid of [{ ...request, end_frame: upload(), prompt: '' }, { ...refs, end_frame: upload() },
+    { ...refs, reference_images: Array.from({ length: 51 }, upload) }, { ...refs, reference_videos: Array.from({ length: 11 }, upload) }]) {
+    assert.equal(video.safeParse(invalid).success, false);
+  }
+  for (const type of ['videoGenNode', 'referenceVideoNode']) {
+    const duration = type === 'videoGenNode' ? 'duration' : 'referenceDuration';
+    for (const settings of [{ model: 'wan-3-prime', [duration]: 31 }, { model: 'veo-3-1', prompt: 'a'.repeat(20_001) },
+      { model: 'happy-wan-prime', [duration]: 46 }, { model: 'happy-wan-prime', prompt: 'a'.repeat(25_001) }]) {
+      assert.equal(McpNodeInputSchema.safeParse({ type, id: 'video', settings }).success, false);
+    }
+  }
+});
 
 for (const [model, path, resolution, alternate, duration] of [
   ['wan-3-prime', 'alibaba/wan-3.0-prime', '720p', '1080p', 30],

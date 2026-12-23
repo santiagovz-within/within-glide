@@ -61,6 +61,7 @@ import {
 } from './mediaOutputs';
 import type { NodeType, NodeData, ReferenceVideoNodeData, ImageGenNodeData, ImageToPromptNodeData, MediaInputNodeData, PromptNodeData, PromptTag, GenerationPromptSnapshot, VideoGenNodeData } from '@/types';
 import { getDefaultImageModel, getImageReferenceLimit } from '@/lib/api/models';
+import { getVideoGenerationSettings } from '@/lib/videoGenerationSettings';
 import { reconcileMediaPromptTags, reconcilePositionalTags, reconcilePromptTags, remapCopiedPromptTags, getVideoFrameTaggableInputs } from '@/lib/promptTags';
 import { setPendingFile } from '@/lib/utils/pendingFiles';
 
@@ -779,9 +780,8 @@ export function FlowCanvas({ isTestUser = false, readOnly = false, focusNodeId =
         }
       }
 
-      // videoGenNode's End Frame requires a Start Frame — no model accepts an end
-      // frame without a start frame, so block the connection until one exists.
-      if (targetNode.type === 'videoGenNode' && conn.targetHandle === 'end_frame') {
+      if (targetNode.type === 'videoGenNode' && conn.targetHandle === 'end_frame'
+        && !getVideoGenerationSettings(targetNode.data as VideoGenNodeData).supportsEndFrameOnly) {
         const hasStartFrame = useFlowStore
           .getState()
           .edges.some((e) => e.target === targetNode.id && e.targetHandle === 'start_frame');

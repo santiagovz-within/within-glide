@@ -5,8 +5,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { registerGenerationAttempt, type GenerationAttemptInput } from '@/lib/generationAttempt';
 import { fal } from '@fal-ai/client';
-import { buildReferenceVideoInput } from '@/lib/api/referenceVideo';
-import { FAL_MODELS, isSeedance26, MODELS } from '@/lib/api/models';
+import { buildReferenceVideoInput, HAPPY_WAN_PROMPT_LIMIT } from '@/lib/api/referenceVideo';
+import { FAL_MODELS, isSeedance26, isWanPrime, MODELS } from '@/lib/api/models';
 import { getFalStorageHeaders } from '@/lib/falStorage';
 import { describeFalError } from '@/lib/falErrors';
 import { getCustomImageSize, getTieredImageSize, type FalPricingRule } from '@/lib/falPricing';
@@ -129,7 +129,8 @@ export async function POST(request: NextRequest) {
     if (modelConfig.type === 'video') {
       // Video generation — submit async job
       const { startFrameUrl, endFrameUrl, generateAudio } = body;
-      const hasImage = !!startFrameUrl;
+      const isHappyWan = model === 'happy-wan-prime';
+      const hasImage = !!startFrameUrl || (isHappyWan && !!endFrameUrl);
       const isSeedance25 = model === 'seedance-2-5';
       const seedance26 = isSeedance26(model);
       const isSeedanceMini = model === 'seedance-2-mini';
@@ -138,11 +139,12 @@ export async function POST(request: NextRequest) {
       const isFlux3 = model === 'flux-3';
       const isMinimaxH3Max = model === 'minimax-h3-max';
       const isMinimaxH3 = model === 'minimax-h3' || isMinimaxH3Max;
-      const isWan = model === 'wan-3-prime';
+      const isWan = isWanPrime(model);
       const isVeo31 = model === 'veo-3-1';
-      const videoAspectRatio = isVeo31 ? body.aspectRatio ?? (hasImage ? 'auto' : '16:9') : aspectRatio;
+      const videoAspectRatio = isHappyWan ? (hasImage ? 'adaptive' : body.aspectRatio ?? '16:9')
+        : isVeo31 ? body.aspectRatio ?? (hasImage ? 'auto' : '16:9') : aspectRatio;
       const minimaxName = isMinimaxH3Max ? 'MiniMax H3 Max' : 'MiniMax H3';
-      const defaultVideoResolution = isMinimaxH3Max ? '768P' : isMinimaxH3 ? '2K' : isKling4 ? '1080p' : '720p';
+      const defaultVideoResolution = isMinimaxH3Max ? '768P' : isMinimaxH3 ? '2K' : isKling4 || isHappyWan ? '1080p' : '720p';
       const requestedVideoResolution = body.videoResolution
         ?? body.seedanceResolution
         ?? defaultVideoResolution;
@@ -154,10 +156,16 @@ export async function POST(request: NextRequest) {
         ? Math.min(isSeedance25 ? 30 : 15, requestedDuration < 4 ? 5 : requestedDuration)
         : requestedDuration;
 
-      if (seedance26) {
+      if (seedance26 || isHappyWan) {
         if ([startFrameUrl, endFrameUrl].some(url => url !== undefined && (typeof url !== 'string' || !url.trim()))) {
           return NextResponse.json({ error: 'Provide valid frame URLs.' }, { status: 400 });
         }
+        if (generateAudio !== undefined && typeof generateAudio !== 'boolean') {
+          return NextResponse.json({ error: 'Generate audio must be a boolean.' }, { status: 400 });
+        }
+      }
+
+      if (seedance26) {
         if (!Number.isInteger(duration) || duration < 4 || duration > 30) {
           return NextResponse.json({ error: `${MODELS[model].name} duration must be an integer from 4 to 30 seconds.` }, { status: 400 });
         }
@@ -169,9 +177,6 @@ export async function POST(request: NextRequest) {
         }
         if (endFrameUrl && !hasImage) {
           return NextResponse.json({ error: 'Connect a start frame to use an end frame.' }, { status: 400 });
-        }
-        if (generateAudio !== undefined && typeof generateAudio !== 'boolean') {
-          return NextResponse.json({ error: 'Generate audio must be a boolean.' }, { status: 400 });
         }
       }
 
@@ -231,11 +236,17 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      if (isWan && (!Number.isInteger(duration) || duration < 2 || duration > 30)) {
-        return NextResponse.json(
-          { error: 'Wan 3.0 Prime duration must be an integer from 2 to 30 seconds.' },
-          { status: 400 }
-        );
+      if (isWan) {
+        const maxDuration = isHappyWan ? 45 : 30;
+        if (!Number.isInteger(duration) || duration < 2 || duration > maxDuration) {
+          return NextResponse.json({ error: `${MODELS[model].name} duration must be an integer from 2 to ${maxDuration} seconds.` }, { status: 400 });
+        }
+        if (isHappyWan && (typeof prompt !== 'string' || !prompt.trim() || prompt.length > HAPPY_WAN_PROMPT_LIMIT)) {
+          return NextResponse.json({ error: 'Happy Wan Prime requires a prompt of up to 25,000 characters.' }, { status: 400 });
+        }
+        if (!hasImage && !MODELS[model].supportedAspectRatios.includes(videoAspectRatio)) {
+          return NextResponse.json({ error: `${MODELS[model].name} does not support the ${videoAspectRatio} aspect ratio.` }, { status: 400 });
+        }
       }
 
       // Seedance 2.5 also accepts the draft resolution, which isn't a full-quality menu choice.
@@ -261,14 +272,6 @@ export async function POST(request: NextRequest) {
       if (isMinimaxH3 && !hasImage && !minimaxAspectRatios.includes(aspectRatio)) {
         return NextResponse.json(
           { error: `${minimaxName} does not support the ${aspectRatio} aspect ratio.` },
-          { status: 400 }
-        );
-      }
-
-      const wanAspectRatios = ['16:9', '4:3', '1:1', '3:4', '9:16'];
-      if (isWan && !hasImage && !wanAspectRatios.includes(aspectRatio)) {
-        return NextResponse.json(
-          { error: `Wan 3.0 Prime does not support the ${aspectRatio} aspect ratio.` },
           { status: 400 }
         );
       }
@@ -322,10 +325,10 @@ export async function POST(request: NextRequest) {
           ...(endFrameUrl ? { end_image_url: endFrameUrl } : {}),
         });
       } else if (isWan) {
-        // With a start frame the aspect ratio is left at Fal's "adaptive"
+        // With a frame the aspect ratio is left at Fal's "adaptive"
         // default so the video follows the input image.
         Object.assign(videoInput, {
-          ...(!hasImage ? { aspect_ratio: aspectRatio } : {}),
+          ...(!hasImage ? { aspect_ratio: videoAspectRatio } : {}),
           duration,
           resolution: videoResolution,
           audio: generateAudio !== false,
@@ -353,7 +356,7 @@ export async function POST(request: NextRequest) {
             generationRunId: body.generationRunId, aspectRatio: draft || seedance26 ? videoInput.aspect_ratio ?? 'auto' : videoAspectRatio,
             promptSnapshot: readPromptSnapshot(body.promptSnapshot),
             resolution: videoResolution, duration, endpoint,
-            ...(isVeo31 || seedance26 ? { generateAudio: generateAudio !== false } : {}),
+            ...(isVeo31 || seedance26 || isHappyWan ? { generateAudio: generateAudio !== false } : {}),
             ...(draft ? { draft: true, input: videoInput, generateAudio: generateAudio !== false } : {}),
           },
           reference_image_urls: referenceImageUrls,

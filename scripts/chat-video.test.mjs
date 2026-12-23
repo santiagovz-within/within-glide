@@ -445,11 +445,63 @@ for (const terminal of ['completed', 'failed']) {
 }
 
 test('canvas and chat offer the same video choices with Flash between Seedance 2.0 and Veo', () => {
-  const order = ['wan-3-prime', 'seedance-2-6', 'seedance-2-5', 'seedance-2', 'seedance-2-6-flash', 'veo-3-1',
+  const order = ['wan-3-prime', 'happy-wan-prime', 'seedance-2-6', 'seedance-2-5', 'seedance-2', 'seedance-2-6-flash', 'veo-3-1',
     'kling-4', 'minimax-h3-max', 'flux-3', 'minimax-h3'];
   for (const menu of [models.VIDEO_MODELS, models.CHAT_VIDEO_MODELS]) {
     assert.deepEqual(menu.map(model => model.id), order);
   }
+});
+
+test('Happy Wan Prime selects the correct endpoint for text, either frame or both frames at 4K', async () => {
+  const model = 'happy-wan-prime';
+  const options = videoTools.getVideoGenerationSettings({ model });
+  assert.deepEqual(options.durations, Array.from({ length: 44 }, (_, i) => i + 2));
+  assert.deepEqual(options.resolutions, ['480p', '720p', '1080p', '4k']);
+  assert.equal(options.resolution, '1080p');
+  assert.equal(options.duration, 5);
+  const route = routeHarness();
+  assert.equal((await route.post({ model, prompt: 'A scene', sourceType: 'canvas' })).status, 200);
+  assert.deepEqual(route.submitted[0].input, { prompt: 'A scene', aspect_ratio: '16:9', duration: 5, resolution: '1080p', audio: true });
+  for (const references of [[], ['first'], ['', 'last'], ['first', 'last']]) {
+    const c = composer(model, { references, cost: 10, draftMode: true });
+    const ratio = c.elements.find(el => el.props?.label === 'Aspect ratio');
+    assert.equal(ratio.props.locked, !!references.length);
+    if (references.length) assert.equal(ratio.props.value, references[0] ? 'From start frame' : 'From end frame');
+    const generate = c.elements.find(el => el.type === 'button' && textContent(el).startsWith('Generate'));
+    assert.equal(generate.props.disabled, false);
+    generate.props.onClick();
+    assert.deepEqual(c.states, [true]);
+    const settings = { ...defaults, model, videoResolution: '4k', duration: 45, generateAudio: false, aspectRatio: '21:9' };
+    const body = chat.buildChatGenerationRequest('video', settings, 'A scene', references, 'session');
+    assert.equal((await route.post(body)).status, 200);
+    const endpoint = `alibaba/happy-wan/prime/${references.length ? 'image' : 'text'}-to-video`;
+    assert.equal(c.estimates[0].endpoint, endpoint);
+    assert.equal(route.submitted.at(-1).endpoint, endpoint);
+    assert.deepEqual(route.submitted.at(-1).input, {
+      prompt: 'A scene', duration: 45, resolution: '4k', audio: false,
+      ...(!references.length && { aspect_ratio: '21:9' }),
+      ...(references[0] && { start_image_url: 'first' }),
+      ...(references[1] && { end_image_url: 'last' }),
+    });
+    const history = route.rows.at(-1).parameters;
+    assert.equal(history.generateAudio, false);
+    assert.equal(history.aspectRatio, references.length ? 'adaptive' : '21:9');
+  }
+  const oldWan = composer('wan-3-prime', { references: ['', 'last'] });
+  assert.ok(oldWan.elements.find(el => el.type === 'button' && textContent(el).startsWith('Generate')).props.disabled);
+});
+
+test('Happy Wan Prime validates prompt, frames, audio and duration before submitting', async () => {
+  const route = routeHarness();
+  const valid = { model: 'happy-wan-prime', sourceType: 'canvas', prompt: 'Orbit a vase' };
+  for (const changes of [{ duration: 1 }, { duration: 46 }, { duration: 2.5 }, { duration: '5' }, { prompt: '  ' },
+    { prompt: 'x'.repeat(25001), endFrameUrl: 'last' }, { prompt: 12 }, { draft: true }, { aspectRatio: '2:1' },
+    { videoResolution: '8k' }, { startFrameUrl: '' }, { endFrameUrl: 5 }, { generateAudio: 'false' }]) {
+    assert.equal((await route.post({ ...valid, ...changes })).status, 400);
+  }
+  assert.equal(route.submitted.length, 0);
+  assert.equal(route.rows.length, 0);
+  assert.equal((await route.post({ ...valid, prompt: 'x'.repeat(25000) })).status, 200);
 });
 
 test('Seedance 2.0 and 2.5 keep US routing, Flash uses its own endpoints and Mini stays disabled', async () => {

@@ -2,7 +2,7 @@ import type { ModelConfig, PromptReferenceStyle } from '@/types';
 import { LEGACY_SEEDANCE_DRAFT_COMPLETE_ENDPOINT, SEEDANCE_DRAFT_COMPLETE_ENDPOINT } from '@/lib/seedanceDraft';
 import type { FalPricingRule } from '@/lib/falPricing';
 import { DEFAULT_PROMPT_REFERENCE } from '@/lib/promptTags';
-import { REFERENCE_VIDEO_MODELS, SEEDANCE_26_PRICING } from './referenceVideo';
+import { HAPPY_WAN_PRIME_PRICING, REFERENCE_VIDEO_MODELS, SEEDANCE_26_PRICING } from './referenceVideo';
 import { LAYERIZE_ENDPOINT, LEGACY_LAYERIZE_ENDPOINT } from '@/lib/layerize';
 import { NANO_BANANA_SVG_ENDPOINT } from '@/lib/imageOutputFormats';
 
@@ -203,6 +203,12 @@ export const FAL_MODELS = {
     // Fal charges $0.14/s at 720p and $0.28/s at 1080p; the pricing API is
     // assumed to report the default 1080p rate.
     pricing: { kind: 'video-seconds', resolutionMultipliers: { '720p': 0.14 / 0.28, '1080p': 1 } },
+    type: 'video' as const,
+  },
+  'happy-wan-prime': {
+    endpoint: 'alibaba/happy-wan/prime/text-to-video',
+    imageToVideoEndpoint: 'alibaba/happy-wan/prime/image-to-video',
+    pricing: HAPPY_WAN_PRIME_PRICING,
     type: 'video' as const,
   },
   'seedance-2': {
@@ -682,6 +688,18 @@ export const MODELS: Record<string, ModelConfig> = {
     supportsNegativePrompt: false,
     estimatedTimeSeconds: 120,
   },
+  'happy-wan-prime': {
+    id: 'happy-wan-prime',
+    name: 'Happy Wan Prime',
+    provider: 'fal',
+    type: 'video',
+    supportedAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    supportedResolutions: ['480p', '720p', '1080p', '4k'],
+    maxBatchSize: 1,
+    supportsImageInput: true,
+    supportsNegativePrompt: false,
+    estimatedTimeSeconds: 120,
+  },
   'seedance-2': {
     id: 'seedance-2',
     name: 'Seedance 2.0',
@@ -833,6 +851,7 @@ export const IMAGE_MODELS = [
 ];
 export const VIDEO_MODELS = [
   MODELS['wan-3-prime'],
+  MODELS['happy-wan-prime'],
   MODELS['seedance-2-6'],
   MODELS['seedance-2-5'],
   MODELS['seedance-2'],
@@ -848,6 +867,10 @@ export const UPSCALE_MODELS = Object.values(MODELS).filter(m => m.type === 'upsc
 
 export function isSeedance26(model: string) {
   return model === 'seedance-2-6' || model === 'seedance-2-6-flash';
+}
+
+export function isWanPrime(model: string) {
+  return model === 'wan-3-prime' || model === 'happy-wan-prime';
 }
 
 /** Shared by canvas and Image & Video so both honor the registered provider. */
