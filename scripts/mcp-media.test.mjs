@@ -122,8 +122,9 @@ test('fixed provider mappings use reviewed endpoints and preserve image source p
   const edit = api.buildMcpImageOperation(parsed, 'https://source');
   assert.equal(edit.endpoint, 'google/nano-banana-3/edit'); assert.deepEqual(edit.input.image_urls, ['https://source']);
   const video = api.buildMcpVideoOperation(schemas.ProcessVideoInputSchema.parse({ ...input(), asset_id: randomUUID() }), 'https://source');
-  assert.equal(video.input.duration, '5'); assert.equal(video.input.generate_audio, false); assert.equal(video.input.start_image_url, 'https://source');
-  assert.equal(video.input.aspect_ratio, undefined); // Kling image-to-video inherits the source ratio.
+  assert.equal(video.model, 'seedance-2');
+  assert.equal(video.input.duration, '5'); assert.equal(video.input.generate_audio, false); assert.equal(video.input.image_url, 'https://source');
+  assert.equal(video.input.aspect_ratio, undefined); // The start frame determines the aspect ratio.
   assert.match(schemas.ProcessVideoInputSchema.shape.aspect_ratio.description, /inherits the source image ratio/);
   const expanded = api.buildMcpVideoOperation(schemas.ProcessVideoInputSchema.parse({ ...input(), operation: 'outpaint', asset_id: randomUUID(), source_width: 1920, source_height: 1080, source_duration_seconds: 5 }), 'https://video');
   assert.equal(expanded.endpoint, 'lightricks/ltx-2.5/reframe'); assert.equal(expanded.nodeType, 'modifyNode');
@@ -527,6 +528,20 @@ test('GPT Image 2.6 keeps JPEG output when the download has a generic MIME type'
   const result = await h.api.getMcpJob(h.actor, { job_id: job.job_id });
   assert.match(result.media_url, /\.jpg$/);
   assert.deepEqual(h.calls.saved, { buffer, contentType: 'image/jpeg' });
+});
+
+test('a partially submitted batch never switches video models when the default changes', async () => {
+  const h = harness(), request = { ...input(), ...upload(h), variant_count: 2 };
+  h.state.allowedJobs = 1;
+  const first = await h.api.processMcpVideo(h.actor, request);
+  assert.equal(first.partial, true);
+  h.db.mcp_jobs[0].model = 'previous-default';
+  h.state.allowedJobs = Infinity;
+  const retry = await h.api.processMcpVideo(h.actor, request);
+  assert.equal(retry.partial, true);
+  assert.equal(retry.jobs[0].job_id, first.jobs[0].job_id);
+  assert.match(retry.message, /original model/);
+  assert.equal(h.calls.submissions, 1);
 });
 
 test('a budget stop returns the accepted jobs and retries only the remaining variants', async () => {

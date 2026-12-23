@@ -134,8 +134,6 @@ export async function POST(request: NextRequest) {
       const isSeedanceFlash = model === 'seedance-2-6-flash';
       const isSeedanceMini = model === 'seedance-2-mini';
       const isSeedance = model === 'seedance-2' || isSeedance25 || isSeedanceMini || isSeedanceFlash;
-      const isOmni = model === 'google-omni-flash';
-      const isKling = model === 'kling-3-pro';
       const isKling4 = model === 'kling-4';
       const isFlux3 = model === 'flux-3';
       const isMinimaxH3Max = model === 'minimax-h3-max';
@@ -144,7 +142,7 @@ export async function POST(request: NextRequest) {
       const isVeo31 = model === 'veo-3-1';
       const videoAspectRatio = isVeo31 ? body.aspectRatio ?? (hasImage ? 'auto' : '16:9') : aspectRatio;
       const minimaxName = isMinimaxH3Max ? 'MiniMax H3 Max' : 'MiniMax H3';
-      const defaultVideoResolution = isMinimaxH3Max ? '768P' : isMinimaxH3 ? '2K' : isKling || isKling4 ? '1080p' : '720p';
+      const defaultVideoResolution = isMinimaxH3Max ? '768P' : isMinimaxH3 ? '2K' : isKling4 ? '1080p' : '720p';
       const requestedVideoResolution = body.videoResolution
         ?? body.seedanceResolution
         ?? defaultVideoResolution;
@@ -219,20 +217,6 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      if (isOmni && !['16:9', '9:16'].includes(aspectRatio)) {
-        return NextResponse.json(
-          { error: 'Google Omni Flash supports only 16:9 and 9:16 aspect ratios.' },
-          { status: 400 }
-        );
-      }
-
-      if (isOmni && (!Number.isInteger(duration) || duration < 3 || duration > 10)) {
-        return NextResponse.json(
-          { error: 'Google Omni Flash duration must be an integer from 3 to 10 seconds.' },
-          { status: 400 }
-        );
-      }
-
       if (isFlux3 && (!Number.isInteger(duration) || duration < 5 || duration > 20)) {
         return NextResponse.json(
           { error: 'FLUX.3 duration must be an integer from 5 to 20 seconds.' },
@@ -268,11 +252,7 @@ export async function POST(request: NextRequest) {
               ? ['720p']
             : isSeedance
               ? ['720p', '1080p', '4k']
-              : isKling
-                ? ['1080p']
-                : isOmni
-                  ? ['360p', '720p', '1080p', '4k']
-                  : ['720p'];
+              : ['720p'];
       if (!allowedResolutions.includes(videoResolution)) {
         return NextResponse.json(
           { error: `${modelConfig.type === 'video' ? model : 'Video model'} does not support ${videoResolution} resolution.` },
@@ -323,22 +303,6 @@ export async function POST(request: NextRequest) {
           ...(!hasImage ? { aspect_ratio: aspectRatio } : {}),
           duration,
           resolution: videoResolution,
-          ...(startFrameUrl ? { start_image_url: startFrameUrl } : {}),
-          ...(endFrameUrl ? { end_image_url: endFrameUrl } : {}),
-        });
-      } else if (isOmni) {
-        Object.assign(videoInput, {
-          aspect_ratio: aspectRatio,
-          duration,
-          resolution: videoResolution,
-          ...(startFrameUrl ? { image_url: startFrameUrl } : {}),
-          ...(endFrameUrl ? { end_image_url: endFrameUrl } : {}),
-        });
-      } else if (isKling) {
-        Object.assign(videoInput, {
-          ...(!hasImage ? { aspect_ratio: aspectRatio } : {}),
-          duration: String(duration),
-          generate_audio: generateAudio !== false,
           ...(startFrameUrl ? { start_image_url: startFrameUrl } : {}),
           ...(endFrameUrl ? { end_image_url: endFrameUrl } : {}),
         });

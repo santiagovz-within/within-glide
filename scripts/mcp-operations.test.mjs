@@ -18,8 +18,10 @@ test('existing requests parse identically so their original request hashes remai
   assert.deepEqual(video.parse(existing), { ...existing, aspect_ratio: '16:9', duration_seconds: 5, scale_factor: 2 });
   assert.equal(imageJob(image.parse(request)).endpoint, 'google/nano-banana-3');
   const original = videoJob(video.parse(existing), 'source');
-  assert.equal(original.endpoint, 'fal-ai/kling-video/v3/pro/image-to-video');
-  assert.deepEqual(original.input, { prompt: request.prompt, start_image_url: 'source', duration: '5', generate_audio: false });
+  assert.equal(original.model, 'seedance-2');
+  assert.equal(original.endpoint, 'bytedance/seedance-2.0/us/image-to-video');
+  assert.deepEqual(original.input, { prompt: request.prompt, image_url: 'source', duration: '5', generate_audio: false, resolution: '720p' });
+  assert.equal(video.safeParse(request).success, false);
 });
 
 test('one user-owned reference per slot, no raw URLs, no invalid or ambiguous sources', () => {
@@ -163,13 +165,13 @@ test('reference video accepts clips alone and rejects invalid source combination
   assert.throws(() => videoJob(video.parse({ ...base, prompt: 'Follow @Image2' }), undefined, [], ['clip']), error =>
     error.code === 'invalid_input' && error.status === 400 && /no connected image/.test(error.message));
   for (const options of [{ ...asset() }, { reference_videos: undefined }, { operation: 'generate', ...upload() },
-    { model: 'kling-3-pro' }, { reference_images: [node('video')] }, { reference_videos: [node('image')] },
+    { model: 'seedance-2-6-flash' }, { reference_images: [node('video')] }, { reference_videos: [node('image')] },
     { model: 'seedance-2', reference_images: Array.from({ length: 10 }, upload) },
     { model: 'seedance-2', reference_videos: Array.from({ length: 4 }, upload) },
     { model: 'seedance-2', duration_seconds: 20 }, { duration_seconds: 7 }]) {
     assert.equal(video.safeParse({ ...base, ...options }).success, false);
   }
-  assert.equal(video.safeParse({ ...request, ...upload(), model: 'kling-3-pro', video_resolution: '720p' }).success, false);
-  assert.equal(video.safeParse({ ...request, ...upload(), model: 'kling-3-pro', aspect_ratio: 'auto' }).success, false);
+  assert.equal(video.safeParse({ ...request, ...upload(), video_resolution: '480p' }).success, false);
+  assert.equal(video.safeParse({ ...request, ...upload(), aspect_ratio: 'auto' }).success, false);
   assert.equal(video.safeParse({ ...request, ...upload(), operation: 'upscale', model: 'seedance-2' }).success, false);
 });

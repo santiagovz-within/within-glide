@@ -104,7 +104,6 @@ export function getProviderImagePolicy(
   if (endpoint.includes('veo3.1')) return general('veo-reference', { formats: ['jpeg', 'png'], maxImages: 3 });
   if (endpoint.startsWith('krea/')) return general('krea-style-reference', { maxImages: 1 });
   if (endpoint.includes('recraft/')) return general('recraft-style-reference', { maxImages: 10 });
-  if (endpoint.includes('gemini-omni-flash')) return general('gemini-omni-reference', { maxImages: 10 });
   if (endpoint.includes('minimax/h3-max')) return general('minimax-h3-max-reference', { maxImages: 9 });
   // Includes layerize, outpaint, upscalers and older endpoints. Never silently
   // change their source dimensions: scale factors and coordinates depend on it.

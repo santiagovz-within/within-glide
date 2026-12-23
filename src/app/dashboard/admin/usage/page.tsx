@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { BarChart2, RefreshCw, Image, Film } from 'lucide-react';
+import { BarChart2, RefreshCw, Image as ImageIcon, Film } from 'lucide-react';
 import { SPENDING_PERIODS, spendingWindow, type UserSpendingData } from '@/lib/adminSpending';
 import styles from './usage.module.css';
 import SpendingCalendar from './SpendingCalendar';
@@ -63,8 +63,6 @@ const MODEL_COLOR_MAP: Record<string, string> = {
   'krea-2-large':    '#2dd4bf',
   'recraft-v4':      '#e879f9',
   'flux-2-pro':      '#f59e0b',
-  'google-omni-flash': '#f87171',
-  'kling-3-pro':     '#34d399',
   'seedance-2':      '#60a5fa',
   'seedance-2-5':    '#818cf8',
   'seedance-2-mini': '#38bdf8',
@@ -430,7 +428,7 @@ export default function AdminUsagePage() {
             Images Generated
           </p>
           <div className="flex items-center gap-2">
-            <Image size={18} style={{ color: 'var(--color-accent)' }} />
+            <ImageIcon size={18} style={{ color: 'var(--color-accent)' }} />
             <p className="text-3xl font-semibold tabular-nums" style={{ color: 'var(--color-white)' }}>
               {data.mediaTypeSplit.image.toLocaleString()}
             </p>

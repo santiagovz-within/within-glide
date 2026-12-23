@@ -72,7 +72,9 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
 
   const isSeedance25 = data.model === 'seedance-2-5';
   const videoSettings = getVideoGenerationSettings(data);
-  const { isSeedance, draftMode, lockedResolution, followsInputAspect, supportsEndFrame, supportsAudio } = videoSettings;
+  const modelAvailable = data.model === videoSettings.model.id;
+  const { isSeedance, draftMode, lockedResolution, supportsEndFrame, supportsAudio } = videoSettings;
+  const followsInputAspect = modelAvailable && videoSettings.followsInputAspect;
   const autoAspect = isSeedance && followsInputAspect;
   const aspectRatios = videoSettings.model.supportedAspectRatios;
   const resolutionOptions = videoSettings.resolutions;
@@ -87,7 +89,7 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
     duration: selectedDuration,
     generateAudio: data.generateAudio ?? true,
   };
-  const estimatedCostUsd = useFalCostEstimateValue(costEstimateInput);
+  const estimatedCostUsd = useFalCostEstimateValue(modelAvailable ? costEstimateInput : null);
   const needsCostConfirmation = isSeedance
     && estimatedCostUsd !== null
     && estimatedCostUsd > EXPENSIVE_VIDEO_COST_USD;
@@ -108,6 +110,8 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
   const hasPendingInputs = taggableInputs.some(input => !input.url);
   const inputWarning = data.model === 'seedance-2-mini'
     ? 'Seedance Mini is no longer available. Select Seedance 2.0 or 2.5 to generate on US hosting.'
+    : !modelAvailable
+    ? 'This model is no longer available. Select a video model to generate again.'
     : hasUnsupportedEndFrame
     ? `${videoSettings.model.name} accepts a start frame only. Disconnect the end frame to generate.`
     : missingTags.length
@@ -141,14 +145,14 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
 
   // Clear an input-derived ratio when the image is disconnected or the model no longer follows it.
   useEffect(() => {
-    if (!followsInputAspect && data.imageAspectRatio) {
+    if (modelAvailable && !followsInputAspect && data.imageAspectRatio) {
       updateData({
         imageAspectRatio: undefined,
         ...(!aspectRatios.includes(data.aspectRatio) ? { aspectRatio: aspectRatios[0] } : {}),
       });
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [followsInputAspect]);
+  }, [modelAvailable, followsInputAspect]);
 
   useLayoutEffect(() => {
     if (!promptSectionRef.current) return;
@@ -266,7 +270,7 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
         <span className={cn(glassStyles.glassContent, glassStyles.buttonContent)}>
           <Image src="/node-icons/icon-generate.svg" alt="" width={11} height={11} aria-hidden />
           {isGenerating ? 'Generating…' : draftMode ? 'Generate draft' : 'Generate'}
-          <FalCostEstimate input={costEstimateInput} />
+          {modelAvailable && <FalCostEstimate input={costEstimateInput} />}
         </span>
       </button>
 

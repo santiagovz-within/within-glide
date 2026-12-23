@@ -154,7 +154,7 @@ describes saved canvas nodes.
 | Image `generate` or `edit` | `gpt-image-2-6` | Up to 16 images including the source. 1K, 2K or 4K |
 | Image `generate` | `recraft-v4` | 1K or 2K. Up to 10 style references |
 | Image `generate` | `krea-2-large` | 1K, including the wide `2.35:1` ratio. One optional style reference |
-| Video `generate` | `kling-3-pro` (default), `seedance-2-5`, `seedance-2` | One start image, up to 10, 30 and 15 seconds respectively |
+| Video `generate` | `seedance-2` (default), `seedance-2-5` | One start image, up to 15 and 30 seconds respectively |
 | Video `generate` | `seedance-2-6-flash` (Seedance 2.6 Flash) | Text alone or a start image with an optional end frame. Any whole number of seconds from 4 to 30 at 720p or 1080p |
 | Video `generate` | `kling-4` | Text alone or a start image with an optional end frame. 3–30 seconds at 720p or 1080p |
 | Video `generate` | `veo-3-1` | Text alone or a start image. 4, 6 or 8 seconds at 720p, 1080p or 4k |

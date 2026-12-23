@@ -76,11 +76,9 @@ const MODEL_SUBTITLES: Record<string, string> = {
   'veo-3-1': 'GOOGLE VIDEO WITH AUDIO (UP TO 4K)',
   'minimax-h3-max': 'ULTRA FAST (VIDEOS IN AS LITTLE AS 3s)',
   'flux-3': 'EXCELLENT ALL-AROUND VIDEO MODEL',
-  'kling-3-pro': 'VERY GOOD & FAST VIDEO MODEL',
   'kling-4': 'VIDEO GENERATION UP TO 30s (720p / 1080p)',
   'minimax-h3': 'HIGH QUALITY AND FAST',
   'wan-3-prime': 'HIGH QUALITY WITH AUDIO (UP TO 1080p)',
-  'google-omni-flash': 'EXCELLENT & FASTEST (UP TO 4K)',
   'seedance-2-mini': 'DRAFT QUALITY (720p)',
   'seedvr2-seamless': 'KEEPS SEAMLESS TILING',
   'topaz-precision': 'FAITHFUL DETAIL, CHOOSE A TOPAZ MODEL',
@@ -131,11 +129,9 @@ function ModelIcon({
       return <Recraft size={size} />;
     case 'flux-2-pro':
       return <Flux size={size} />;
-    case 'google-omni-flash':
     case 'veo-3-1':
       return <Google.Color size={size} />;
     case 'kling-4':
-    case 'kling-3-pro':
       return <Kling.Color size={size} />;
     case 'flux-3':
       return <Bfl size={size} />;
@@ -176,7 +172,7 @@ function ModelSelectControl({ options, value, onChange, appearance = 'imageGener
   const [pos, setPos] = useState<DropdownPosition>({ top: 0, left: 0, width: 0, scale: 1, triggerTop: 0, viewportHeight: 0 });
   const triggerRef = useRef<HTMLButtonElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
-  const selected = options.find((o) => o.id === value) ?? options[0];
+  const selected = options.find((o) => o.id === value);
   const isImageGenerationGlass = appearance === 'imageGenerationGlass';
 
   function openDropdown(e: React.MouseEvent) {
@@ -244,7 +240,7 @@ function ModelSelectControl({ options, value, onChange, appearance = 'imageGener
           className={cn('block', isImageGenerationGlass && glassStyles.modelName)}
           style={isImageGenerationGlass ? undefined : { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
         >
-          {selected?.name ?? ''}
+          {selected?.name ?? 'Select a model'}
         </span>
         {!compact && selected && MODEL_SUBTITLES[selected.id] && (
           <span

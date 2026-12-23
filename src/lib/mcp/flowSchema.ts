@@ -25,7 +25,7 @@ const settings = z.object({
   resolution: z.string().max(20).optional(), numImages: z.number().int().min(1).max(4).optional(),
   duration: z.number().int().min(1).max(30).optional(), generateAudio: z.boolean().optional(),
   referenceDuration: z.union([z.literal('auto'), z.number().int().min(1).max(30)]).optional(),
-  videoResolution: z.enum(['360p', '480p', '720p', '1080p', '4k', '480P', '768P', '1080P', '2K']).optional(),
+  videoResolution: z.enum(['480p', '720p', '1080p', '4k', '480P', '768P', '1080P', '2K']).optional(),
   mode: z.enum(['prompt', 'expand']).optional(), scaleFactor: z.number().int().min(2).max(4).optional(),
   upscaleFactor: z.number().int().min(2).max(4).optional(),
   outpaintAspectRatio: z.enum(['16:9', '9:16', '1:1', '4:3', '3:4']).optional(),

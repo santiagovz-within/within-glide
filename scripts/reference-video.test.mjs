@@ -31,7 +31,6 @@ const expected = [
   ['kling-4', 'kling/v4/reference-to-video', 'image_urls', 'video_urls', null],
   ['seedance-2-5', 'bytedance/seedance-2.5/us/reference-to-video', 'image_urls', 'video_urls', 'generate_audio'],
   ['seedance-2', 'bytedance/seedance-2.0/us/reference-to-video', 'image_urls', 'video_urls', 'generate_audio'],
-  ['google-omni-flash', 'google/gemini-omni-flash/v1.1/reference-to-video', 'image_urls', 'reference_video_urls', null],
   ['minimax-h3-max', 'minimax/h3-max/reference-to-video', 'reference_image_urls', 'reference_video_urls', null],
   ['wan-3-prime', 'alibaba/wan-3.0-prime/reference-to-video', 'reference_image_urls', 'reference_video_urls', 'audio'],
 ];
@@ -93,9 +92,8 @@ test('Curated duration menus expose only the requested times and reject Auto', (
     }
     assert.equal(Number(build(request(id)).input.duration), 5);
   }
-  assert.deepEqual(config.referenceDurationOptions(models.find(model => model.id === 'google-omni-flash')), [3, 4, 5, 6, 7, 8, 9, 10]);
   assert.deepEqual(config.referenceDurationOptions(models.find(model => model.id === 'minimax-h3-max')), [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
-  assert.throws(() => build(request('kling-3-pro')), /Unknown/);
+  assert.throws(() => build(request('retired-video-model')), /Unknown/);
 });
 
 const tags = load('src/lib/promptTags.ts');
@@ -235,7 +233,6 @@ for (const [model, expectedPrompt] of [
   ['kling-4', 'Use @Image2 with @Video1 and @Image1.'],
   ['seedance-2-5', 'Use @Image2 with @Video1 and @Image1.'],
   ['seedance-2', 'Use @Image2 with @Video1 and @Image1.'],
-  ['google-omni-flash', 'Use <IMAGE_REF_1> with <VIDEO_REF_0> and <IMAGE_REF_0>.'],
   ['minimax-h3-max', 'Use Image 2 with Video 1 and Image 1.'],
   ['wan-3-prime', 'Use Image 2 with Video 1 and Image 1.'],
 ]) {
@@ -274,7 +271,7 @@ const pricingModels = load('src/lib/api/models.ts', {
 const basePrices = {
   'kling-4': 0.235,
   'seedance-2-5': 0.0214, 'seedance-2': 0.014,
-  'google-omni-flash': 0.10, 'minimax-h3-max': 0.08, 'wan-3-prime': 0.28,
+  'minimax-h3-max': 0.08, 'wan-3-prime': 0.28,
 };
 function estimate(modelId, changes = {}) {
   const model = models.find(model => model.id === modelId);
@@ -460,19 +457,15 @@ test('Reference metadata failures never display an incomplete total; per-second 
     }
   }
   assert.equal(estimate('minimax-h3-max', { referenceImages: [null] }), null);
-  assert.equal(formatFalCostEstimate(estimate('google-omni-flash', { duration: 10, resolution: '360p', referenceVideos: [null] })), '~$0.30');
-  assert.equal(formatFalCostEstimate(estimate('google-omni-flash', { duration: 10, resolution: '1080p' })), '~$1.50');
   assert.equal(formatFalCostEstimate(estimate('wan-3-prime', { resolution: '720p', referenceVideos: [null] })), '~$0.70');
   assert.equal(formatFalCostEstimate(estimate('wan-3-prime', { resolution: '480p' })), '~$0.34');
   assert.equal(estimateFalCost(undefined, models[0].pricing, { endpoint: models[0].endpoint }), null);
   assert.equal(formatFalCostEstimate(null), null);
 });
 
-test('Kling v4 sits immediately above Omni in both canvas model menus', () => {
+test('Kling v4 remains available in both canvas model menus with all supported durations', () => {
   for (const menu of [pricingModels.VIDEO_MODELS, models]) {
-    const index = menu.findIndex(model => model.id === 'kling-4');
-    assert.ok(index >= 0);
-    assert.equal(menu[index + 1].id, 'google-omni-flash');
+    assert.equal(menu.filter(model => model.id === 'kling-4').length, 1);
   }
   assert.deepEqual(pricingModels.CHAT_VIDEO_MODELS, pricingModels.VIDEO_MODELS);
   assert.deepEqual(config.referenceDurationOptions(config.getReferenceVideoModel('kling-4')),

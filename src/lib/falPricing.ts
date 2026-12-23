@@ -48,7 +48,6 @@ export type FalPricingRule =
   | {
       kind: 'video-seconds';
       resolutionMultipliers?: Record<string, number>;
-      audioMultiplier?: number;
     }
   | {
       /** Published USD rates when the pricing API base tier is ambiguous. */
@@ -366,10 +365,7 @@ export function estimateFalCost(
         ? rule.resolutionMultipliers[input.resolution ?? '']
         : 1;
       if (!positive(resolutionMultiplier)) break;
-      const audioMultiplier = input.generateAudio && rule.audioMultiplier
-        ? rule.audioMultiplier
-        : 1;
-      billableUnits = input.duration * resolutionMultiplier * audioMultiplier * outputCount;
+      billableUnits = input.duration * resolutionMultiplier * outputCount;
       break;
     }
 

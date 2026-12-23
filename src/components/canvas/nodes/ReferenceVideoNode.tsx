@@ -45,6 +45,7 @@ export function ReferenceVideoNode({ data, selected, id }: NodeProps & { data: R
   const activeJobId = currentFlow ? generationJobId(currentFlow.id, id) : '';
   const isGenerating = useGenerationStore(state => !!state.jobs[activeJobId]);
   const config = getReferenceVideoModel(data.model, data.genjutsuMode) ?? REFERENCE_VIDEO_MODELS[0];
+  const modelAvailable = config.id === data.model;
   const isGenjutsu = config.provider === 'higgsfield';
   const presetOnly = isGenjutsu && config.mode.id === 'restyle';
   const gcsOnly = currentFlow?.is_gcs_only ?? false;
@@ -155,7 +156,9 @@ export function ReferenceVideoNode({ data, selected, id }: NodeProps & { data: R
   }
 
   let validationMessage: string | undefined;
-  if (missingTags.length) {
+  if (!modelAvailable) {
+    validationMessage = 'This model is no longer available. Select a video model to generate again.';
+  } else if (missingTags.length) {
     validationMessage = `Missing reference: ${missingTags.map(tag => `@${tag.label}`).join(', ')}. Reconnect it, wait for its upload, or edit the tag.`;
   } else if ([...references.images, ...references.videos].some(reference => !reference.url)) {
     validationMessage = 'A connected reference has no media yet. Upload or generate it before continuing.';
@@ -202,7 +205,7 @@ export function ReferenceVideoNode({ data, selected, id }: NodeProps & { data: R
         <span className={cn(glassStyles.glassContent, glassStyles.buttonContent)}>
           <Image src="/node-icons/icon-generate.svg" alt="" width={11} height={11} aria-hidden />
           {isGenerating ? 'Generating…' : draftMode ? 'Generate draft' : 'Generate'}
-          {!isGenjutsu && <FalCostEstimate input={costEstimateInput} unavailableText="Estimate unavailable"
+          {modelAvailable && !isGenjutsu && <FalCostEstimate input={costEstimateInput} unavailableText="Estimate unavailable"
             unavailableDescription={duration === 'auto' ? 'Select a duration to estimate the cost. Auto duration is chosen during generation.' : undefined}
             description={config.id === 'kling-4'
               ? 'Estimated USD cost using published Fal rates. Video references bill input plus output duration, with a minimum of twice the output duration.'
@@ -251,7 +254,7 @@ export function ReferenceVideoNode({ data, selected, id }: NodeProps & { data: R
           emptyHint={supportsVideoReferences ? 'Connect an image or video reference to tag it.' : 'Connect an image reference to tag it.'}
           onChange={({ prompt, tags }) => updateData({ prompt, promptTags: tags })} />
       )}
-      <ModelSelect options={REFERENCE_VIDEO_OPTIONS} value={config.id} onChange={changeModel} />
+      <ModelSelect options={REFERENCE_VIDEO_OPTIONS} value={data.model} onChange={changeModel} />
       {config.id === 'seedance-2-5' && <SeedanceDraftToggle enabled={draftMode} disabled={isGenerating}
         onChange={draftMode => updateData({ draftMode })} />}
       {!isGenjutsu && config.audioParam && (

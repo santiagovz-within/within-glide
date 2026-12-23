@@ -130,19 +130,6 @@ export const REFERENCE_VIDEO_MODELS: ReferenceVideoModel[] = [
     videoHint: 'Each clip must be 3–30 seconds, with at most 30 seconds combined.',
   },
   {
-    id: 'google-omni-flash', name: 'Gemini Omni Flash 1.1',
-    endpoint: 'google/gemini-omni-flash/v1.1/reference-to-video',
-    estimatedUnitPrice: 0.10,
-    pricing: { kind: 'video-seconds', resolutionMultipliers: { '360p': 0.3, '720p': 1, '1080p': 1.5, '4k': 3 } },
-    aspectRatios: ['16:9', '9:16'], resolutions: ['360p', '720p', '1080p', '4k'],
-    minDuration: 3, maxDuration: 10, defaultDuration: 8,
-    defaultAspectRatio: '16:9', defaultResolution: '720p',
-    imageParam: 'image_urls', videoParam: 'reference_video_urls',
-    maxImages: 10, maxVideos: 3, maxReferences: 13,
-    referenceHint: 'Refer to images as <IMAGE_REF_0>, <IMAGE_REF_1> and videos as <VIDEO_REF_0>, <VIDEO_REF_1>.',
-    videoHint: 'Each reference video must be at most 3 seconds long.',
-  },
-  {
     id: 'minimax-h3-max', name: 'MiniMax H3 Max',
     endpoint: 'minimax/h3-max/reference-to-video',
     estimatedUnitPrice: 0.08,
@@ -313,7 +300,6 @@ export function compileReferenceVideoPrompt(prompt: string, model: string, image
     if (!Number.isInteger(index) || index < 0 || !urls[index]) {
       throw new Error(`@${kind}${number} has no connected ${kind}. Connect it or remove the tag.`);
     }
-    if (model === 'google-omni-flash') return `<${kind.toUpperCase()}_REF_${index}>`;
     const modality = kind === 'image' ? 'Image' : 'Video';
     return model.startsWith('seedance') || model === 'kling-4' ? `@${modality}${index + 1}` : `${modality} ${index + 1}`;
   });

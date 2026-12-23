@@ -249,6 +249,18 @@ function row(overrides = {}) {
   return { id: 'gen', user_id: 'user', fal_request_id: 'request', status: 'processing',
     created_at: new Date(daysAgo).toISOString(), parameters: { endpoint: 'fal-ai/video' }, ...overrides };
 }
+test('status never guesses a provider endpoint and can still return completed videos without one', async () => {
+  const withoutEndpoint = { nextUrl: new URL('https://example.com/api/fal/status/request') };
+  const generation = row({ parameters: {} });
+  const route = statusRoute(database({ generations: [generation] }), new Error('Unexpected provider poll'));
+  const missing = await route.GET(withoutEndpoint, params);
+  assert.equal(missing.status, 400);
+  assert.match((await missing.json()).error, /endpoint/);
+  assert.equal(generation.status, 'processing');
+  Object.assign(generation, { status: 'completed', media_url: 'https://example.com/result.mp4' });
+  const completed = await route.GET(withoutEndpoint, params);
+  assert.deepEqual((await completed.json()).mediaUrls, [generation.media_url]);
+});
 for (const status of ['IN_QUEUE', 'IN_PROGRESS']) {
   test(`status endpoint keeps ${status} pending after days`, async () => {
     const db = database({ generations: [row()] });

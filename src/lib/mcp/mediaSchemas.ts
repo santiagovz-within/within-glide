@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MODELS, usesStyleReferences } from '@/lib/api/models';
+import { DEFAULT_VIDEO_MODEL_ID, MODELS, usesStyleReferences } from '@/lib/api/models';
 import { REFERENCE_VIDEO_MODELS, referenceDurationOptions } from '@/lib/api/referenceVideo';
 import { imageOutputFormats } from '@/lib/imageOutputFormats';
 import { getVideoGenerationSettings } from '@/lib/videoGenerationSettings';
@@ -7,7 +7,7 @@ import { getVideoGenerationSettings } from '@/lib/videoGenerationSettings';
 // Keep the executable catalog narrower than the list of models supported by saved canvases.
 const imageModels = ['nano-banana-3', 'nano-banana-2-1', 'nano-banana-2', 'nano-banana-pro', 'muse-image-2-0', 'seedream-5', 'qwen-image-3', 'gpt-image-2-6', 'recraft-v4', 'krea-2-large'] as const;
 const referenceModels = ['seedance-2-5', 'seedance-2', 'kling-4', 'veo-3-1', 'wan-3-prime', 'minimax-h3-max'] as const;
-const videoModels = ['kling-3-pro', ...referenceModels, 'minimax-h3', 'seedance-2-6-flash'] as const;
+const videoModels = [...referenceModels, 'minimax-h3', 'seedance-2-6-flash'] as const;
 const gptQualities = ['low', 'medium', 'high'] as const;
 
 export const MCP_RUN_MODELS = {
@@ -23,7 +23,7 @@ export const MCP_RUN_MODELS = {
   })),
   video: videoModels.map(id => {
     const options = getVideoGenerationSettings({ model: id });
-    const textToVideo = id !== 'kling-3-pro' && id !== 'seedance-2' && id !== 'seedance-2-5';
+    const textToVideo = id !== 'seedance-2' && id !== 'seedance-2-5';
     return {
       id, name: options.model.name, duration_seconds: options.durations, resolutions: options.resolutions,
       aspect_ratios: options.model.supportedAspectRatios, default_duration_seconds: options.duration,
@@ -126,13 +126,13 @@ export const ProcessImageInputSchema = z.object({
 export const ProcessVideoInputSchema = z.object({
   ...common,
   operation: z.enum(['generate', 'reference', 'upscale', 'outpaint']),
-  model: z.enum(videoModels).optional().describe('generate defaults to kling-3-pro. For text alone use seedance-2-6-flash, kling-4, veo-3-1, wan-3-prime, minimax-h3 or minimax-h3-max. reference defaults to seedance-2-5.'),
+  model: z.enum(videoModels).optional().describe(`For generate, the default model ${DEFAULT_VIDEO_MODEL_ID} requires a start image. For text alone use seedance-2-6-flash, kling-4, veo-3-1, wan-3-prime, minimax-h3 or minimax-h3-max. reference defaults to seedance-2-5.`),
   end_frame: imageReference.optional().describe('For Seedance 2.6 Flash, Kling 4, Wan 3 Prime and both MiniMax H3 models with generate. Supply a start image on the request and a second owned image here.'),
   negative_prompt: z.string().trim().max(20_000).optional().describe('Veo 3.1 generate only. Describe what to avoid.'),
   reference_images: z.array(imageReference).min(1).max(30).optional().describe('For reference only. Refer to images as @Image1, @Image2, etc. in array order.'),
   reference_videos: z.array(videoReference).min(1).max(10).optional().describe('For reference only. Refer to clips as @Video1, @Video2, etc. in array order.'),
   video_resolution: z.enum(['480p', '720p', '1080p', '4k', '480P', '768P', '1080P', '2K']).optional().describe('For generate/reference only. Use the exact case from get_context.run_models. MiniMax uses uppercase P.'),
-  generate_audio: z.boolean().optional().describe('Defaults to true for Seedance 2.6 Flash, Veo and Wan, false for earlier Seedance models and Kling 3 Pro. Kling 4 and MiniMax have no audio toggle.'),
+  generate_audio: z.boolean().optional().describe('Defaults to true for Seedance 2.6 Flash, Veo and Wan, false for earlier Seedance models. Kling 4 and MiniMax have no audio toggle.'),
   prompt: z.string().trim().max(20_000).optional().describe('Optional for Kling 4 or Seedance 2.6 Flash with a start frame, upscale and outpaint. Otherwise required. Veo accepts up to 20,000 characters, other models 10,000.'),
   aspect_ratio: z.enum(['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'auto', 'adaptive']).optional().describe('Defaults to 16:9, or adaptive for Wan and MiniMax reference jobs. With a start frame, the video inherits the source image ratio for Seedance 2.6 Flash, Kling, Wan and MiniMax. Veo defaults to auto with a start frame.'),
   duration_seconds: z.number().int().min(3).max(30).optional().describe('Defaults to 8 seconds for Veo 3.1 and 5 otherwise. See get_context for model-specific options.'),
@@ -152,7 +152,7 @@ export const ProcessVideoInputSchema = z.object({
   const kling = input.model === 'kling-4';
   const flash = input.model === 'seedance-2-6-flash';
   const veo = input.model === 'veo-3-1';
-  const video = MCP_RUN_MODELS.video.find(option => option.id === (input.model ?? 'kling-3-pro'))!;
+  const video = MCP_RUN_MODELS.video.find(option => option.id === (input.model ?? DEFAULT_VIDEO_MODEL_ID))!;
   if (input.end_frame && (!video.supports_end_frame || input.operation !== 'generate' || sources !== 1)) issue('end_frame requires generate with one start image and a supported model.');
   if (input.negative_prompt !== undefined && (!veo || input.operation !== 'generate')) issue('negative_prompt requires Veo 3.1 generate.');
   if (!video.supports_audio && input.generate_audio) issue(`${video.id} does not support audio generation.`);

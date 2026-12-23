@@ -74,13 +74,11 @@ export async function GET(
       && typeof (storedParameters as { endpoint?: unknown }).endpoint === 'string'
       ? (storedParameters as { endpoint: string }).endpoint
       : null;
-    const endpoint = storedEndpoint
-      ?? requestedEndpoint
-      ?? 'fal-ai/kling-video/v3/pro/text-to-video';
+    const endpoint = storedEndpoint || requestedEndpoint;
 
     // Session recovery also sees editor jobs. Layer results need their own
     // persistence path, rather than the ordinary single-image result decoder.
-    if ([LAYERIZE_ENDPOINT, LEGACY_LAYERIZE_ENDPOINT].includes(endpoint)) {
+    if (endpoint && [LAYERIZE_ENDPOINT, LEGACY_LAYERIZE_ENDPOINT].includes(endpoint)) {
       return new Response(null, { status: 307, headers: { Location: `/api/fal/layerize/status/${encodeURIComponent(requestId)}` } });
     }
 
@@ -104,6 +102,9 @@ export async function GET(
       });
     }
 
+    if (!endpoint) {
+      return NextResponse.json({ error: 'The generation endpoint is required to check this request.' }, { status: 400 });
+    }
     let status;
     try {
       status = await fal.queue.status(endpoint, { requestId, logs: false });

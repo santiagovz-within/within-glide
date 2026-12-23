@@ -1,4 +1,4 @@
-import { FAL_MODELS, FAL_NODE_ENDPOINTS } from '@/lib/api/models';
+import { DEFAULT_VIDEO_MODEL_ID, FAL_MODELS, FAL_NODE_ENDPOINTS } from '@/lib/api/models';
 import { buildReferenceVideoInput } from '@/lib/api/referenceVideo';
 import { buildVideoOutpaintInput } from '@/lib/api/videoOutpaint';
 import { getCustomImageSize, getTieredImageSize } from '@/lib/falPricing';
@@ -63,7 +63,7 @@ export function buildMcpImageOperation(input: ProcessImageInput, sourceUrl?: str
 export function buildMcpVideoOperation(
   input: ProcessVideoInput, sourceUrl?: string, referenceUrls: string[] = [], videoReferenceUrls: string[] = [], endFrameUrl?: string,
 ): Operation {
-  const model = input.model ?? (input.operation === 'reference' ? 'seedance-2-5' : 'kling-3-pro');
+  const model = input.model ?? (input.operation === 'reference' ? 'seedance-2-5' : DEFAULT_VIDEO_MODEL_ID);
   const video = MCP_RUN_MODELS.video.find(option => option.id === model);
   const defaults = input.operation === 'reference'
     ? MCP_RUN_MODELS.reference_video.find(option => option.id === model) : video;
@@ -117,8 +117,6 @@ export function buildMcpVideoOperation(
         ...(sourceUrl ? { image_url: sourceUrl } : {}),
         ...(input.negative_prompt ? { negative_prompt: input.negative_prompt } : {}),
       };
-    } else if (model === 'kling-3-pro') {
-      settings = { duration: String(duration), generate_audio: generateAudio, start_image_url: sourceUrl };
     } else {
       settings = {
         duration: String(duration), generate_audio: generateAudio, resolution: videoResolution,

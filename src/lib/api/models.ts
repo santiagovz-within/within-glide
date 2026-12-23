@@ -179,18 +179,6 @@ export const FAL_MODELS = {
     pricing: { kind: 'video-seconds-rates', resolutionRatesUsd: { '720p': 0.157, '1080p': 0.235 } },
     type: 'video' as const,
   },
-  'google-omni-flash': {
-    endpoint: 'google/gemini-omni-flash/v1.1/text-to-video',
-    imageToVideoEndpoint: 'google/gemini-omni-flash/v1.1/image-to-video',
-    pricing: { kind: 'video-seconds', resolutionMultipliers: { '360p': 0.3, '720p': 1, '1080p': 1.5, '4k': 3 } },
-    type: 'video' as const,
-  },
-  'kling-3-pro': {
-    endpoint: 'fal-ai/kling-video/v3/pro/text-to-video',
-    imageToVideoEndpoint: 'fal-ai/kling-video/v3/pro/image-to-video',
-    pricing: { kind: 'video-seconds', audioMultiplier: 1.5 },
-    type: 'video' as const,
-  },
   'flux-3': {
     endpoint: 'blackforestlabs/flux-3/text-to-video',
     imageToVideoEndpoint: 'blackforestlabs/flux-3/image-to-video',
@@ -640,30 +628,6 @@ export const MODELS: Record<string, ModelConfig> = {
     supportsNegativePrompt: false,
     estimatedTimeSeconds: 120,
   },
-  'google-omni-flash': {
-    id: 'google-omni-flash',
-    name: 'Google Omni Flash 1.1',
-    provider: 'fal',
-    type: 'video',
-    supportedAspectRatios: ['16:9', '9:16'],
-    supportedResolutions: ['720p', '1080p', '4k', '360p'],
-    maxBatchSize: 1,
-    supportsImageInput: true,
-    supportsNegativePrompt: false,
-    estimatedTimeSeconds: 90,
-  },
-  'kling-3-pro': {
-    id: 'kling-3-pro',
-    name: 'Kling 3 Pro',
-    provider: 'fal',
-    type: 'video',
-    supportedAspectRatios: ['1:1', '16:9', '9:16'],
-    supportedResolutions: ['1080p'],
-    maxBatchSize: 1,
-    supportsImageInput: true,
-    supportsNegativePrompt: false,
-    estimatedTimeSeconds: 120,
-  },
   'flux-3': {
     id: 'flux-3',
     name: 'FLUX.3',
@@ -851,15 +815,13 @@ export const IMAGE_MODELS = [
 ];
 export const VIDEO_MODELS = [
   MODELS['wan-3-prime'],
-  MODELS['seedance-2-6-flash'],
   MODELS['seedance-2-5'],
   MODELS['seedance-2'],
+  MODELS['seedance-2-6-flash'],
   MODELS['veo-3-1'],
   MODELS['kling-4'],
-  MODELS['google-omni-flash'],
   MODELS['minimax-h3-max'],
   MODELS['flux-3'],
-  MODELS['kling-3-pro'],
   MODELS['minimax-h3'],
 ];
 export const CHAT_VIDEO_MODELS = VIDEO_MODELS;
@@ -915,6 +877,8 @@ export function getDefaultImageModel(): ModelConfig {
   return MODELS['nano-banana-3'];
 }
 
+export const DEFAULT_VIDEO_MODEL_ID = 'seedance-2';
+
 export function getDefaultVideoModel(): ModelConfig {
-  return MODELS['seedance-2'];
+  return MODELS[DEFAULT_VIDEO_MODEL_ID];
 }

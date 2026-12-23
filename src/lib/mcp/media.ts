@@ -278,7 +278,7 @@ function generationHistory({ model, input: payload }: Operation, input: RunInput
   return {};
 }
 
-async function submit(actor: McpMediaActor, kind: Kind, input: RunInput, index: number, snapshot?: Inputs): Promise<Job> {
+async function submit(actor: McpMediaActor, kind: Kind, input: RunInput, index: number, firstJob?: Job): Promise<Job> {
   const requestKey = variantKey(input.request_id, index);
   const hash = mediaRequestHash(kind, input);
   const { data: previous, error: previousError } = await actor.supabase.from('mcp_jobs').select('*').eq('user_id', actor.userId).eq('request_key', requestKey).maybeSingle();
@@ -291,13 +291,17 @@ async function submit(actor: McpMediaActor, kind: Kind, input: RunInput, index: 
   if (!flow.client_id) throw new McpMediaError('Choose a client for this flow before generating.', 409);
   if (flow.is_gcs_only) throw new McpMediaError('MCP background jobs are not available for GCS-only flows because their provider output expires after 60 seconds. Use a standard flow.', 409);
   await assertDailyBudget(actor.userId);
-  const inputs = snapshot ?? await resolveInputs(actor, kind, input);
+  const inputs = firstJob ? savedInputs(firstJob) : await resolveInputs(actor, kind, input);
   const sign = (ref: string) => getSignedReadUrl(ref.slice(4));
   const sourceUrl = inputs.sourceRef ? await sign(inputs.sourceRef) : undefined;
   const referenceUrls = await Promise.all(inputs.referenceRefs.map(sign));
   const operation = kind === 'image' ? buildMcpImageOperation(input as ProcessImageInput, sourceUrl, referenceUrls)
     : buildMcpVideoOperation(input as ProcessVideoInput, sourceUrl, referenceUrls, await Promise.all(inputs.videoReferenceRefs.map(sign)),
       inputs.endFrameRef ? await sign(inputs.endFrameRef) : undefined);
+  // A retry with no explicit model can outlive the original generation default.
+  if (firstJob && firstJob.model !== operation.model) {
+    throw new McpMediaError('The original model is no longer the default. No further variants were submitted. Choose a model for a new request.', 409);
+  }
   const history = generationHistory(operation, input, inputs);
   const hold = kind === 'image' && ((input as ProcessImageInput).review_before_save || inputs.qaReferenceRefs.length > 0);
   const jobId = randomUUID();
@@ -380,7 +384,7 @@ async function runVariants(actor: McpMediaActor, kind: Kind, input: RunInput) {
   let message: string | undefined;
   for (let index = 0; index < count; index++) {
     try {
-      const job = await submit(actor, kind, input, index, jobs.length ? savedInputs(jobs[0]) : undefined);
+      const job = await submit(actor, kind, input, index, jobs[0]);
       jobs.push(job);
       if (['submitting', 'submission_unknown', 'failed'].includes(job.status)) break;
     } catch (error) {

@@ -300,7 +300,7 @@ export interface VideoGenNodeData extends Record<string, unknown> {
   duration?: number;
   generateAudio?: boolean;
   draftMode?: boolean;
-  videoResolution?: '360p' | '480p' | '720p' | '1080p' | '4k' | '480P' | '768P' | '1080P' | '2K';
+  videoResolution?: '480p' | '720p' | '1080p' | '4k' | '480P' | '768P' | '1080P' | '2K';
   /** @deprecated Read only as a fallback for videos saved before videoResolution was introduced. */
   seedanceResolution?: '480p' | '720p' | '1080p' | '4k';
   prompt?: string;

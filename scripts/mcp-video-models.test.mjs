@@ -119,7 +119,8 @@ test('discovery and validation agree on model-specific reference limits, setting
     { ...veo, duration_seconds: 5 }, { ...veo, video_resolution: '480p' }, { ...veo, ...reference, duration_seconds: 6 },
     { ...veo, ...reference, negative_prompt: 'blur' }, { ...veo, ...reference, aspect_ratio: 'auto' },
     { ...veo, prompt: 'x'.repeat(20_001) }, { ...base, ...image(), prompt: 'x'.repeat(10_001) },
-    { ...base, model: 'kling-3-pro' }, { ...base, model: 'seedance-2-5' }, { ...base, ...image(), end_frame: image() },
+    { ...base, model: 'seedance-2' }, { ...base, model: 'seedance-2-5' }, { ...base, ...image(), end_frame: image() },
+    { ...base, ...image(), model: 'retired-video-model' },
   ]) assert.equal(video.safeParse(request).success, false, JSON.stringify(request).slice(0, 300));
   assert.ok(video.safeParse({ ...veo, prompt: 'x'.repeat(20_000) }).success);
 });

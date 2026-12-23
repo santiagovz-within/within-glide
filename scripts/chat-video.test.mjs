@@ -444,10 +444,15 @@ for (const terminal of ['completed', 'failed']) {
   });
 }
 
+test('canvas and chat offer the same video choices with Flash between Seedance 2.0 and Veo', () => {
+  const order = ['wan-3-prime', 'seedance-2-5', 'seedance-2', 'seedance-2-6-flash', 'veo-3-1',
+    'kling-4', 'minimax-h3-max', 'flux-3', 'minimax-h3'];
+  for (const menu of [models.VIDEO_MODELS, models.CHAT_VIDEO_MODELS]) {
+    assert.deepEqual(menu.map(model => model.id), order);
+  }
+});
+
 test('Seedance 2.0 and 2.5 keep US routing, Flash uses its own endpoints and Mini stays disabled', async () => {
-  const selectable = models.VIDEO_MODELS.filter(model => model.id.startsWith('seedance'));
-  assert.deepEqual(selectable.map(model => model.id), ['seedance-2-6-flash', 'seedance-2-5', 'seedance-2']);
-  assert.equal(models.CHAT_VIDEO_MODELS.some(model => model.id === 'seedance-2-mini'), false);
   for (const [model, version] of [['seedance-2', '2.0'], ['seedance-2-5', '2.5']]) {
     const route = routeHarness();
     for (const image of [false, true]) {

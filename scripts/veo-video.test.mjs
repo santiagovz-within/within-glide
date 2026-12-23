@@ -55,10 +55,9 @@ function routeHarness() {
   return { rows, submitted, attempts: () => attempts, post: body => POST({ json: async () => body }) };
 }
 
-test('Veo follows Seedance 2.0 in the Fal catalogs and normalizes incompatible saved settings', () => {
-  for (const menu of [models.VIDEO_MODELS, reference.REFERENCE_VIDEO_MODELS]) {
-    assert.equal(menu[menu.findIndex(model => model.id === 'seedance-2') + 1].id, 'veo-3-1');
-  }
+test('Veo follows Seedance 2.0 in the Fal reference catalog and normalizes incompatible saved settings', () => {
+  const menu = reference.REFERENCE_VIDEO_MODELS;
+  assert.equal(menu[menu.findIndex(model => model.id === 'seedance-2') + 1].id, 'veo-3-1');
   const video = settings({ model: 'veo-3-1', duration: 15, videoResolution: '480p', aspectRatio: '1:1', draftMode: true });
   assert.equal(video.duration, 8);
   assert.equal(video.resolution, '720p');
@@ -304,6 +303,23 @@ test('Veo video controls omit end frames, but keep an existing end frame visible
   assert.ok(old.elements.some(el => el.type === 'ReferenceInputRow' && el.props.edgeId === 'end'));
   assert.equal(old.elements.find(el => el.type === 'button' && textContent(el).startsWith('Generate')).props.disabled, true);
   assert.match(textContent(old.tree), /Disconnect the end frame/);
+});
+
+test('saved video nodes with unavailable models require a new selection before another submission', async () => {
+  for (const type of ['VideoGenNode', 'ReferenceVideoNode']) {
+    const model = 'retired-video-model';
+    const node = renderNode(type, { model, withImage: true });
+    assert.match(textContent(node.tree), /no longer available/);
+    const button = node.elements.find(el => el.type === 'button' && textContent(el).startsWith('Generate'));
+    assert.equal(button.props.disabled, true);
+    button.props.onClick();
+    assert.equal(node.requests.length, 0);
+    const route = routeHarness();
+    const body = type === 'VideoGenNode' ? { ...base, model, startFrameUrl: images[0] }
+      : { ...base, model, generationMode: 'reference-to-video', referenceImageUrls: images };
+    assert.equal((await route.post(body)).status, 400);
+    assert.equal(route.submitted.length, 0);
+  }
 });
 
 test('Seedance 2.6 Flash canvas node submits both frames and clears incompatible draft and resolution settings', async () => {
