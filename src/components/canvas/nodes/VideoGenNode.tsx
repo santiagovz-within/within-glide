@@ -20,6 +20,7 @@ import { VIDEO_MODELS } from '@/lib/api/models';
 import { getVideoGenerationSettings } from '@/lib/videoGenerationSettings';
 import { ModelSelect } from './ModelSelect';
 import { NodeSelect } from './NodeSelect';
+import { VideoHdrToggle } from './VideoHdrToggle';
 import { useFlowStore } from '@/lib/stores/flowStore';
 import { CanvasImage, CanvasVideo } from '@/components/canvas/CanvasMedia';
 import { generationJobId, useGenerationStore } from '@/lib/stores/generationStore';
@@ -81,6 +82,7 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
   const durationOptions = videoSettings.durations.map(duration => `${duration}s`);
   const selectedDuration = videoSettings.duration;
   const selectedResolution = videoSettings.resolution;
+  const showHdr = data.model === 'happy-wan-prime';
 
   const costEstimateInput = {
     endpoint: videoSettings.endpoint,
@@ -88,6 +90,7 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
     resolution: selectedResolution,
     duration: selectedDuration,
     generateAudio: data.generateAudio ?? true,
+    hdr: videoSettings.hdr,
   };
   const estimatedCostUsd = useFalCostEstimateValue(modelAvailable ? costEstimateInput : null);
   const needsCostConfirmation = videoSettings.confirmHighCost
@@ -168,7 +171,7 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
     const end = endFrameRowRef.current;
     if (start) setStartFrameHandleTop(start.offsetTop + start.offsetHeight / 2);
     if (end) setEndFrameHandleTop(end.offsetTop + end.offsetHeight / 2);
-  }, [showEndFrame, data.startFrameUrl, data.endFrameUrl, supportsAudio, isSeedance25, localPrompt, data.promptConnected]);
+  }, [showEndFrame, data.startFrameUrl, data.endFrameUrl, supportsAudio, showHdr, isSeedance25, localPrompt, data.promptConnected]);
 
   function updateData(updates: Partial<VideoGenNodeData>) {
     document.dispatchEvent(new CustomEvent('node:update', {
@@ -178,7 +181,8 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
 
   function handleModelChange(model: string) {
     const next = getVideoGenerationSettings({ ...data, model, draftMode: false });
-    updateData({ model, aspectRatio: next.aspectRatio, videoResolution: next.resolution, duration: next.duration });
+    updateData({ model, aspectRatio: next.aspectRatio, videoResolution: next.resolution, duration: next.duration,
+      hdr: model === data.model && next.hdr });
   }
 
   function navigateHistory(idx: number) {
@@ -220,6 +224,7 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
         endFrameUrl: supportsEndFrame ? data.endFrameUrl : undefined,
         generateAudio: data.generateAudio ?? true,
         videoResolution: selectedResolution,
+        ...(videoSettings.hdr ? { hdr: true } : {}),
         draft: draftMode,
         sourceType: 'canvas',
         sourceId: currentFlow.id,
@@ -399,6 +404,8 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
         </div>
       )}
 
+      {showHdr && <VideoHdrToggle enabled={videoSettings.hdr} available={videoSettings.hdrAvailable}
+        disabled={isGenerating} onChange={hdr => updateData({ hdr })} />}
       <div className={glassStyles.grid3}>
         <div className={glassStyles.field}>
           <NodeSelect
@@ -423,7 +430,7 @@ export function VideoGenNode({ data, selected, id }: NodeProps & { data: VideoGe
           <NodeSelect
             options={resolutionOptions}
             value={selectedResolution}
-            onChange={(v) => updateData({ videoResolution: v as VideoResolution })}
+            onChange={(v) => updateData({ videoResolution: v as VideoResolution, hdr: v === '4k' && videoSettings.hdr })}
             leadingIcon={<Image src="/node-icons/icon-resolution.svg" alt="" width={10} height={10} aria-hidden />}
             optionIcon={() => <Image src="/node-icons/icon-resolution.svg" alt="" width={10} height={10} aria-hidden />}
             locked={!!lockedResolution}

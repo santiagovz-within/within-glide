@@ -18,6 +18,7 @@ import { formatFalCostEstimate } from '@/lib/falPricing';
 import { imageOutputFormats, imageFormatLabel, imageFormatFromLabel, normalizeImageFormat, NANO_BANANA_SVG_ENDPOINT } from '@/lib/imageOutputFormats';
 import { ExpensiveGenerationDialog } from '@/components/canvas/nodes/ExpensiveGenerationDialog';
 import { SeedanceDraftToggle } from '@/components/canvas/nodes/SeedanceDraftControls';
+import { VideoHdrToggle } from '@/components/canvas/nodes/VideoHdrToggle';
 import { useHiggsfieldOptions } from '@/lib/useHiggsfieldOptions';
 import { getSoulSelection } from '@/lib/higgsfield/soulSelection';
 import { HiggsfieldCredits } from '@/components/canvas/nodes/HiggsfieldCredits';
@@ -75,6 +76,7 @@ export function ChatInput({ onSubmit, onCreateCharacter }: ChatInputProps) {
   const estimatedCost = useFalCostEstimateValue(mode === 'video' ? {
     endpoint: video.endpoint, aspectRatio: video.isSeedance && video.followsInputAspect ? 'auto' : settings.aspectRatio, resolution: video.resolution,
     duration: video.duration, generateAudio: settings.generateAudio ?? true,
+    hdr: video.hdr,
   } : isMuse ? {
     endpoint: attachedImages ? FAL_MODELS['muse-image-2-0'].editEndpoint : FAL_MODELS['muse-image-2-0'].endpoint,
     outputCount: settings.numGenerations,
@@ -356,6 +358,8 @@ export function ChatInput({ onSubmit, onCreateCharacter }: ChatInputProps) {
               <span className={cn(glass.glassContent, glass.switchKnob)} />
             </button>
           </div>}
+          {settings.model === 'happy-wan-prime' && <VideoHdrToggle className={styles.audioOption}
+            enabled={video.hdr} available={video.hdrAvailable} disabled={isGenerating} onChange={hdr => updateSettings({ hdr })} />}
         </div>
       )}
       {inputWarning && <p className={styles.warning} role="status">{inputWarning}</p>}

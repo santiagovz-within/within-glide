@@ -410,6 +410,25 @@ test('Wan and MiniMax persist reference settings, clips, prices and history unde
   assert.equal(h.calls.submissions, 2);
 });
 
+test('Happy Wan Prime preserves HDR in history and on the canvas while standard 4K retries keep their previous identity', async t => {
+  const h = harness();
+  t.mock.method(globalThis, 'fetch', h.fetch);
+  const request = { ...input(), model: 'happy-wan-prime', video_resolution: '4k' };
+  const standard = await h.api.processMcpVideo(h.actor, request);
+  assert.equal((await h.api.processMcpVideo(h.actor, { ...request, hdr: false })).job_id, standard.job_id);
+  await assert.rejects(h.api.processMcpVideo(h.actor, { ...request, hdr: true }), /different input/);
+  assert.equal(h.calls.submissions, 1);
+  const hdr = { ...request, request_id: randomUUID(), operation: 'reference', reference_images: [upload(h)], hdr: true };
+  const job = await h.api.processMcpVideo(h.actor, hdr);
+  assert.equal((await h.api.getMcpJob(h.actor, { job_id: job.job_id })).attachment, 'attached');
+  assert.equal(h.calls.payloads.at(-1).input.hdr, true);
+  assert.equal(h.db.mcp_jobs.at(-1).parameters.hdr, true);
+  assert.equal(h.db.generations.at(-1).parameters.hdr, true);
+  assert.equal(h.db.flows[0].flow_data.nodes.find(node => node.id === job.node_id).data.hdr, true);
+  assert.equal((await h.api.processMcpVideo(h.actor, hdr)).job_id, job.job_id);
+  assert.equal(h.calls.submissions, 2);
+});
+
 test('Happy Wan Prime keeps a standalone end frame distinct from references across variants and retries', async () => {
   const h = harness();
   const last = upload(h);

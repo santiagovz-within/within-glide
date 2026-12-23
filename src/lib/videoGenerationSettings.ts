@@ -1,4 +1,5 @@
 import { FAL_MODELS, isSeedance26, isWanPrime, VIDEO_MODELS } from '@/lib/api/models';
+import { supportsVideoHdr } from '@/lib/api/referenceVideo';
 import type { VideoGenNodeData } from '@/types';
 
 type VideoResolution = NonNullable<VideoGenNodeData['videoResolution']>;
@@ -39,8 +40,10 @@ export function getVideoGenerationSettings(data: Partial<VideoGenNodeData>) {
   const hasFrame = !!data.startFrameUrl || (isHappyWan && !!data.endFrameUrl);
   const followsInputAspect = hasFrame
     && (isSeedance26(model.id) || isWanPrime(model.id) || ['kling-4', 'minimax-h3', 'minimax-h3-max'].includes(model.id));
+  const hdrAvailable = supportsVideoHdr(model.id, resolution);
   return {
     model, isSeedance, draftMode, lockedResolution, resolutions, durations, resolution,
+    hdrAvailable, hdr: hdrAvailable && data.hdr === true,
     duration: durations.includes(requestedDuration) ? requestedDuration : defaultDuration,
     aspectRatio: data.aspectRatio && model.supportedAspectRatios.includes(data.aspectRatio)
       ? data.aspectRatio : model.supportedAspectRatios[0],

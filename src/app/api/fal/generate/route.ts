@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { registerGenerationAttempt, type GenerationAttemptInput } from '@/lib/generationAttempt';
 import { fal } from '@fal-ai/client';
-import { buildReferenceVideoInput, HAPPY_WAN_PROMPT_LIMIT } from '@/lib/api/referenceVideo';
+import { buildReferenceVideoInput, HAPPY_WAN_PROMPT_LIMIT, validateVideoHdr } from '@/lib/api/referenceVideo';
 import { FAL_MODELS, isSeedance26, isWanPrime, MODELS } from '@/lib/api/models';
 import { getFalStorageHeaders } from '@/lib/falStorage';
 import { describeFalError } from '@/lib/falErrors';
@@ -28,6 +28,7 @@ interface GenerateRequestBody extends GenerateImageRequest, GenerationAttemptInp
   /** Compatibility with canvas nodes saved before videoResolution was introduced. */
   seedanceResolution?: string;
   generateAudio?: boolean;
+  hdr?: boolean;
   draft?: boolean;
   startFrameUrl?: string;
   endFrameUrl?: string;
@@ -116,6 +117,7 @@ export async function POST(request: NextRequest) {
           aspectRatio: input.aspect_ratio, resolution: input.resolution,
           // Keep duration numeric for history/recovery even though Veo sends "8s".
           duration: model === 'veo-3-1' ? 8 : input.duration, generateAudio: input.generate_audio ?? input.audio,
+          ...(input.hdr === true ? { hdr: true } : {}),
           referenceVideoUrls: body.referenceVideoUrls ?? [],
           ...(draft ? { draft: true, input } : {}),
         },
@@ -155,6 +157,12 @@ export async function POST(request: NextRequest) {
       const duration = isSeedance && !seedance26
         ? Math.min(isSeedance25 ? 30 : 15, requestedDuration < 4 ? 5 : requestedDuration)
         : requestedDuration;
+      let hdr: boolean;
+      try {
+        hdr = validateVideoHdr(model, videoResolution, body.hdr);
+      } catch (error) {
+        return NextResponse.json({ error: (error as Error).message }, { status: 400 });
+      }
 
       if (seedance26 || isHappyWan) {
         if ([startFrameUrl, endFrameUrl].some(url => url !== undefined && (typeof url !== 'string' || !url.trim()))) {
@@ -332,6 +340,7 @@ export async function POST(request: NextRequest) {
           duration,
           resolution: videoResolution,
           audio: generateAudio !== false,
+          ...(hdr ? { hdr: true } : {}),
           ...(startFrameUrl ? { start_image_url: startFrameUrl } : {}),
           ...(endFrameUrl ? { end_image_url: endFrameUrl } : {}),
         });
@@ -356,6 +365,7 @@ export async function POST(request: NextRequest) {
             generationRunId: body.generationRunId, aspectRatio: draft || seedance26 ? videoInput.aspect_ratio ?? 'auto' : videoAspectRatio,
             promptSnapshot: readPromptSnapshot(body.promptSnapshot),
             resolution: videoResolution, duration, endpoint,
+            ...(hdr ? { hdr: true } : {}),
             ...(isVeo31 || seedance26 || isHappyWan ? { generateAudio: generateAudio !== false } : {}),
             ...(draft ? { draft: true, input: videoInput, generateAudio: generateAudio !== false } : {}),
           },

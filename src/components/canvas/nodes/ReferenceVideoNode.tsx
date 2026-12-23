@@ -8,7 +8,7 @@ import type { ReferenceVideoNodeData } from '@/types';
 import { reconcileMediaPromptTags, missingPromptTags, syncTagsWithText, compileMediaPromptTags } from '@/lib/promptTags';
 import {
   buildReferenceVideoInput, GENJUTSU_MODES, genjutsuInputError, getReferenceVideoModel, happyWanClipError,
-  REFERENCE_VIDEO_MODELS, REFERENCE_VIDEO_OPTIONS, referenceDurationOptions,
+  REFERENCE_VIDEO_MODELS, REFERENCE_VIDEO_OPTIONS, referenceDurationOptions, supportsVideoHdr,
 } from '@/lib/api/referenceVideo';
 import { useHiggsfieldOptions } from '@/lib/useHiggsfieldOptions';
 import { useFlowStore } from '@/lib/stores/flowStore';
@@ -26,6 +26,7 @@ import { DisconnectInputButton } from './DisconnectInputButton';
 import { PromptEditor } from './PromptEditor';
 import { ModelSelect } from './ModelSelect';
 import { NodeSelect } from './NodeSelect';
+import { VideoHdrToggle } from './VideoHdrToggle';
 import { HiggsfieldCredits } from './HiggsfieldCredits';
 import { HiggsfieldPresetSelect } from './HiggsfieldPresetSelect';
 import { AspectRatioGlyph } from './AspectRatioGlyph';
@@ -68,6 +69,8 @@ export function ReferenceVideoNode({ data, selected, id }: NodeProps & { data: R
   const aspectRatio = isGenjutsu ? 'auto' : config.aspectRatios.includes(data.aspectRatio) ? data.aspectRatio : config.defaultAspectRatio;
   const resolution = draftMode ? '480p' : data.videoResolution && config.resolutions.includes(data.videoResolution)
     ? data.videoResolution : config.defaultResolution;
+  const hdrAvailable = supportsVideoHdr(config.id, resolution);
+  const hdr = hdrAvailable && data.hdr === true;
   const pricesReferenceImages = !isGenjutsu && config.pricing.kind === 'video-reference-tokens';
   const needsVideoMetadata = isGenjutsu || pricesReferenceImages || config.pricing.kind === 'seedance-reference'
     || config.pricing.kind === 'video-seconds-rates';
@@ -82,6 +85,7 @@ export function ReferenceVideoNode({ data, selected, id }: NodeProps & { data: R
     endpoint: config.endpoint,
     aspectRatio,
     resolution,
+    hdr,
     duration: typeof duration === 'number' ? duration : undefined,
     generateAudio: data.generateAudio ?? true,
     referenceImages: references.images.map(reference => imageMetadata.get(reference.url ?? '') ?? null),
@@ -126,11 +130,12 @@ export function ReferenceVideoNode({ data, selected, id }: NodeProps & { data: R
     const next = getReferenceVideoModel(model, data.genjutsuMode);
     if (!next) return;
     if (next.provider === 'higgsfield') {
-      updateData({ model, genjutsuMode: next.mode.id, videoResolution: '720p' });
+      updateData({ model, genjutsuMode: next.mode.id, videoResolution: '720p', hdr: false });
       return;
     }
     updateData({
       model,
+      hdr: model === data.model && hdr,
       aspectRatio: next.aspectRatios.includes(data.aspectRatio) ? data.aspectRatio : next.defaultAspectRatio,
       videoResolution: (next.resolutions.includes(resolution) ? resolution : next.defaultResolution) as ReferenceVideoNodeData['videoResolution'],
       referenceDuration: data.referenceDuration && referenceDurationOptions(next).includes(data.referenceDuration)
@@ -148,6 +153,7 @@ export function ReferenceVideoNode({ data, selected, id }: NodeProps & { data: R
         ...(presetOnly && { genjutsuPreset: data.genjutsuPreset }),
       } : {
         aspectRatio, referenceDuration: duration, draft: draftMode, generateAudio: data.generateAudio ?? true,
+        ...(hdr ? { hdr: true } : {}),
       }),
       referenceImageUrls: references.images.map(reference => reference.url),
       referenceVideoUrls: references.videos.map(reference => reference.url),
@@ -271,6 +277,8 @@ export function ReferenceVideoNode({ data, selected, id }: NodeProps & { data: R
           </button>
         </div>
       )}
+      {config.id === 'happy-wan-prime' && <VideoHdrToggle enabled={hdr} available={hdrAvailable}
+        disabled={isGenerating} onChange={hdr => updateData({ hdr })} />}
       {isGenjutsu ? (
         <>
           <div className={glassStyles.grid2}>
@@ -293,7 +301,7 @@ export function ReferenceVideoNode({ data, selected, id }: NodeProps & { data: R
           locked={durationOptions.length === 1}
           onChange={value => updateData({ referenceDuration: value === 'Auto' ? 'auto' : Number.parseInt(value, 10) })} />
         <NodeSelect label="Resolution" options={draftMode ? ['480p'] : config.resolutions} value={resolution} locked={draftMode}
-          onChange={value => updateData({ videoResolution: value as ReferenceVideoNodeData['videoResolution'] })} />
+          onChange={value => updateData({ videoResolution: value as ReferenceVideoNodeData['videoResolution'], hdr: value === '4k' && hdr })} />
       </div>}
       <p className={cn(glassStyles.microLabel, 'nodrag')} style={{ textTransform: 'none' }}>
         {isGenjutsu ? config.mode.hint : supportsVideoReferences ? 'Type @ to choose a connected image or video. References are included automatically.'

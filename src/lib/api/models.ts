@@ -851,8 +851,8 @@ export const IMAGE_MODELS = [
 ];
 export const VIDEO_MODELS = [
   MODELS['wan-3-prime'],
-  MODELS['happy-wan-prime'],
   MODELS['seedance-2-6'],
+  MODELS['happy-wan-prime'],
   MODELS['seedance-2-5'],
   MODELS['seedance-2'],
   MODELS['seedance-2-6-flash'],

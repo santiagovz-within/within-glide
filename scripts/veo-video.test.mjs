@@ -208,10 +208,11 @@ function renderNode(kind, { model = 'veo-3-1', withVideo = false, withEndFrame =
     ModelSelect: ['ModelSelect'], NodeSelect: ['NodeSelect'], AspectRatioGlyph: ['AspectRatioGlyph'],
     GenerationPreview: ['GenerationPreview'], GenerationFailure: ['GenerationFailureOverlay', 'RegenerateGate'],
     ExpensiveGenerationDialog: ['ExpensiveGenerationDialog'], SeedanceDraftControls: ['SeedanceDraftActions', 'SeedanceDraftToggle'],
+    VideoHdrToggle: ['VideoHdrToggle'],
   };
   for (const [module, names] of Object.entries(components)) dependencies[`./${module}`] = Object.fromEntries(names.map(name => [name, name]));
   dependencies['./TypedHandle'].PORT_COLORS = {};
-  dependencies['./FalCostEstimate'] = { default: 'FalCostEstimate' };
+  dependencies['./FalCostEstimate'] = { __esModule: true, default: 'FalCostEstimate' };
   dependencies['../CanvasMedia'] = dependencies['@/components/canvas/CanvasMedia'] = { CanvasImage: 'CanvasImage', CanvasVideo: 'CanvasVideo' };
   const Component = load(`src/components/canvas/nodes/${kind}.tsx`, dependencies)[kind];
   const tree = Component({ id: 'node', data });
@@ -276,6 +277,27 @@ test('Genjutsu prevents incompatible references, stale styles and disconnected s
     assert.equal(config.maxReferences, config.maxImages + 1);
     assert.match(reference.genjutsuInputError(mode, config.maxImages + 1, 1, null, '', true), /up to/);
     assert.match(reference.genjutsuInputError(mode, config.maxImages, 2, null, '', true), /one source/);
+  }
+});
+
+test('Happy Wan Prime canvas HDR matches the estimate, queued video and saved history in all modes', async () => {
+  const model = 'happy-wan-prime';
+  const toggle = node => node.elements.find(el => el.type === 'VideoHdrToggle')?.props;
+  const route = routeHarness();
+  for (const [kind, withStartFrame] of [['VideoGenNode', false], ['VideoGenNode', true], ['ReferenceVideoNode', false]]) {
+    const settings = { videoResolution: '4k', hdr: true };
+    const node = renderNode(kind, { model, withStartFrame, settings });
+    assert.equal(toggle(node).available, true);
+    assert.equal(toggle(node).enabled, true);
+    assert.equal(node.elements.find(el => el.type === 'FalCostEstimate').props.input.hdr, true);
+    node.elements.find(el => el.type === 'button' && textContent(el).startsWith('Generate')).props.onClick();
+    assert.equal((await route.post(node.requests[0].payload)).status, 200);
+    assert.equal(route.submitted.at(-1).input.hdr, true);
+    assert.equal(videoGenerationMetadata({ ...route.rows.at(-1), id: 'generation' }).hdr, true);
+    const lower = renderNode(kind, { model, settings: { ...settings, videoResolution: '1080p' } });
+    assert.equal(toggle(lower).available, false);
+    assert.equal(toggle(lower).enabled, false);
+    assert.equal(toggle(renderNode(kind, { model: 'seedance-2-6', settings })), undefined);
   }
 });
 

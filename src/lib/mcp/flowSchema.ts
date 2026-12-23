@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MODELS } from '@/lib/api/models';
-import { HAPPY_WAN_PROMPT_LIMIT, REFERENCE_VIDEO_MODELS, referenceDurationOptions } from '@/lib/api/referenceVideo';
+import { HAPPY_WAN_PROMPT_LIMIT, REFERENCE_VIDEO_MODELS, referenceDurationOptions, supportsVideoHdr } from '@/lib/api/referenceVideo';
 import { getVideoGenerationSettings } from '@/lib/videoGenerationSettings';
 import { resolveEditedImageUrl } from '@/lib/imageEdits';
 import type { FlowData, FlowEdge, FlowNode, NodeData, VideoGenNodeData } from '@/types';
@@ -28,6 +28,7 @@ const settings = z.object({
   duration: z.number().int().min(1).max(45).optional(), generateAudio: z.boolean().optional(),
   referenceDuration: z.union([z.literal('auto'), z.number().int().min(1).max(45)]).optional(),
   videoResolution: z.enum(['480p', '720p', '1080p', '4k', '480P', '768P', '1080P', '2K']).optional(),
+  hdr: z.boolean().optional().describe('Enable HDR only on Happy Wan Prime video nodes with videoResolution set to 4k.'),
   mode: z.enum(['prompt', 'expand']).optional(), scaleFactor: z.number().int().min(2).max(4).optional(),
   upscaleFactor: z.number().int().min(2).max(4).optional(),
   outpaintAspectRatio: z.enum(['16:9', '9:16', '1:1', '4:3', '3:4']).optional(),
@@ -48,6 +49,9 @@ export const McpNodeInputSchema = z.object({
   }
   const allowed = EDITABLE_SETTINGS[node.type];
   const videoModel = node.type === 'videoGenNode' || node.type === 'referenceVideoNode' ? node.settings?.model : undefined;
+  if (node.settings?.hdr && !supportsVideoHdr(videoModel ?? '', node.settings.videoResolution)) {
+    context.addIssue({ code: 'custom', message: 'HDR requires Happy Wan Prime with videoResolution set to 4k.' });
+  }
   const promptLimit = videoModel === 'happy-wan-prime' ? HAPPY_WAN_PROMPT_LIMIT : videoModel === 'veo-3-1' ? 20_000 : 12_000;
   if ((node.settings?.prompt?.length ?? 0) > promptLimit) {
     context.addIssue({ code: 'custom', message: `This node accepts up to ${promptLimit.toLocaleString('en-US')} prompt characters.` });
@@ -95,8 +99,8 @@ export type UpdateFlowInput = z.input<typeof UpdateFlowInputSchema>;
 export const EDITABLE_SETTINGS: Record<SupportedNodeType, string[]> = {
   promptNode: ['label', 'prompt'], imageInputNode: ['label'], videoInputNode: ['label'],
   imageGenNode: ['label', 'prompt', 'model', 'aspectRatio', 'resolution', 'numImages'],
-  videoGenNode: ['label', 'prompt', 'model', 'aspectRatio', 'duration', 'generateAudio', 'videoResolution'],
-  referenceVideoNode: ['label', 'prompt', 'model', 'aspectRatio', 'referenceDuration', 'generateAudio', 'videoResolution'],
+  videoGenNode: ['label', 'prompt', 'model', 'aspectRatio', 'duration', 'generateAudio', 'videoResolution', 'hdr'],
+  referenceVideoNode: ['label', 'prompt', 'model', 'aspectRatio', 'referenceDuration', 'generateAudio', 'videoResolution', 'hdr'],
   modifyNode: ['label', 'prompt', 'model', 'aspectRatio', 'resolution', 'mode', 'outpaintAspectRatio', 'outpaintPrompt'],
   upscaleNode: ['label', 'model', 'scaleFactor'], removeBgNode: ['label'],
   videoUpscaleNode: ['label', 'upscaleFactor'], outputNode: ['label'], galleryOutputNode: ['label'],
@@ -142,6 +146,11 @@ export function editableNodeSettings(node: FlowNode): Record<string, unknown> {
 export function buildMcpNode(input: McpNodeInput, previous?: FlowNode): FlowNode {
   if (previous && previous.type !== input.type) throw new McpFlowError('Use a new node ID when changing a node type.');
   const data = { ...DEFAULTS[input.type], ...previous?.data, ...input.settings };
+  if ((input.type === 'videoGenNode' || input.type === 'referenceVideoNode') && data.hdr && !supportsVideoHdr(String(data.model), data.videoResolution)) {
+    if (input.settings?.hdr) throw new McpFlowError('HDR requires Happy Wan Prime with videoResolution set to 4k.');
+    // A model or resolution change must not carry a previous HDR choice into an unsupported job.
+    delete data.hdr;
+  }
   if (input.type === 'referenceVideoNode') {
     const model = REFERENCE_VIDEO_MODELS.find(option => option.id === data.model);
     if (!previous && input.settings?.referenceDuration === undefined && model?.id === 'veo-3-1') data.referenceDuration = model.defaultDuration;

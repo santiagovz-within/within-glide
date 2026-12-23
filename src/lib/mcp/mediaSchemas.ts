@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { DEFAULT_VIDEO_MODEL_ID, MODELS, isSeedance26, isWanPrime, usesStyleReferences } from '@/lib/api/models';
-import { HAPPY_WAN_PROMPT_LIMIT, REFERENCE_VIDEO_MODELS, referenceDurationOptions } from '@/lib/api/referenceVideo';
+import { HAPPY_WAN_PROMPT_LIMIT, REFERENCE_VIDEO_MODELS, referenceDurationOptions, supportsVideoHdr } from '@/lib/api/referenceVideo';
 import { imageOutputFormats } from '@/lib/imageOutputFormats';
 import { getVideoGenerationSettings } from '@/lib/videoGenerationSettings';
 
@@ -12,6 +12,11 @@ const gptQualities = ['low', 'medium', 'high'] as const;
 
 function defaultVideoAudio(model: string) {
   return model === 'veo-3-1' || isWanPrime(model) || isSeedance26(model);
+}
+
+function videoHdrOptions(model: string, resolutions: string[]) {
+  const supported = resolutions.filter(resolution => supportsVideoHdr(model, resolution));
+  return supported.length ? { supports_hdr: true, hdr_resolutions: supported, default_hdr: false } : {};
 }
 
 export const MCP_RUN_MODELS = {
@@ -35,6 +40,7 @@ export const MCP_RUN_MODELS = {
       default_aspect_ratio: '16:9', default_audio: defaultVideoAudio(id),
       supports_text_to_video: textToVideo, supports_end_frame: textToVideo && options.supportsEndFrame,
       supports_audio: options.supportsAudio,
+      ...videoHdrOptions(id, options.resolutions),
       ...(options.supportsEndFrameOnly ? { supports_end_frame_only: true, start_frame_aspect_ratios: ['adaptive'] } : {}),
       ...(isSeedance26(id) ? { start_frame_aspect_ratios: ['auto'] } : {}),
       ...(id === 'veo-3-1' ? { supports_negative_prompt: true, start_frame_aspect_ratios: ['auto', ...options.model.supportedAspectRatios] } : {}),
@@ -47,6 +53,7 @@ export const MCP_RUN_MODELS = {
       default_duration_seconds: model.defaultDuration, default_resolution: model.defaultResolution, supports_audio: !!model.audioParam,
       default_aspect_ratio: id.startsWith('seedance-') ? '16:9' : model.defaultAspectRatio,
       default_audio: defaultVideoAudio(id),
+      ...videoHdrOptions(id, model.resolutions),
       aspect_ratios: model.aspectRatios, max_images: model.maxImages, max_videos: model.maxVideos,
       max_references: model.maxReferences, prompt_hint: model.referenceHint, clip_requirements: model.videoHint,
     };
@@ -137,6 +144,7 @@ export const ProcessVideoInputSchema = z.object({
   reference_images: z.array(imageReference).min(1).max(50).optional().describe('For reference only. Refer to images as @Image1, @Image2, etc. in array order.'),
   reference_videos: z.array(videoReference).min(1).max(10).optional().describe('For reference only. Refer to clips as @Video1, @Video2, etc. in array order.'),
   video_resolution: z.enum(['480p', '720p', '1080p', '4k', '480P', '768P', '1080P', '2K']).optional().describe('For generate/reference only. Use the exact case from get_context.run_models. MiniMax uses uppercase P.'),
+  hdr: z.boolean().optional().describe('Enable HDR for Happy Wan Prime with video_resolution set to 4k. Available for generate and reference. Defaults to false. HDR costs more than standard 4K.'),
   generate_audio: z.boolean().optional().describe('Defaults to true for both Seedance 2.6 models, Veo and Wan, false for earlier Seedance models. Kling 4 and MiniMax have no audio toggle.'),
   prompt: z.string().trim().max(HAPPY_WAN_PROMPT_LIMIT).optional().describe('Optional for Kling 4 or either Seedance 2.6 model with a start frame, upscale and outpaint. Otherwise required. Happy Wan Prime accepts up to 25,000 characters, Veo 20,000 and other models 10,000.'),
   aspect_ratio: z.enum(['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'auto', 'adaptive']).optional().describe('Defaults to 16:9, or adaptive for Wan and MiniMax reference jobs. With a start frame, the video inherits the source image ratio for both Seedance 2.6 models, Kling, Wan and MiniMax. Happy Wan Prime also follows a standalone end frame. Veo defaults to auto with a start frame.'),
@@ -145,7 +153,7 @@ export const ProcessVideoInputSchema = z.object({
   source_duration_seconds: z.number().positive().max(60).optional().describe('Actual source video duration, required for outpaint.'),
   source_width: z.number().int().positive().max(8192).optional(),
   source_height: z.number().int().positive().max(8192).optional(),
-}).strict().overwrite(input => {
+}).strict().overwrite(({ hdr, ...input }) => {
   // Preserve canonical defaults used by existing jobs and their retry hashes.
   const model = input.model ?? DEFAULT_VIDEO_MODEL_ID;
   const hasStart = input.operation === 'generate' && sourceCount(input) === 1;
@@ -154,6 +162,7 @@ export const ProcessVideoInputSchema = z.object({
   const auto = hasStart && (model === 'veo-3-1' || isSeedance26(model));
   return {
     ...input,
+    ...(hdr ? { hdr: true } : {}),
     duration_seconds: input.duration_seconds ?? (model === 'veo-3-1' ? 8 : 5),
     aspect_ratio: input.aspect_ratio ?? (adaptive ? 'adaptive' : auto ? 'auto' : '16:9'),
   };
@@ -169,6 +178,7 @@ export const ProcessVideoInputSchema = z.object({
     issue('end_frame requires a supported model and generate. Supply a start image unless using Happy Wan Prime.');
   }
   if (input.negative_prompt !== undefined && (!veo || input.operation !== 'generate')) issue('negative_prompt requires Veo 3.1 generate.');
+  if (input.hdr && !supportsVideoHdr(video.id, input.video_resolution)) issue('HDR requires Happy Wan Prime with video_resolution set to 4k.');
   if (!video.supports_audio && input.generate_audio) issue(`${video.id} does not support audio generation.`);
   const promptLimit = happyWan ? HAPPY_WAN_PROMPT_LIMIT : veo ? 20_000 : 10_000;
   if (input.prompt && input.prompt.length > promptLimit) issue(`Shorten the prompt to ${promptLimit.toLocaleString('en-US')} characters.`);

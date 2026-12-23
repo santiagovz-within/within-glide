@@ -1,5 +1,5 @@
 import { DEFAULT_VIDEO_MODEL_ID, FAL_MODELS, FAL_NODE_ENDPOINTS, isWanPrime } from '@/lib/api/models';
-import { buildReferenceVideoInput } from '@/lib/api/referenceVideo';
+import { buildReferenceVideoInput, supportsVideoHdr } from '@/lib/api/referenceVideo';
 import { buildVideoOutpaintInput } from '@/lib/api/videoOutpaint';
 import { getCustomImageSize, getTieredImageSize } from '@/lib/falPricing';
 import type { FlowNode } from '@/types';
@@ -72,6 +72,10 @@ export function buildMcpVideoOperation(
   const isWan = isWanPrime(model);
   const isMiniMax = model === 'minimax-h3' || model === 'minimax-h3-max';
   const generateAudio = input.generate_audio ?? defaults.default_audio;
+  if (input.hdr && !supportsVideoHdr(model, input.video_resolution)) {
+    throw new OperationError('HDR requires Happy Wan Prime with video_resolution set to 4k.');
+  }
+  const hdr = input.hdr ? { hdr: true } : {};
   const videoResolution = input.video_resolution ?? defaults.default_resolution;
   const duration = input.duration_seconds ?? defaults.default_duration_seconds;
   const aspectRatio = input.aspect_ratio ?? (isVeo && sourceUrl ? 'auto' : defaults.default_aspect_ratio);
@@ -81,7 +85,7 @@ export function buildMcpVideoOperation(
     }
     // The shared compiler validates lowercase canvas tags and emits each provider's spelling.
     const prompt = input.prompt?.replace(/(?<!\w)@(?:image|video)\d+(?!\w)/gi, tag => tag.toLowerCase());
-    const settings = { model, prompt, aspectRatio, videoResolution, referenceDuration: duration, generateAudio };
+    const settings = { model, prompt, aspectRatio, videoResolution, referenceDuration: duration, generateAudio, ...hdr };
     try {
       const request = buildReferenceVideoInput({ ...settings, referenceImageUrls: referenceUrls, referenceVideoUrls: videoReferenceUrls });
       return {
@@ -108,7 +112,7 @@ export function buildMcpVideoOperation(
     let settings: Record<string, unknown>;
     if (model === 'kling-4' || isWan || isMiniMax) {
       settings = {
-        duration, resolution: videoResolution,
+        duration, resolution: videoResolution, ...hdr,
         ...(!hasFrame ? { aspect_ratio: aspectRatio } : {}),
         ...(sourceUrl ? { [isMiniMax ? 'image_url' : 'start_image_url']: sourceUrl } : {}),
         ...(endFrameUrl ? { end_image_url: endFrameUrl } : {}),
@@ -131,7 +135,7 @@ export function buildMcpVideoOperation(
       endpoint: hasFrame ? FAL_MODELS[model].imageToVideoEndpoint : FAL_MODELS[model].endpoint,
       model, nodeType: 'videoGenNode', usage: 'generation', input: { prompt, ...settings },
       nodeData: {
-        status: 'processing', model, prompt, duration, generateAudio, videoResolution,
+        status: 'processing', model, prompt, duration, generateAudio, videoResolution, ...hdr,
         // Saved video nodes require a concrete fallback when the frame determines the ratio.
         aspectRatio: aspectRatio === 'auto' || aspectRatio === 'adaptive' ? '16:9' : aspectRatio,
         ...(input.negative_prompt ? { negativePrompt: input.negative_prompt } : {}),

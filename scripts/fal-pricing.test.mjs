@@ -41,6 +41,9 @@ test('Happy Wan Prime bills input clips separately at the selected output resolu
   const estimate = overrides => estimateFalCost(undefined, rule, { ...input, ...overrides });
   assert.equal(formatFalCostEstimate(estimate({ referenceVideos: [clip(5)] })), '~$4.10');
   assert.equal(formatFalCostEstimate(estimate({ referenceImages: [null] })), '~$2.55');
+  assert.equal(formatFalCostEstimate(estimate({ hdr: true })), '~$2.95');
+  assert.equal(formatFalCostEstimate(estimate({ hdr: true, referenceVideos: [clip(5)] })), '~$4.50');
+  assert.equal(estimate({ hdr: true, resolution: '1080p' }), null);
   for (const [resolution, outputRate, inputRate] of [
     ['480p', 0.068, 0.0408], ['720p', 0.14, 0.084], ['1080p', 0.28, 0.168], ['4k', 0.51, 0.31],
   ]) {

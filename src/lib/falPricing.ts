@@ -55,6 +55,8 @@ export type FalPricingRule =
       resolutionRatesUsd: Record<string, number>;
       /** Rates with generated audio enabled (the provider default). */
       audioResolutionRatesUsd?: Record<string, number>;
+      /** HDR output rates. Input clips retain their standard rates. */
+      hdrResolutionRatesUsd?: Record<string, number>;
       /** Separate per-second charge for input clips, based on output resolution. */
       inputVideoRatesUsd?: Record<string, number>;
       /** Single rate for combined input and output seconds when clips are supplied. */
@@ -110,6 +112,7 @@ export interface FalCostEstimateInput {
   aspectRatio?: string;
   duration?: number;
   generateAudio?: boolean;
+  hdr?: boolean;
   outputCount?: number;
   /** Reference/style images attached to the request, when the rate depends on it. */
   referenceImageCount?: number;
@@ -278,8 +281,10 @@ export function estimateFalCost(
     if (referenceDuration === null) return null;
     const resolution = input.resolution ?? '';
     const combineDurations = referenceDuration > 0 && !rule.inputVideoRatesUsd;
+    const standardRates = input.generateAudio !== false && rule.audioResolutionRatesUsd
+      ? rule.audioResolutionRatesUsd : rule.resolutionRatesUsd;
     const rates = combineDurations ? rule.referenceVideoRatesUsd
-      : input.generateAudio !== false && rule.audioResolutionRatesUsd ? rule.audioResolutionRatesUsd : rule.resolutionRatesUsd;
+      : input.hdr ? rule.hdrResolutionRatesUsd : standardRates;
     const rate = rates?.[resolution];
     if (!positive(rate)) return null;
     const seconds = combineDurations

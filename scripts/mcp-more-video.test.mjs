@@ -52,6 +52,46 @@ test('Happy Wan Prime routes text and any combination of first and last frames t
   }
 });
 
+test('HDR is opt-in for 4K Happy Wan Prime text, frames and reference jobs and their saved nodes', () => {
+  const request = { ...base, model: 'happy-wan-prime', video_resolution: '4k' };
+  for (const list of [MCP_RUN_MODELS.video, MCP_RUN_MODELS.reference_video]) {
+    const hdr = list.filter(model => model.supports_hdr);
+    assert.deepEqual(hdr.map(model => model.id), [request.model]);
+    assert.deepEqual(hdr[0].hdr_resolutions, ['4k']);
+    assert.equal(hdr[0].default_hdr, false);
+  }
+  for (const [extra, args] of [
+    [{}, []],
+    [{ ...upload(), end_frame: upload() }, ['signed-first', [], [], 'signed-last']],
+    [{ end_frame: upload() }, [undefined, [], [], 'signed-last']],
+    [{ operation: 'reference', reference_images: [upload()] }, [undefined, ['signed-photo']]],
+  ]) {
+    const source = { ...request, ...extra };
+    const standard = video.parse(source);
+    assert.deepEqual(video.parse({ ...source, hdr: false }), standard);
+    assert.ok(!Object.hasOwn(standard, 'hdr'));
+    const normal = build(standard, ...args);
+    assert.ok(!Object.hasOwn(normal.input, 'hdr'));
+    assert.ok(!Object.hasOwn(normal.nodeData, 'hdr'));
+    const job = build(video.parse({ ...source, hdr: true }), ...args);
+    assert.deepEqual(job.input, { ...normal.input, hdr: true });
+    const node = { id: 'motion', type: job.nodeType, settings: editableNodeSettings({ type: job.nodeType, data: job.nodeData }) };
+    const saved = buildMcpNode(McpNodeInputSchema.parse(node));
+    assert.equal(saved.data.hdr, true);
+    assert.equal(saved.data.videoResolution, '4k');
+    const changed = buildMcpNode({ ...node, settings: { videoResolution: '1080p' } }, saved);
+    assert.equal(changed.data.hdr, undefined);
+    for (const [model, videoResolution] of [[request.model, undefined], [request.model, '1080p'], ['seedance-2-6', '4k'], ['veo-3-1', '4k']]) {
+      assert.equal(video.safeParse({ ...source, model, video_resolution: videoResolution, hdr: true }).success, false);
+      const invalid = { ...node, settings: { model, videoResolution, hdr: true } };
+      assert.equal(McpNodeInputSchema.safeParse(invalid).success, false);
+      assert.throws(() => buildMcpNode(invalid), /HDR/);
+    }
+  }
+  assert.equal(video.safeParse({ ...request, hdr: 'true' }).success, false);
+  assert.equal(video.safeParse({ ...base, ...upload(), operation: 'upscale', hdr: true }).success, false);
+});
+
 test('Happy Wan Prime exposes 2–45 seconds, 4K and long prompts only on the supported models', () => {
   const request = { ...base, model: 'happy-wan-prime' };
   for (const list of [MCP_RUN_MODELS.video, MCP_RUN_MODELS.reference_video]) {

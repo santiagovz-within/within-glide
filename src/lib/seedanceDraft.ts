@@ -59,6 +59,7 @@ export function videoGenerationMetadata(generation: {
     generationId: generation.id,
     endpoint: typeof p.endpoint === 'string' ? p.endpoint : undefined,
     resolution: typeof p.resolution === 'string' ? p.resolution : undefined,
+    ...(typeof p.hdr === 'boolean' ? { hdr: p.hdr } : {}),
     seed: typeof p.seed === 'number' ? p.seed : undefined,
     createdAt: generation.created_at,
     isDraft: p.draft === true && DRAFT_ENDPOINTS.includes(String(p.endpoint)),

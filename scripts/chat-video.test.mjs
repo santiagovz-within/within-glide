@@ -111,12 +111,13 @@ function textContent(tree) {
   if (Array.isArray(tree)) return tree.map(textContent).join('');
   return tree?.props ? textContent(tree.props.children) : '';
 }
-function composer(model, { draftMode = false, cost = 1, references = [], mode = 'video', numGenerations = 1, resolution = '1K', processImage = async file => file, higgsfield = {}, higgsfieldStyleId, higgsfieldSoulId } = {}) {
+function composer(model, { draftMode = false, cost = 1, references = [], mode = 'video', numGenerations = 1, resolution = '1K',
+  videoResolution = '720p', hdr = false, processImage = async file => file, higgsfield = {}, higgsfieldStyleId, higgsfieldSoulId } = {}) {
   const submitted = [];
   const states = [];
   const estimates = [];
   const uploads = [];
-  const settings = chat.normalizeChatSettings(mode, { ...defaults, model, draftMode, numGenerations, resolution, higgsfieldStyleId, higgsfieldSoulId });
+  const settings = chat.normalizeChatSettings(mode, { ...defaults, model, draftMode, numGenerations, resolution, videoResolution, hdr, higgsfieldStyleId, higgsfieldSoulId });
   const state = { mode, settings, prompt: 'A scene', referenceImages: [...references], isGenerating: false,
     updateSettings: value => { Object.assign(settings, value); },
     addReferenceImage: url => { state.referenceImages.push(url); },
@@ -143,6 +144,7 @@ function composer(model, { draftMode = false, cost = 1, references = [], mode = 
     '@/components/canvas/nodes/NodeSelect': { NodeSelect: 'NodeSelect' },
     '@/components/canvas/nodes/AspectRatioGlyph': { AspectRatioGlyph: 'AspectRatioGlyph' },
     '@/components/canvas/nodes/SeedanceDraftControls': { SeedanceDraftToggle: 'DraftToggle' },
+    '@/components/canvas/nodes/VideoHdrToggle': { VideoHdrToggle: 'VideoHdrToggle' },
     '@/components/canvas/nodes/ExpensiveGenerationDialog': { ExpensiveGenerationDialog: 'ConfirmDialog' },
     './EditableReferenceThumbnail': { EditableReferenceThumbnail: 'EditableReferenceThumbnail' },
     '@/components/ui/UploadProgress': { UploadProgress: 'UploadProgress' },
@@ -445,7 +447,7 @@ for (const terminal of ['completed', 'failed']) {
 }
 
 test('canvas and chat offer the same video choices with Flash between Seedance 2.0 and Veo', () => {
-  const order = ['wan-3-prime', 'happy-wan-prime', 'seedance-2-6', 'seedance-2-5', 'seedance-2', 'seedance-2-6-flash', 'veo-3-1',
+  const order = ['wan-3-prime', 'seedance-2-6', 'happy-wan-prime', 'seedance-2-5', 'seedance-2', 'seedance-2-6-flash', 'veo-3-1',
     'kling-4', 'minimax-h3-max', 'flux-3', 'minimax-h3'];
   for (const menu of [models.VIDEO_MODELS, models.CHAT_VIDEO_MODELS]) {
     assert.deepEqual(menu.map(model => model.id), order);
@@ -489,6 +491,56 @@ test('Happy Wan Prime selects the correct endpoint for text, either frame or bot
   }
   const oldWan = composer('wan-3-prime', { references: ['', 'last'] });
   assert.ok(oldWan.elements.find(el => el.type === 'button' && textContent(el).startsWith('Generate')).props.disabled);
+});
+
+test('Happy Wan Prime chat enables HDR only at 4K and clears it when leaving that mode', async () => {
+  const model = 'happy-wan-prime';
+  const videoResolution = '4k';
+  const toggle = c => c.elements.find(el => el.type === 'VideoHdrToggle')?.props;
+  assert.equal(toggle(composer('seedance-2-6', { videoResolution })), undefined);
+  assert.equal(toggle(composer(model)).available, false);
+  const c = composer(model, { videoResolution });
+  assert.equal(toggle(c).available, true);
+  assert.equal(toggle(c).enabled, false);
+  toggle(c).onChange(true);
+  assert.equal(c.state.settings.hdr, true);
+  const route = routeHarness();
+  for (const references of [[], ['first'], ['', 'last'], ['first', 'last']]) {
+    const enabled = composer(model, { videoResolution, hdr: true, references });
+    assert.equal(enabled.estimates[0].hdr, true);
+    const body = chat.buildChatGenerationRequest('video', enabled.state.settings, 'A scene', references, 'session');
+    assert.equal((await route.post(body)).status, 200);
+    assert.equal(route.submitted.at(-1).input.hdr, true);
+    assert.equal(route.rows.at(-1).parameters.hdr, true);
+  }
+  const { useChatStore } = load('src/lib/stores/chatStore.ts');
+  const { setMode, updateSettings } = useChatStore.getState();
+  setMode('video');
+  for (const patch of [{ videoResolution: '1080p' }, { model: 'seedance-2-6' }]) {
+    updateSettings({ model, videoResolution, hdr: true });
+    assert.equal(useChatStore.getState().settings.hdr, true);
+    updateSettings(patch);
+    updateSettings({ model, videoResolution });
+    assert.equal(useChatStore.getState().settings.hdr, false);
+  }
+  updateSettings({ hdr: true });
+  setMode('image');
+  assert.equal(useChatStore.getState().settings.hdr, false);
+});
+
+test('invalid video HDR settings fail before queueing or writing history', async () => {
+  const route = routeHarness();
+  const base = { model: 'happy-wan-prime', sourceType: 'canvas', prompt: 'Orbit a vase', hdr: true };
+  for (const mode of [{}, { generationMode: 'reference-to-video', referenceImageUrls: ['first'] }]) {
+    for (const patch of [{}, { videoResolution: '1080p' }, { videoResolution: '4k', hdr: 'true' },
+      { videoResolution: '4k', model: 'seedance-2-6' }]) {
+      const response = await route.post({ ...base, ...mode, ...patch });
+      assert.equal(response.status, 400);
+      assert.match((await response.json()).error, /HDR/);
+    }
+  }
+  assert.equal(route.submitted.length, 0);
+  assert.equal(route.rows.length, 0);
 });
 
 test('Happy Wan Prime validates prompt, frames, audio and duration before submitting', async () => {

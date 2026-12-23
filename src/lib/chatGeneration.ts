@@ -9,10 +9,10 @@ export function normalizeChatSettings(mode: ChatMode, settings: ChatSettings): C
   if (mode === 'video') {
     // Keep the full-quality resolution when toggling drafts; the effective value is 480p.
     const video = getVideoGenerationSettings({ ...settings, model: model.id, draftMode: false });
-    return { ...settings, model: model.id, aspectRatio: video.aspectRatio, duration: video.duration,
+    return { ...settings, model: model.id, aspectRatio: video.aspectRatio, duration: video.duration, hdr: video.hdr,
       videoResolution: video.resolution, draftMode: model.id === 'seedance-2-5' && settings.draftMode === true };
   }
-  return { ...settings, model: model.id, draftMode: false,
+  return { ...settings, model: model.id, draftMode: false, hdr: false,
     outputFormat: normalizeImageFormat(model.id, settings.outputFormat),
     aspectRatio: model.supportedAspectRatios.includes(settings.aspectRatio) ? settings.aspectRatio : model.supportedAspectRatios[0],
     resolution: model.supportedResolutions.includes(settings.resolution) ? settings.resolution : model.supportedResolutions[0] ?? '1K',
@@ -37,6 +37,7 @@ export function buildChatGenerationRequest(
   }
   const video = getVideoGenerationSettings({ ...normalized, startFrameUrl: referenceImages[0], endFrameUrl: referenceImages[1] });
   return { ...common, duration: video.duration, videoResolution: video.resolution,
+    ...(video.hdr ? { hdr: true } : {}),
     draft: video.draftMode, generateAudio: video.supportsAudio ? normalized.generateAudio ?? true : undefined,
     startFrameUrl: referenceImages[0] || undefined,
     endFrameUrl: video.supportsEndFrame ? referenceImages[1] || undefined : undefined };

@@ -60,8 +60,19 @@ export const HAPPY_WAN_PROMPT_LIMIT = 25_000;
 export const HAPPY_WAN_PRIME_PRICING = {
   kind: 'video-seconds-rates',
   resolutionRatesUsd: { '480p': 0.068, '720p': 0.14, '1080p': 0.28, '4k': 0.51 },
+  hdrResolutionRatesUsd: { '4k': 0.59 },
   inputVideoRatesUsd: { '480p': 0.0408, '720p': 0.084, '1080p': 0.168, '4k': 0.31 },
 } satisfies FalPricingRule;
+
+export function supportsVideoHdr(model: string, resolution?: string) {
+  return model === 'happy-wan-prime' && resolution === '4k';
+}
+
+export function validateVideoHdr(model: string, resolution: string, hdr: unknown) {
+  if (hdr !== undefined && typeof hdr !== 'boolean') throw new Error('HDR must be a boolean.');
+  if (hdr && !supportsVideoHdr(model, resolution)) throw new Error('HDR requires Happy Wan Prime at 4K.');
+  return hdr === true;
+}
 
 export const REFERENCE_VIDEO_MODELS: ReferenceVideoModel[] = [
   {
@@ -81,6 +92,14 @@ export const REFERENCE_VIDEO_MODELS: ReferenceVideoModel[] = [
     videoHint: 'At most 15 seconds combined; each clip must be at least 16 fps.',
   },
   {
+    ...seedance25And26References,
+    id: 'seedance-2-6', name: 'Seedance 2.6',
+    endpoint: 'bytedance/seedance-2.6/reference-to-video',
+    estimatedUnitPrice: SEEDANCE_26_PRICING.estimatedUnitPriceUsd,
+    pricing: SEEDANCE_26_PRICING,
+    resolutions: ['720p', '1080p', '4k'],
+  },
+  {
     id: 'happy-wan-prime', name: 'Happy Wan Prime',
     endpoint: 'alibaba/happy-wan/prime/reference-to-video',
     estimatedUnitPrice: HAPPY_WAN_PRIME_PRICING.resolutionRatesUsd['1080p'],
@@ -93,14 +112,6 @@ export const REFERENCE_VIDEO_MODELS: ReferenceVideoModel[] = [
     maxImages: 50, maxVideos: 10, maxReferences: 60, maxPromptLength: HAPPY_WAN_PROMPT_LIMIT,
     referenceHint: 'Refer to images as Image 1, Image 2 and videos as Video 1, Video 2.',
     videoHint: 'Each clip must be 2–45 seconds, 24–60 fps and at most 100 MB. Use up to 45 seconds of video in total.',
-  },
-  {
-    ...seedance25And26References,
-    id: 'seedance-2-6', name: 'Seedance 2.6',
-    endpoint: 'bytedance/seedance-2.6/reference-to-video',
-    estimatedUnitPrice: SEEDANCE_26_PRICING.estimatedUnitPriceUsd,
-    pricing: SEEDANCE_26_PRICING,
-    resolutions: ['720p', '1080p', '4k'],
   },
   {
     ...seedance25And26References,
@@ -330,12 +341,14 @@ export function buildReferenceVideoInput(body: Record<string, unknown>) {
   if (imageUrls.length + videoUrls.length > model.maxReferences) {
     throw new Error(`${model.name} accepts up to ${model.maxReferences} references in total.`);
   }
+  const hdr = validateVideoHdr(model.id, resolution, body.hdr);
   const compiledPrompt = compileReferenceVideoPrompt(prompt, model.id, imageUrls, videoUrls);
   if (model.maxPromptLength && compiledPrompt.length > model.maxPromptLength) {
     throw new Error(`${model.name} prompts must be at most ${model.maxPromptLength.toLocaleString('en-US')} characters.`);
   }
   const input: Record<string, unknown> = {
     ...(draft ? { draft: true } : {}),
+    ...(hdr ? { hdr: true } : {}),
     prompt: compiledPrompt,
     aspect_ratio: aspectRatio,
     resolution,

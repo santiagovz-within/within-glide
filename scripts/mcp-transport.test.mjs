@@ -107,15 +107,18 @@ test('both public clients discover and can submit the new models with the usual 
         const schema = tools.find(tool => tool.name === name).inputSchema;
         assert.ok(schema.properties.model.enum.includes(model));
         if (model === 'happy-wan-prime') {
+          assert.equal(schema.properties.hdr.type, 'boolean');
           assert.equal(schema.properties.duration_seconds.maximum, 45);
           assert.equal(schema.properties.prompt.maxLength, 25_000);
           assert.equal(schema.properties.reference_images.maxItems, 50);
         }
         const args = { model, operation: 'generate', prompt: 'A product on a table',
+          ...(model === 'happy-wan-prime' ? { video_resolution: '4k', hdr: true } : {}),
           request_id: '11111111-1111-4111-8111-111111111111', flow_id: '22222222-2222-4222-8222-222222222222' };
         const { message } = await rpc(client, 'tools/call', { name, arguments: args });
         assert.equal(message.result.structuredContent.status, 'pending');
         assert.equal(calls.at(-1).input.model, model);
+        if (model === 'happy-wan-prime') assert.equal(calls.at(-1).input.hdr, true);
         if (name === 'process_video') assert.equal(calls.at(-1).input.duration_seconds, model === 'veo-3-1' ? 8 : 5);
       }
     } finally { await client.close(); }

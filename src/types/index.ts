@@ -279,6 +279,7 @@ export interface NarrationNodeData extends Record<string, unknown> {
 
 export interface VideoGenerationMetadata {
   generationId: string;
+  hdr?: boolean;
   endpoint?: string;
   resolution?: string;
   seed?: number;
@@ -299,6 +300,7 @@ export interface VideoGenNodeData extends Record<string, unknown> {
   imageAspectRatio?: string;
   duration?: number;
   generateAudio?: boolean;
+  hdr?: boolean;
   draftMode?: boolean;
   videoResolution?: '480p' | '720p' | '1080p' | '4k' | '480P' | '768P' | '1080P' | '2K';
   /** @deprecated Read only as a fallback for videos saved before videoResolution was introduced. */
@@ -570,6 +572,7 @@ export interface GenerateVideoRequest {
   duration?: number;
   videoResolution?: VideoGenNodeData['videoResolution'];
   generateAudio?: boolean;
+  hdr?: boolean;
   promptTags?: PromptTag[];
   startFrameUrl?: string;
   endFrameUrl?: string;
@@ -666,6 +669,7 @@ export interface ChatSettings {
   duration: number;
   videoResolution?: VideoGenNodeData['videoResolution'];
   generateAudio?: boolean;
+  hdr?: boolean;
   draftMode?: boolean;
 }
 

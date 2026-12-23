@@ -213,6 +213,12 @@ ratio automatically. Both `generate` and `reference` support whole seconds from
 2 to 45 and default to 5 seconds at 1080p with audio enabled. Set `generate_audio`
 to false for silent video. Input clips add to the cost of the output.
 
+For HDR output with Happy Wan Prime, set `video_resolution` to `4k` and `hdr`
+to `true` in `process_video`. This works with text, frames and references.
+When saving a `videoGenNode` or `referenceVideoNode`, use `videoResolution`
+set to `4k` and `hdr` set to `true`. HDR is off by default and costs more
+than standard 4K.
+
 Both Wan models and MiniMax H3 Max default to `adaptive` in `reference` mode.
 Wan 3 Prime offers 4, 5, 8, 10, 12, 15, 20, 25 or 30 seconds in this mode. MiniMax
 H3 Max accepts any whole number of seconds from 5 to 15. Its reference
