@@ -2,7 +2,7 @@ import type { ModelConfig, PromptReferenceStyle } from '@/types';
 import { LEGACY_SEEDANCE_DRAFT_COMPLETE_ENDPOINT, SEEDANCE_DRAFT_COMPLETE_ENDPOINT } from '@/lib/seedanceDraft';
 import type { FalPricingRule } from '@/lib/falPricing';
 import { DEFAULT_PROMPT_REFERENCE } from '@/lib/promptTags';
-import { REFERENCE_VIDEO_MODELS } from './referenceVideo';
+import { REFERENCE_VIDEO_MODELS, SEEDANCE_26_PRICING } from './referenceVideo';
 import { LAYERIZE_ENDPOINT, LEGACY_LAYERIZE_ENDPOINT } from '@/lib/layerize';
 import { NANO_BANANA_SVG_ENDPOINT } from '@/lib/imageOutputFormats';
 
@@ -221,6 +221,12 @@ export const FAL_MODELS = {
       resolutionRatesUsd: { '720p': 0.20, '1080p': 0.20, '4k': 0.40 },
       audioResolutionRatesUsd: { '720p': 0.40, '1080p': 0.40, '4k': 0.60 },
     },
+    type: 'video' as const,
+  },
+  'seedance-2-6': {
+    endpoint: 'bytedance/seedance-2.6/text-to-video',
+    imageToVideoEndpoint: 'bytedance/seedance-2.6/image-to-video',
+    pricing: SEEDANCE_26_PRICING,
     type: 'video' as const,
   },
   'seedance-2-6-flash': {
@@ -700,6 +706,18 @@ export const MODELS: Record<string, ModelConfig> = {
     supportsNegativePrompt: true,
     estimatedTimeSeconds: 120,
   },
+  'seedance-2-6': {
+    id: 'seedance-2-6',
+    name: 'Seedance 2.6',
+    provider: 'fal',
+    type: 'video',
+    supportedAspectRatios: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+    supportedResolutions: ['720p', '1080p', '4k'],
+    maxBatchSize: 1,
+    supportsImageInput: true,
+    supportsNegativePrompt: false,
+    estimatedTimeSeconds: 90,
+  },
   'seedance-2-6-flash': {
     id: 'seedance-2-6-flash',
     name: 'Seedance 2.6 Flash',
@@ -815,6 +833,7 @@ export const IMAGE_MODELS = [
 ];
 export const VIDEO_MODELS = [
   MODELS['wan-3-prime'],
+  MODELS['seedance-2-6'],
   MODELS['seedance-2-5'],
   MODELS['seedance-2'],
   MODELS['seedance-2-6-flash'],
@@ -826,6 +845,10 @@ export const VIDEO_MODELS = [
 ];
 export const CHAT_VIDEO_MODELS = VIDEO_MODELS;
 export const UPSCALE_MODELS = Object.values(MODELS).filter(m => m.type === 'upscale');
+
+export function isSeedance26(model: string) {
+  return model === 'seedance-2-6' || model === 'seedance-2-6-flash';
+}
 
 /** Shared by canvas and Image & Video so both honor the registered provider. */
 export function getGenerationEndpoint(modelId: string): string {

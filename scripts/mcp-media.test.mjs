@@ -455,6 +455,26 @@ test('Flash keeps the frame pair and audio choice when a job completes and retri
   assert.equal(h.calls.submissions, 1);
 });
 
+test('Seedance 2.6 reference jobs retain 4K settings and durable inputs in history and on the canvas', async t => {
+  const h = harness();
+  t.mock.method(globalThis, 'fetch', h.fetch);
+  const image = upload(h), clip = upload(h, 'video');
+  const request = { ...input(), operation: 'reference', model: 'seedance-2-6', prompt: 'Animate @Image1 like @Video1',
+    reference_images: [image], reference_videos: [clip], duration_seconds: 17, aspect_ratio: '3:4', video_resolution: '4k', generate_audio: false };
+  const job = await h.api.processMcpVideo(h.actor, request);
+  assert.equal((await h.api.getMcpJob(h.actor, { job_id: job.job_id })).attachment, 'attached');
+  const row = h.db.generations[0];
+  assert.equal(row.parameters.generationMode, 'reference-to-video');
+  assert.deepEqual([row.parameters.duration, row.parameters.resolution, row.parameters.aspectRatio, row.parameters.generateAudio], [17, '4k', '3:4', false]);
+  assert.deepEqual(row.reference_image_urls, [h.state.uploads[image.upload_id].ref]);
+  assert.deepEqual(row.parameters.referenceVideoUrls, [h.state.uploads[clip.upload_id].ref]);
+  const { data } = h.db.flows[0].flow_data.nodes.find(n => n.id === job.node_id);
+  assert.deepEqual([data.model, data.referenceDuration, data.videoResolution, data.generateAudio], ['seedance-2-6', 17, '4k', false]);
+  assert.doesNotMatch(JSON.stringify(h.db), /storage\.example/);
+  assert.equal((await h.api.processMcpVideo(h.actor, request)).job_id, job.job_id);
+  assert.equal(h.calls.submissions, 1);
+});
+
 test('Veo text and reference video jobs keep numeric history and complete without a start node', async t => {
   const h = harness();
   t.mock.method(globalThis, 'fetch', h.fetch);

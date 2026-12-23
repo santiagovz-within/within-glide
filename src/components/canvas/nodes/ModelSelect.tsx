@@ -72,6 +72,7 @@ const MODEL_SUBTITLES: Record<string, string> = {
   'flux-2-pro': 'DRAFT QUALITY',
   'seedance-2': 'THE BEST VIDEO MODEL',
   'seedance-2-5': 'NEW BEST VIDEO MODEL (UP TO 4K)',
+  'seedance-2-6': 'VIDEO WITH AUDIO · 4–30s · UP TO 4K',
   'seedance-2-6-flash': 'FAST VIDEO WITH AUDIO · 4–30s · UP TO 1080p',
   'veo-3-1': 'GOOGLE VIDEO WITH AUDIO (UP TO 4K)',
   'minimax-h3-max': 'ULTRA FAST (VIDEOS IN AS LITTLE AS 3s)',
@@ -142,6 +143,7 @@ function ModelIcon({
       return <Alibaba.Color size={size} />;
     case 'seedance-2':
     case 'seedance-2-5':
+    case 'seedance-2-6':
     case 'seedance-2-6-flash':
     case 'seedance-2-mini':
       return <ByteDance.Color size={size} />;

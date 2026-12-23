@@ -279,6 +279,24 @@ test('Genjutsu prevents incompatible references, stale styles and disconnected s
   }
 });
 
+test('Seedance 2.6 reference node submits a 4K clip with both media types and ignores stale draft settings', async () => {
+  const node = renderNode('ReferenceVideoNode', { model: 'seedance-2-6', withVideo: true,
+    settings: { referenceDuration: 23, videoResolution: '4k', generateAudio: false, draftMode: true } });
+  assert.equal(node.elements.some(el => el.type === 'SeedanceDraftToggle'), false);
+  assert.deepEqual(node.elements.find(el => el.props?.label === 'Resolution').props.options, ['720p', '1080p', '4k']);
+  assert.equal(node.elements.find(el => el.props?.label === 'Seconds to generate').props.value, '23s');
+  const generate = node.elements.find(el => el.type === 'button' && textContent(el).startsWith('Generate'));
+  assert.equal(generate.props.disabled, false);
+  generate.props.onClick();
+  const route = routeHarness();
+  assert.equal((await route.post(node.requests[0].payload)).status, 200);
+  assert.equal(route.submitted[0].endpoint, 'bytedance/seedance-2.6/reference-to-video');
+  assert.deepEqual(route.submitted[0].input, {
+    task: 'reference', prompt: base.prompt, aspect_ratio: '16:9', duration: '23', resolution: '4k',
+    image_urls: [images[0]], video_urls: ['https://example.com/clip.mp4'], generate_audio: false,
+  });
+});
+
 test('Veo reference controls lock 8s, hide the video input, and keep old video connections removable', () => {
   const node = renderNode('ReferenceVideoNode');
   const duration = node.elements.find(el => el.props?.label === 'Seconds to generate');
@@ -322,8 +340,10 @@ test('saved video nodes with unavailable models require a new selection before a
   }
 });
 
-test('Seedance 2.6 Flash canvas node submits both frames and clears incompatible draft and resolution settings', async () => {
-  const model = 'seedance-2-6-flash';
+for (const [model, endpoint, resolution] of [
+  ['seedance-2-6', 'bytedance/seedance-2.6/image-to-video', '4k'],
+  ['seedance-2-6-flash', 'bytedance/seedance-2.6/flash/image-to-video', '720p'],
+]) test(`${model} canvas node submits both frames and clears incompatible settings`, async () => {
   const node = renderNode('VideoGenNode', { model, withEndFrame: true,
     settings: { draftMode: true, videoResolution: '4k', duration: 23, generateAudio: false } });
   assert.equal(node.elements.some(el => el.type === 'SeedanceDraftToggle'), false);
@@ -332,7 +352,10 @@ test('Seedance 2.6 Flash canvas node submits both frames and clears incompatible
   node.elements.find(el => el.type === 'button' && textContent(el).startsWith('Generate')).props.onClick();
   const route = routeHarness();
   assert.equal((await route.post(node.requests[0].payload)).status, 200);
-  assert.equal(route.submitted[0].endpoint, 'bytedance/seedance-2.6/flash/image-to-video');
+  assert.equal(route.submitted[0].endpoint, endpoint);
+  assert.equal(route.rows[0].parameters.aspectRatio, 'auto');
+  assert.equal(route.rows[0].parameters.generateAudio, false);
+  assert.equal(route.rows[0].parameters.resolution, resolution);
   assert.deepEqual(route.submitted[0].input, { prompt: base.prompt, image_url: images[0], end_image_url: images[1],
-    resolution: '720p', duration: '23', generate_audio: false });
+    resolution, duration: '23', generate_audio: false });
 });

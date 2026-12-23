@@ -11,6 +11,7 @@ const { buildMcpNode, editableNodeSettings } = load('flowSchema');
 const base = { request_id: randomUUID(), flow_id: randomUUID(), operation: 'generate', prompt: 'Orbit the product' };
 const kling = { ...base, model: 'kling-4' };
 const veo = { ...base, model: 'veo-3-1' };
+const seedance26 = { ...base, model: 'seedance-2-6' };
 const image = () => ({ upload_id: randomUUID() });
 const clip = () => ({ source: { flow_id: base.flow_id, node_id: 'clip', media_type: 'video' } });
 
@@ -22,6 +23,49 @@ function checkCanvas(job) {
   assert.equal(rebuilt.data.videoResolution, job.input.resolution);
   assert.equal(rebuilt.data.duration ?? rebuilt.data.referenceDuration, Number.parseInt(job.input.duration, 10));
 }
+
+test('Seedance 2.6 offers 4K text, start and end frames, and ordered references through distinct endpoints', () => {
+  const generate = MCP_RUN_MODELS.video.find(m => m.id === seedance26.model);
+  const reference = MCP_RUN_MODELS.reference_video.find(m => m.id === seedance26.model);
+  assert.equal(generate.name, 'Seedance 2.6');
+  assert.deepEqual(generate.start_frame_aspect_ratios, ['auto']);
+  for (const mode of [generate, reference]) {
+    assert.deepEqual(mode.duration_seconds, Array.from({ length: 27 }, (_, i) => i + 4));
+    assert.deepEqual(mode.resolutions, ['720p', '1080p', '4k']);
+    assert.equal(mode.supports_audio && mode.default_audio, true);
+  }
+  assert.deepEqual(build(video.parse(seedance26)).input, {
+    prompt: base.prompt, aspect_ratio: '16:9', duration: '5', resolution: '720p', generate_audio: true,
+  });
+  const request = { ...seedance26, video_resolution: '4k' };
+  const text = build(video.parse({ ...request, aspect_ratio: '21:9', duration_seconds: 4 }));
+  assert.equal(text.endpoint, 'bytedance/seedance-2.6/text-to-video');
+  assert.deepEqual(text.input, { prompt: base.prompt, aspect_ratio: '21:9', duration: '4', resolution: '4k', generate_audio: true });
+  checkCanvas(text);
+  const frames = video.parse({ ...request, ...image(), end_frame: image(), prompt: undefined, duration_seconds: 30, generate_audio: false });
+  assert.equal(frames.aspect_ratio, 'auto');
+  assert.throws(() => build(frames), /source/);
+  assert.throws(() => build(frames, 'signed-start'), /both start and end/);
+  const motion = build(frames, 'signed-start', [], [], 'signed-end');
+  assert.equal(motion.endpoint, 'bytedance/seedance-2.6/image-to-video');
+  assert.deepEqual(motion.input, {
+    prompt: '', image_url: 'signed-start', end_image_url: 'signed-end', duration: '30', resolution: '4k', generate_audio: false,
+  });
+  checkCanvas(motion);
+  const refs = { ...request, operation: 'reference', reference_images: [image(), image()], reference_videos: [clip()] };
+  const mixed = build(video.parse({ ...refs, prompt: '@image2 follows @Video1 in @Image1', duration_seconds: 17, aspect_ratio: '9:16' }),
+    undefined, ['signed-first', 'signed-second'], ['signed-clip']);
+  assert.equal(mixed.endpoint, 'bytedance/seedance-2.6/reference-to-video');
+  assert.deepEqual(mixed.input, {
+    prompt: '@Image2 follows @Video1 in @Image1', task: 'reference', image_urls: ['signed-first', 'signed-second'], video_urls: ['signed-clip'],
+    duration: '17', resolution: '4k', aspect_ratio: '9:16', generate_audio: true,
+  });
+  checkCanvas(mixed);
+  for (const invalid of [
+    { ...request, prompt: undefined }, { ...request, end_frame: image() }, { ...request, duration_seconds: 3 }, { ...request, video_resolution: '480p' },
+    { ...refs, ...image() }, { ...refs, end_frame: image() }, { ...refs, duration_seconds: 31 }, { ...refs, video_resolution: '480p' },
+  ]) assert.equal(video.safeParse(invalid).success, false);
+});
 
 test('Kling 4 uses separate text and start-frame payloads and preserves optional end frames', () => {
   const text = build(video.parse(kling));
@@ -99,7 +143,7 @@ test('reference jobs compile ordered image and video tags for each provider', ()
 });
 
 test('discovery and validation agree on model-specific reference limits, settings and source requirements', () => {
-  for (const [request, images, videos] of [[kling, 10, 5], [veo, 3, 0]]) {
+  for (const [request, images, videos] of [[kling, 10, 5], [veo, 3, 0], [seedance26, 30, 10]]) {
     assert.ok(MCP_RUN_MODELS.video.some(model => model.id === request.model));
     const ref = MCP_RUN_MODELS.reference_video.find(model => model.id === request.model);
     assert.equal(ref.max_images, images);

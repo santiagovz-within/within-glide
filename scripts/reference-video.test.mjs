@@ -29,6 +29,7 @@ const config = load('src/lib/api/referenceVideo.ts');
 const { buildReferenceVideoInput: build, REFERENCE_VIDEO_MODELS: models } = config;
 const expected = [
   ['kling-4', 'kling/v4/reference-to-video', 'image_urls', 'video_urls', null],
+  ['seedance-2-6', 'bytedance/seedance-2.6/reference-to-video', 'image_urls', 'video_urls', 'generate_audio'],
   ['seedance-2-5', 'bytedance/seedance-2.5/us/reference-to-video', 'image_urls', 'video_urls', 'generate_audio'],
   ['seedance-2', 'bytedance/seedance-2.0/us/reference-to-video', 'image_urls', 'video_urls', 'generate_audio'],
   ['minimax-h3-max', 'minimax/h3-max/reference-to-video', 'reference_image_urls', 'reference_video_urls', null],
@@ -55,7 +56,7 @@ for (const [id, endpoint, imageField, videoField, audioField] of expected) {
       assert.equal(key in result.input, false);
     }
     if (id === 'minimax-h3-max') assert.equal(result.input.prompt_expansion_mode, 'balanced');
-    if (id === 'seedance-2-5') assert.equal(result.input.task, 'reference');
+    if (id === 'seedance-2-5' || id === 'seedance-2-6') assert.equal(result.input.task, 'reference');
   });
   test(`${id}: settings boundaries, counts, incomplete references, image-only and video-only`, () => {
     const model = models.find(m => m.id === id);
@@ -80,6 +81,26 @@ for (const [id, endpoint, imageField, videoField, audioField] of expected) {
     assert.doesNotThrow(() => build(request(id, { referenceVideoUrls: [] })));
   });
 }
+test('Seedance 2.6 reference video offers 4K above 2.5 and excludes draft mode and 480p', () => {
+  const options = config.REFERENCE_VIDEO_OPTIONS;
+  const model = options[options.findIndex(option => option.id === 'seedance-2-5') - 1];
+  assert.equal(model.id, 'seedance-2-6');
+  assert.equal(model.name, 'Seedance 2.6');
+  assert.deepEqual(model.resolutions, ['720p', '1080p', '4k']);
+  assert.equal(model.maxImages, 30);
+  assert.equal(model.maxVideos, 10);
+  assert.equal(model.defaultDuration, 5);
+  assert.deepEqual(config.referenceDurationOptions(model), ['auto', ...Array.from({ length: 27 }, (_, i) => i + 4)]);
+  assert.equal(build(request(model.id, { referenceDuration: 'auto' })).input.duration, 'auto');
+  const { input } = build(request(model.id, { referenceDuration: 30, videoResolution: '4k' }));
+  assert.equal(input.duration, '30');
+  assert.equal(input.resolution, '4k');
+  assert.equal(input.aspect_ratio, 'auto');
+  assert.equal(input.generate_audio, true);
+  assert.throws(() => build(request(model.id, { videoResolution: '480p' })), /resolution/);
+  assert.throws(() => build(request(model.id, { draft: true })), /draft/i);
+});
+
 test('Curated duration menus expose only the requested times and reject Auto', () => {
   const full = [4, 5, 8, 10, 12, 15, 20, 25, 30];
   for (const id of ['seedance-2-5', 'wan-3-prime', 'seedance-2']) {
@@ -231,6 +252,7 @@ test('Tags remain tied to the same media after earlier references are removed or
 
 for (const [model, expectedPrompt] of [
   ['kling-4', 'Use @Image2 with @Video1 and @Image1.'],
+  ['seedance-2-6', 'Use @Image2 with @Video1 and @Image1.'],
   ['seedance-2-5', 'Use @Image2 with @Video1 and @Image1.'],
   ['seedance-2', 'Use @Image2 with @Video1 and @Image1.'],
   ['minimax-h3-max', 'Use Image 2 with Video 1 and Image 1.'],
@@ -270,7 +292,7 @@ const pricingModels = load('src/lib/api/models.ts', {
 });
 const basePrices = {
   'kling-4': 0.235,
-  'seedance-2-5': 0.0214, 'seedance-2': 0.014,
+  'seedance-2-6': 0.0234, 'seedance-2-5': 0.0214, 'seedance-2': 0.014,
   'minimax-h3-max': 0.08, 'wan-3-prime': 0.28,
 };
 function estimate(modelId, changes = {}) {
@@ -307,6 +329,28 @@ test('Seedance bills combined input/output seconds with the reference video disc
   assert.ok(estimate('seedance-2', { resolution: '480p' }) < estimate('seedance-2'));
   assert.ok(estimate('seedance-2', { resolution: '4k' }) > estimate('seedance-2', { resolution: '1080p' }));
   assert.equal(estimate('seedance-2', { generateAudio: false }), estimate('seedance-2', { generateAudio: true }));
+});
+
+test('Seedance 2.6 estimates all three endpoints and applies the video reference discount to both durations', () => {
+  for (const [resolution, width, height, rate, videoRate] of [
+    ['720p', 1280, 720, 0.0234, 0.0140],
+    ['1080p', 1920, 1080, 0.0256, 0.0154],
+    ['4k', 3840, 2160, 0.0104, 0.0064],
+  ]) {
+    const unitsPerSecond = width * height * 24 / 1024 / 1000;
+    for (const mode of ['text', 'image', 'reference']) {
+      const endpoint = `bytedance/seedance-2.6/${mode}-to-video`;
+      const rule = pricingModels.getFalPricingRule(endpoint);
+      const input = { endpoint, resolution, aspectRatio: '16:9', duration: 5 };
+      const cost = estimateFalCost(config.getReferenceVideoEstimatePrice(endpoint), rule, input);
+      assert.ok(Math.abs(cost - unitsPerSecond * 5 * rate) < 1e-10, endpoint);
+      const live = { endpointId: endpoint, currency: 'USD', unit: '1000 tokens', unitPrice: 0.0234 * 2 };
+      assert.equal(estimateFalCost(live, rule, input), cost * 2);
+    }
+    const cost = estimate('seedance-2-6', { resolution, duration: 5,
+      referenceVideos: [{ width: 1280, height: 720, duration: 8 }] });
+    assert.ok(Math.abs(cost - unitsPerSecond * 13 * videoRate) < 1e-10);
+  }
 });
 
 test('Seedance 2.5 estimates 4K using published rates for all three endpoints', () => {
@@ -452,7 +496,7 @@ test('Pricing metadata resolves saved GCS references before loading image/video 
 
 test('Reference metadata failures never display an incomplete total; per-second models need no metadata', () => {
   for (const referenceVideos of [[null], [{ width: 1, height: 1 }], [{ width: 1, height: 1, duration: NaN }]]) {
-    for (const model of ['kling-4', 'seedance-2', 'seedance-2-5', 'minimax-h3-max']) {
+    for (const model of ['kling-4', 'seedance-2', 'seedance-2-5', 'seedance-2-6', 'minimax-h3-max']) {
       assert.equal(estimate(model, { referenceVideos }), null);
     }
   }

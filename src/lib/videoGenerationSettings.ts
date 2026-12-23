@@ -1,16 +1,18 @@
-import { FAL_MODELS, VIDEO_MODELS } from '@/lib/api/models';
+import { FAL_MODELS, isSeedance26, VIDEO_MODELS } from '@/lib/api/models';
 import type { VideoGenNodeData } from '@/types';
 
 type VideoResolution = NonNullable<VideoGenNodeData['videoResolution']>;
 const LOCKED_RESOLUTIONS: Partial<Record<string, VideoResolution>> = {
   'seedance-2-mini': '720p',
 };
+const SEEDANCE_26_DURATIONS = Array.from({ length: 27 }, (_, index) => index + 4);
 const DURATIONS: Record<string, number[]> = {
   'veo-3-1': [4, 6, 8],
   'kling-4': Array.from({ length: 28 }, (_, index) => index + 3),
   'seedance-2': [4, 5, 8, 10, 15],
   'seedance-2-5': [4, 5, 8, 10, 15, 20, 25, 30],
-  'seedance-2-6-flash': Array.from({ length: 27 }, (_, index) => index + 4),
+  'seedance-2-6': SEEDANCE_26_DURATIONS,
+  'seedance-2-6-flash': SEEDANCE_26_DURATIONS,
   'seedance-2-mini': [4, 5, 8, 10],
   'flux-3': [5, 8, 10, 15, 20],
   'minimax-h3': [5, 8, 10, 15],
@@ -32,7 +34,7 @@ export function getVideoGenerationSettings(data: Partial<VideoGenNodeData>) {
   const requestedDuration = data.duration ?? (model.id === 'veo-3-1' ? 8 : 5);
   const fal = FAL_MODELS[model.id as keyof typeof FAL_MODELS];
   const followsInputAspect = !!data.startFrameUrl
-    && ['kling-4', 'minimax-h3', 'minimax-h3-max', 'wan-3-prime', 'seedance-2-6-flash'].includes(model.id);
+    && (isSeedance26(model.id) || ['kling-4', 'minimax-h3', 'minimax-h3-max', 'wan-3-prime'].includes(model.id));
   return {
     model, isSeedance, draftMode, lockedResolution, resolutions, durations, resolution,
     duration: durations.includes(requestedDuration) ? requestedDuration : defaultDuration,

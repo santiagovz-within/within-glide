@@ -445,7 +445,7 @@ for (const terminal of ['completed', 'failed']) {
 }
 
 test('canvas and chat offer the same video choices with Flash between Seedance 2.0 and Veo', () => {
-  const order = ['wan-3-prime', 'seedance-2-5', 'seedance-2', 'seedance-2-6-flash', 'veo-3-1',
+  const order = ['wan-3-prime', 'seedance-2-6', 'seedance-2-5', 'seedance-2', 'seedance-2-6-flash', 'veo-3-1',
     'kling-4', 'minimax-h3-max', 'flux-3', 'minimax-h3'];
   for (const menu of [models.VIDEO_MODELS, models.CHAT_VIDEO_MODELS]) {
     assert.deepEqual(menu.map(model => model.id), order);
@@ -468,12 +468,15 @@ test('Seedance 2.0 and 2.5 keep US routing, Flash uses its own endpoints and Min
   assert.equal(chat.normalizeChatSettings('video', { ...defaults, model: 'seedance-2-mini' }).model, 'seedance-2');
 });
 
-test('Flash uses the start frame ratio, optional end frame and audio, with no 2.5 draft settings', async () => {
-  const model = 'seedance-2-6-flash';
-  const settings = { ...defaults, model, duration: 30, draftMode: true, aspectRatio: '9:16', videoResolution: '1080p' };
+for (const [model, path, resolutions, priceAt30s] of [
+  ['seedance-2-6', 'bytedance/seedance-2.6', ['720p', '1080p', '4k'], 60.6528],
+  ['seedance-2-6-flash', 'bytedance/seedance-2.6/flash', ['720p', '1080p'], 12.2472],
+]) test(`${model} uses the start frame ratio, optional end frame and audio, with no 2.5 draft settings`, async () => {
+  const videoResolution = resolutions.at(-1);
+  const settings = { ...defaults, model, duration: 30, draftMode: true, aspectRatio: '9:16', videoResolution };
   const options = videoTools.getVideoGenerationSettings(settings);
   assert.deepEqual(options.durations, Array.from({ length: 27 }, (_, i) => i + 4));
-  assert.deepEqual(options.resolutions, ['720p', '1080p']);
+  assert.deepEqual(options.resolutions, resolutions);
   const route = routeHarness();
   for (const references of [[], ['start.png', 'end.png']]) {
     const c = composer(model, { draftMode: true, references, cost: 12 });
@@ -485,16 +488,16 @@ test('Flash uses the start frame ratio, optional end frame and audio, with no 2.
     const body = chat.buildChatGenerationRequest('video', settings, 'A scene', references, 'session');
     assert.equal(body.draft, false);
     assert.equal((await route.post(body)).status, 200);
-    const endpoint = `bytedance/seedance-2.6/flash/${references.length ? 'image' : 'text'}-to-video`;
+    const endpoint = `${path}/${references.length ? 'image' : 'text'}-to-video`;
     assert.equal(route.submitted.at(-1).endpoint, endpoint);
     assert.deepEqual(route.submitted.at(-1).input, {
-      prompt: 'A scene', duration: '30', resolution: '1080p', generate_audio: true,
+      prompt: 'A scene', duration: '30', resolution: videoResolution, generate_audio: true,
       ...(references.length ? { image_url: 'start.png', end_image_url: 'end.png' } : { aspect_ratio: '9:16' }),
     });
     assert.equal(route.rows.at(-1).parameters.aspectRatio, references.length ? 'auto' : '9:16');
     const price = estimateFalCost(undefined, models.getFalPricingRule(endpoint),
-      { endpoint, duration: 30, resolution: '1080p', aspectRatio: '9:16' });
-    assert.ok(Math.abs(price - 12.2472) < 1e-6);
+      { endpoint, duration: 30, resolution: videoResolution, aspectRatio: '9:16' });
+    assert.ok(Math.abs(price - priceAt30s) < 1e-6);
   }
 });
 
@@ -534,11 +537,13 @@ test('Muse offers ordered edits, multiple formats and valid 16-pixel sizes in bo
   assert.equal(route.submitted.at(-1).input.output_format, 'png');
 });
 
-test('invalid Flash and Muse settings never reach the paid queue', async () => {
+test('invalid Seedance 2.6, Flash and Muse settings never reach the paid queue', async () => {
+  const invalidSeedance = [{ duration: 3 }, { duration: 31 }, { duration: 5.5 }, { draft: true }, { videoResolution: '480p' },
+    { aspectRatio: '5:4' }, { endFrameUrl: 'end.png' }, { startFrameUrl: ' ' }, { generateAudio: 'false' }, { prompt: 42 }, { prompt: '' }];
   const route = routeHarness();
   for (const [model, invalid] of [
-    ['seedance-2-6-flash', [{ duration: 3 }, { duration: 31 }, { duration: 5.5 }, { draft: true }, { videoResolution: '4k' },
-      { aspectRatio: '5:4' }, { endFrameUrl: 'end.png' }, { startFrameUrl: ' ' }, { generateAudio: 'false' }, { prompt: 42 }, { prompt: '' }]],
+    ['seedance-2-6', invalidSeedance],
+    ['seedance-2-6-flash', [...invalidSeedance, { videoResolution: '4k' }]],
     ['muse-image-2-0', [{ resolution: '4K' }, { aspectRatio: '8:1' }, { outputFormat: 'gif' }, { prompt: ' ' },
       { referenceImageUrls: Array(11).fill('ref.png') }, { referenceImageUrls: [''] }]],
   ]) for (const changes of invalid) {

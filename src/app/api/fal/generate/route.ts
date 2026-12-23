@@ -6,7 +6,7 @@ import { createClient } from '@/lib/supabase/server';
 import { registerGenerationAttempt, type GenerationAttemptInput } from '@/lib/generationAttempt';
 import { fal } from '@fal-ai/client';
 import { buildReferenceVideoInput } from '@/lib/api/referenceVideo';
-import { FAL_MODELS, MODELS } from '@/lib/api/models';
+import { FAL_MODELS, isSeedance26, MODELS } from '@/lib/api/models';
 import { getFalStorageHeaders } from '@/lib/falStorage';
 import { describeFalError } from '@/lib/falErrors';
 import { getCustomImageSize, getTieredImageSize, type FalPricingRule } from '@/lib/falPricing';
@@ -131,9 +131,9 @@ export async function POST(request: NextRequest) {
       const { startFrameUrl, endFrameUrl, generateAudio } = body;
       const hasImage = !!startFrameUrl;
       const isSeedance25 = model === 'seedance-2-5';
-      const isSeedanceFlash = model === 'seedance-2-6-flash';
+      const seedance26 = isSeedance26(model);
       const isSeedanceMini = model === 'seedance-2-mini';
-      const isSeedance = model === 'seedance-2' || isSeedance25 || isSeedanceMini || isSeedanceFlash;
+      const isSeedance = model === 'seedance-2' || isSeedance25 || isSeedanceMini || seedance26;
       const isKling4 = model === 'kling-4';
       const isFlux3 = model === 'flux-3';
       const isMinimaxH3Max = model === 'minimax-h3-max';
@@ -150,19 +150,19 @@ export async function POST(request: NextRequest) {
         ? '720p'
         : requestedVideoResolution;
       const requestedDuration = body.duration ?? (isVeo31 ? 8 : 5);
-      const duration = isSeedance && !isSeedanceFlash
+      const duration = isSeedance && !seedance26
         ? Math.min(isSeedance25 ? 30 : 15, requestedDuration < 4 ? 5 : requestedDuration)
         : requestedDuration;
 
-      if (isSeedanceFlash) {
+      if (seedance26) {
         if ([startFrameUrl, endFrameUrl].some(url => url !== undefined && (typeof url !== 'string' || !url.trim()))) {
           return NextResponse.json({ error: 'Provide valid frame URLs.' }, { status: 400 });
         }
         if (!Number.isInteger(duration) || duration < 4 || duration > 30) {
-          return NextResponse.json({ error: 'Seedance 2.6 Flash duration must be an integer from 4 to 30 seconds.' }, { status: 400 });
+          return NextResponse.json({ error: `${MODELS[model].name} duration must be an integer from 4 to 30 seconds.` }, { status: 400 });
         }
         if (!hasImage && !MODELS[model].supportedAspectRatios.includes(aspectRatio)) {
-          return NextResponse.json({ error: 'Unsupported Seedance 2.6 Flash aspect ratio.' }, { status: 400 });
+          return NextResponse.json({ error: `Unsupported ${MODELS[model].name} aspect ratio.` }, { status: 400 });
         }
         if ((prompt !== undefined && typeof prompt !== 'string') || (!hasImage && !prompt?.trim())) {
           return NextResponse.json({ error: 'Enter a prompt.' }, { status: 400 });
@@ -238,21 +238,10 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      const allowedResolutions = isFlux3 || isWan || isKling4 || isSeedanceFlash
-        ? ['720p', '1080p']
-        : isMinimaxH3Max
-          ? ['480P', '768P']
-        : isMinimaxH3
-          ? ['768P', '2K']
-          : isVeo31
-            ? ['720p', '1080p', '4k']
-          : isSeedance25
-            ? ['480p', '720p', '1080p', '4k']
-            : isSeedanceMini
-              ? ['720p']
-            : isSeedance
-              ? ['720p', '1080p', '4k']
-              : ['720p'];
+      // Seedance 2.5 also accepts the draft resolution, which isn't a full-quality menu choice.
+      const allowedResolutions = isSeedance25
+        ? ['480p', ...MODELS[model].supportedResolutions]
+        : MODELS[model].supportedResolutions;
       if (!allowedResolutions.includes(videoResolution)) {
         return NextResponse.json(
           { error: `${modelConfig.type === 'video' ? model : 'Video model'} does not support ${videoResolution} resolution.` },
@@ -361,10 +350,10 @@ export async function POST(request: NextRequest) {
           model,
           prompt,
           parameters: {
-            generationRunId: body.generationRunId, aspectRatio: draft || isSeedanceFlash ? videoInput.aspect_ratio ?? 'auto' : videoAspectRatio,
+            generationRunId: body.generationRunId, aspectRatio: draft || seedance26 ? videoInput.aspect_ratio ?? 'auto' : videoAspectRatio,
             promptSnapshot: readPromptSnapshot(body.promptSnapshot),
             resolution: videoResolution, duration, endpoint,
-            ...(isVeo31 || isSeedanceFlash ? { generateAudio: generateAudio !== false } : {}),
+            ...(isVeo31 || seedance26 ? { generateAudio: generateAudio !== false } : {}),
             ...(draft ? { draft: true, input: videoInput, generateAudio: generateAudio !== false } : {}),
           },
           reference_image_urls: referenceImageUrls,

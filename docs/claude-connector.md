@@ -155,6 +155,7 @@ describes saved canvas nodes.
 | Image `generate` | `recraft-v4` | 1K or 2K. Up to 10 style references |
 | Image `generate` | `krea-2-large` | 1K, including the wide `2.35:1` ratio. One optional style reference |
 | Video `generate` | `seedance-2` (default), `seedance-2-5` | One start image, up to 15 and 30 seconds respectively |
+| Video `generate` | `seedance-2-6` (Seedance 2.6) | Text alone or a start image with an optional end frame. Any whole number of seconds from 4 to 30 at 720p, 1080p or 4K |
 | Video `generate` | `seedance-2-6-flash` (Seedance 2.6 Flash) | Text alone or a start image with an optional end frame. Any whole number of seconds from 4 to 30 at 720p or 1080p |
 | Video `generate` | `kling-4` | Text alone or a start image with an optional end frame. 3–30 seconds at 720p or 1080p |
 | Video `generate` | `veo-3-1` | Text alone or a start image. 4, 6 or 8 seconds at 720p, 1080p or 4k |
@@ -166,6 +167,7 @@ describes saved canvas nodes.
 | Video `reference` | `wan-3-prime` | Up to 10 images and 5 clips, 15 seconds of clips combined. `480p`, `720p` or `1080p` (default) |
 | Video `reference` | `minimax-h3-max` | Up to 9 images and 3 clips, 2–15 seconds each and 15 seconds combined. `480P`, `768P` (default) or `1080P` |
 | Video `reference` | `seedance-2-5` (default) | Up to 30 images and 10 clips, 30.2 seconds of input clips combined |
+| Video `reference` | `seedance-2-6` | Up to 30 images and 10 clips, 30.2 seconds of input clips combined. 4–30 seconds of output at 720p, 1080p or 4K |
 | Video `reference` | `seedance-2` | Up to 9 images and 3 clips, 2–15 seconds and under 50 MB of clips combined |
 
 Image `generate` takes a prompt. Recraft V4 and Krea 2 Large also accept
@@ -181,11 +183,12 @@ Muse Image 2.0 accepts `output_format` values of `png` (default), `jpeg` or
 `webp`. For edits, refer to the source as `@Image1` and the first additional
 image as `@Image2`. Seedream 5 Pro uses `Figure 1`, `Figure 2` and so on.
 
-Seedance 2.6 Flash defaults to 5 seconds at 720p with audio enabled. Set
-`generate_audio` to false for silent video. Text-only requests default to
+Seedance 2.6 and Seedance 2.6 Flash default to 5 seconds at 720p with audio
+enabled. Set `generate_audio` to false for silent video. Text-only requests default to
 `16:9`. With a start image, the video inherits its aspect ratio and the
 prompt is optional. Supply a second owned image in `end_frame` to set the
-last frame.
+last frame. For 4K output with `generate` or `reference`, set `model` to
+`seedance-2-6` and `video_resolution` to `4k`.
 
 For Kling 4, put the start image on the request. The optional `end_frame`
 uses its own `upload_id`, `asset_id` or `source`. The start image determines

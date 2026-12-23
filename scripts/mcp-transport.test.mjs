@@ -102,7 +102,7 @@ test('both public clients discover and can submit the new models with the usual 
       const tools = (await rpc(client, 'tools/list')).message.result.tools;
       const images = ['gpt-image-2-6', 'recraft-v4', 'krea-2-large', 'muse-image-2-0', 'seedream-5'];
       assert.match(tools.find(tool => tool.name === 'process_image').description, /Seedream 5 Pro \(seedream-5\)/);
-      for (const model of [...images, 'kling-4', 'veo-3-1', 'wan-3-prime', 'minimax-h3-max', 'minimax-h3', 'seedance-2-6-flash']) {
+      for (const model of [...images, 'kling-4', 'veo-3-1', 'wan-3-prime', 'minimax-h3-max', 'minimax-h3', 'seedance-2-6', 'seedance-2-6-flash']) {
         const name = images.includes(model) ? 'process_image' : 'process_video';
         const schema = tools.find(tool => tool.name === name).inputSchema;
         assert.ok(schema.properties.model.enum.includes(model));

@@ -25,6 +25,8 @@ test('policies distinguish observed provider caps from application budgets and e
   assert.equal(policies.getProviderImagePolicy('alibaba/qwen-image-3/edit', 'image_urls').maxImages, 3);
   assert.equal(policies.getProviderImagePolicy('kling/v4/image-to-video').providerMaxBytes, 30 * 1024 * 1024);
   assert.equal(policies.getProviderImagePolicy('bytedance/seedance-2.5/us/reference-to-video', 'image_urls').maxImages, 30);
+  assert.equal(policies.getProviderImagePolicy('bytedance/seedance-2.6/reference-to-video', 'image_urls').maxImages, 30);
+  assert.equal(policies.getProviderImagePolicy('bytedance/seedance-2.6/image-to-video', 'end_image_url').providerMaxBytes, 30_000_000);
   assert.equal(policies.getProviderImagePolicy('openai/gpt-image-2.6/sunburst/edit', 'image_urls').maxImages, 16);
   assert.equal(policies.getProviderImagePolicy('unknown/endpoint').limitSource, 'application');
   assert.equal(policies.getProviderImagePolicy('unknown/endpoint').providerMaxBytes, undefined);

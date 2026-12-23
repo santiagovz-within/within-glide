@@ -86,6 +86,10 @@ export function getProviderImagePolicy(
     // https://fal.ai/models/bytedance/seedance-2.6/flash/image-to-video/api
     maxBytes: 27_000_000, providerMaxBytes: 30_000_000, limitSource: 'documented',
   });
+  if (endpoint.startsWith('bytedance/seedance-2.6/')) return general('seedance-2.6', {
+    // https://fal.ai/models/bytedance/seedance-2.6/reference-to-video/api
+    maxBytes: 27_000_000, providerMaxBytes: 30_000_000, limitSource: 'documented', maxImages: 30,
+  });
   if (endpoint.includes('seedance-2.5/')) return general('seedance-2.5', {
     // https://fal.ai/models/bytedance/seedance-2.5/us/reference-to-video/api
     maxBytes: 27_000_000, providerMaxBytes: 30_000_000, limitSource: 'documented', maxImages: 30,

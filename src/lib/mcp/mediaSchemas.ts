@@ -1,14 +1,18 @@
 import { z } from 'zod';
-import { DEFAULT_VIDEO_MODEL_ID, MODELS, usesStyleReferences } from '@/lib/api/models';
+import { DEFAULT_VIDEO_MODEL_ID, MODELS, isSeedance26, usesStyleReferences } from '@/lib/api/models';
 import { REFERENCE_VIDEO_MODELS, referenceDurationOptions } from '@/lib/api/referenceVideo';
 import { imageOutputFormats } from '@/lib/imageOutputFormats';
 import { getVideoGenerationSettings } from '@/lib/videoGenerationSettings';
 
 // Keep the executable catalog narrower than the list of models supported by saved canvases.
 const imageModels = ['nano-banana-3', 'nano-banana-2-1', 'nano-banana-2', 'nano-banana-pro', 'muse-image-2-0', 'seedream-5', 'qwen-image-3', 'gpt-image-2-6', 'recraft-v4', 'krea-2-large'] as const;
-const referenceModels = ['seedance-2-5', 'seedance-2', 'kling-4', 'veo-3-1', 'wan-3-prime', 'minimax-h3-max'] as const;
+const referenceModels = ['seedance-2-5', 'seedance-2-6', 'seedance-2', 'kling-4', 'veo-3-1', 'wan-3-prime', 'minimax-h3-max'] as const;
 const videoModels = [...referenceModels, 'minimax-h3', 'seedance-2-6-flash'] as const;
 const gptQualities = ['low', 'medium', 'high'] as const;
+
+function defaultVideoAudio(model: string) {
+  return model === 'veo-3-1' || model === 'wan-3-prime' || isSeedance26(model);
+}
 
 export const MCP_RUN_MODELS = {
   image: imageModels.map(id => ({
@@ -28,20 +32,20 @@ export const MCP_RUN_MODELS = {
       id, name: options.model.name, duration_seconds: options.durations, resolutions: options.resolutions,
       aspect_ratios: options.model.supportedAspectRatios, default_duration_seconds: options.duration,
       default_resolution: id === 'kling-4' ? '1080p' : id.startsWith('seedance-') ? '720p' : options.resolution,
-      default_aspect_ratio: '16:9', default_audio: id === 'veo-3-1' || id === 'wan-3-prime' || id === 'seedance-2-6-flash',
+      default_aspect_ratio: '16:9', default_audio: defaultVideoAudio(id),
       supports_text_to_video: textToVideo, supports_end_frame: textToVideo && options.supportsEndFrame,
       supports_audio: options.supportsAudio,
-      ...(id === 'seedance-2-6-flash' ? { start_frame_aspect_ratios: ['auto'] } : {}),
+      ...(isSeedance26(id) ? { start_frame_aspect_ratios: ['auto'] } : {}),
       ...(id === 'veo-3-1' ? { supports_negative_prompt: true, start_frame_aspect_ratios: ['auto', ...options.model.supportedAspectRatios] } : {}),
     };
   }),
   reference_video: referenceModels.map(id => {
     const model = REFERENCE_VIDEO_MODELS.find(option => option.id === id)!;
     return {
-      id, duration_seconds: referenceDurationOptions(model), resolutions: model.resolutions,
+      id, duration_seconds: referenceDurationOptions(model).filter(duration => typeof duration === 'number'), resolutions: model.resolutions,
       default_duration_seconds: model.defaultDuration, default_resolution: model.defaultResolution, supports_audio: !!model.audioParam,
       default_aspect_ratio: id.startsWith('seedance-') ? '16:9' : model.defaultAspectRatio,
-      default_audio: id === 'veo-3-1' || id === 'wan-3-prime',
+      default_audio: defaultVideoAudio(id),
       aspect_ratios: model.aspectRatios, max_images: model.maxImages, max_videos: model.maxVideos,
       max_references: model.maxReferences, prompt_hint: model.referenceHint, clip_requirements: model.videoHint,
     };
@@ -126,15 +130,15 @@ export const ProcessImageInputSchema = z.object({
 export const ProcessVideoInputSchema = z.object({
   ...common,
   operation: z.enum(['generate', 'reference', 'upscale', 'outpaint']),
-  model: z.enum(videoModels).optional().describe(`For generate, the default model ${DEFAULT_VIDEO_MODEL_ID} requires a start image. For text alone use seedance-2-6-flash, kling-4, veo-3-1, wan-3-prime, minimax-h3 or minimax-h3-max. reference defaults to seedance-2-5.`),
-  end_frame: imageReference.optional().describe('For Seedance 2.6 Flash, Kling 4, Wan 3 Prime and both MiniMax H3 models with generate. Supply a start image on the request and a second owned image here.'),
+  model: z.enum(videoModels).optional().describe(`For generate, the default model ${DEFAULT_VIDEO_MODEL_ID} requires a start image. For text alone use seedance-2-6, seedance-2-6-flash, kling-4, veo-3-1, wan-3-prime, minimax-h3 or minimax-h3-max. reference defaults to seedance-2-5.`),
+  end_frame: imageReference.optional().describe('For Seedance 2.6, Seedance 2.6 Flash, Kling 4, Wan 3 Prime and both MiniMax H3 models with generate. Supply a start image on the request and a second owned image here.'),
   negative_prompt: z.string().trim().max(20_000).optional().describe('Veo 3.1 generate only. Describe what to avoid.'),
   reference_images: z.array(imageReference).min(1).max(30).optional().describe('For reference only. Refer to images as @Image1, @Image2, etc. in array order.'),
   reference_videos: z.array(videoReference).min(1).max(10).optional().describe('For reference only. Refer to clips as @Video1, @Video2, etc. in array order.'),
   video_resolution: z.enum(['480p', '720p', '1080p', '4k', '480P', '768P', '1080P', '2K']).optional().describe('For generate/reference only. Use the exact case from get_context.run_models. MiniMax uses uppercase P.'),
-  generate_audio: z.boolean().optional().describe('Defaults to true for Seedance 2.6 Flash, Veo and Wan, false for earlier Seedance models. Kling 4 and MiniMax have no audio toggle.'),
-  prompt: z.string().trim().max(20_000).optional().describe('Optional for Kling 4 or Seedance 2.6 Flash with a start frame, upscale and outpaint. Otherwise required. Veo accepts up to 20,000 characters, other models 10,000.'),
-  aspect_ratio: z.enum(['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'auto', 'adaptive']).optional().describe('Defaults to 16:9, or adaptive for Wan and MiniMax reference jobs. With a start frame, the video inherits the source image ratio for Seedance 2.6 Flash, Kling, Wan and MiniMax. Veo defaults to auto with a start frame.'),
+  generate_audio: z.boolean().optional().describe('Defaults to true for both Seedance 2.6 models, Veo and Wan, false for earlier Seedance models. Kling 4 and MiniMax have no audio toggle.'),
+  prompt: z.string().trim().max(20_000).optional().describe('Optional for Kling 4 or either Seedance 2.6 model with a start frame, upscale and outpaint. Otherwise required. Veo accepts up to 20,000 characters, other models 10,000.'),
+  aspect_ratio: z.enum(['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', 'auto', 'adaptive']).optional().describe('Defaults to 16:9, or adaptive for Wan and MiniMax reference jobs. With a start frame, the video inherits the source image ratio for both Seedance 2.6 models, Kling, Wan and MiniMax. Veo defaults to auto with a start frame.'),
   duration_seconds: z.number().int().min(3).max(30).optional().describe('Defaults to 8 seconds for Veo 3.1 and 5 otherwise. See get_context for model-specific options.'),
   scale_factor: z.union([z.literal(2), z.literal(3), z.literal(4)]).default(2),
   source_duration_seconds: z.number().positive().max(60).optional().describe('Actual source video duration, required for outpaint.'),
@@ -145,14 +149,14 @@ export const ProcessVideoInputSchema = z.object({
   // Preserve canonical defaults used by existing jobs and their retry hashes.
   duration_seconds: input.duration_seconds ?? (input.model === 'veo-3-1' ? 8 : 5),
   aspect_ratio: input.aspect_ratio ?? (input.operation === 'reference' && (input.model === 'wan-3-prime' || input.model === 'minimax-h3-max')
-    ? 'adaptive' : (input.model === 'veo-3-1' || input.model === 'seedance-2-6-flash') && input.operation === 'generate' && sourceCount(input) ? 'auto' : '16:9'),
+    ? 'adaptive' : (input.model === 'veo-3-1' || isSeedance26(input.model ?? DEFAULT_VIDEO_MODEL_ID)) && input.operation === 'generate' && sourceCount(input) ? 'auto' : '16:9'),
 })).superRefine((input, ctx) => {
   const issue = (message: string) => ctx.addIssue({ code: 'custom', message });
   const sources = sourceCount(input);
   const kling = input.model === 'kling-4';
-  const flash = input.model === 'seedance-2-6-flash';
   const veo = input.model === 'veo-3-1';
   const video = MCP_RUN_MODELS.video.find(option => option.id === (input.model ?? DEFAULT_VIDEO_MODEL_ID))!;
+  const seedance26 = isSeedance26(video.id);
   if (input.end_frame && (!video.supports_end_frame || input.operation !== 'generate' || sources !== 1)) issue('end_frame requires generate with one start image and a supported model.');
   if (input.negative_prompt !== undefined && (!veo || input.operation !== 'generate')) issue('negative_prompt requires Veo 3.1 generate.');
   if (!video.supports_audio && input.generate_audio) issue(`${video.id} does not support audio generation.`);
@@ -181,7 +185,7 @@ export const ProcessVideoInputSchema = z.object({
     const kind = input.operation === 'generate' ? 'image' : 'video';
     if (input.source && input.source.media_type !== kind) issue(`The source must be ${kind}.`);
     if (input.operation === 'generate') {
-      const autoFromStart = (veo || flash) && sources === 1 && input.aspect_ratio === 'auto';
+      const autoFromStart = (veo || seedance26) && sources === 1 && input.aspect_ratio === 'auto';
       if (!autoFromStart && !video.aspect_ratios.includes(input.aspect_ratio!)) issue('Unsupported aspect ratio for this video model. See get_context for options.');
       if (!video.duration_seconds.includes(input.duration_seconds!)) issue('Unsupported video duration for this model.');
       if (input.video_resolution && !video.resolutions.includes(input.video_resolution)) issue('Unsupported generation resolution for this model.');
@@ -189,7 +193,7 @@ export const ProcessVideoInputSchema = z.object({
       issue('Model, video_resolution, and generate_audio are only available for generate and reference.');
     }
   }
-  if ((input.operation === 'reference' || (input.operation === 'generate' && !((kling || flash) && sources === 1))) && !input.prompt) issue('A motion prompt is required.');
+  if ((input.operation === 'reference' || (input.operation === 'generate' && !((kling || seedance26) && sources === 1))) && !input.prompt) issue('A motion prompt is required.');
   if (input.operation === 'outpaint' && !['16:9', '9:16', '1:1'].includes(input.aspect_ratio!)) issue('Outpaint supports 16:9, 9:16, or 1:1.');
   if (input.operation === 'outpaint' && (!input.source_duration_seconds || !input.source_width || !input.source_height)) {
     ctx.addIssue({ code: 'custom', message: 'Source duration, width and height are required for video outpaint.' });

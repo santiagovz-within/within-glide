@@ -37,6 +37,23 @@ export interface ReferenceVideoModel {
 const REFERENCE_DURATION_CHOICES = [4, 5, 8, 10, 12, 15, 20, 25, 30];
 
 const seedanceAspects = ['auto', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'];
+const seedance25And26References = {
+  aspectRatios: seedanceAspects,
+  minDuration: 4, maxDuration: 30, defaultDuration: 5,
+  defaultAspectRatio: 'auto', defaultResolution: '720p', autoDuration: 'auto',
+  audioParam: 'generate_audio', imageParam: 'image_urls', videoParam: 'video_urls',
+  maxImages: 30, maxVideos: 10, maxReferences: 50,
+  referenceHint: 'Refer to images as @Image1, @Image2 and videos as @Video1, @Video2.',
+  videoHint: 'MP4/MOV, 1.8–30.2s per clip and 30.2s total. Up to 200 MB each. 300–6,000 px per side, aspect ratio 0.4–2.5, 24–60 fps.',
+} as const;
+
+// https://fal.ai/models/bytedance/seedance-2.6/reference-to-video/api
+export const SEEDANCE_26_PRICING = {
+  kind: 'seedance-reference', fps: 24, tokensPerUnit: 1000, estimatedUnitPriceUsd: 0.0234,
+  resolutionRateMultipliers: { '720p': 1, '1080p': 0.0256 / 0.0234, '4k': 0.0104 / 0.0234 },
+  referenceVideoRateMultipliers: { '720p': 0.0140 / 0.0234, '1080p': 0.0154 / 0.0256, '4k': 0.0064 / 0.0104 },
+} satisfies FalPricingRule;
+
 export const REFERENCE_VIDEO_MODELS: ReferenceVideoModel[] = [
   {
     id: 'wan-3-prime', name: 'Wan 3 Prime',
@@ -55,6 +72,15 @@ export const REFERENCE_VIDEO_MODELS: ReferenceVideoModel[] = [
     videoHint: 'At most 15 seconds combined; each clip must be at least 16 fps.',
   },
   {
+    ...seedance25And26References,
+    id: 'seedance-2-6', name: 'Seedance 2.6',
+    endpoint: 'bytedance/seedance-2.6/reference-to-video',
+    estimatedUnitPrice: SEEDANCE_26_PRICING.estimatedUnitPriceUsd,
+    pricing: SEEDANCE_26_PRICING,
+    resolutions: ['720p', '1080p', '4k'],
+  },
+  {
+    ...seedance25And26References,
     id: 'seedance-2-5', name: 'Seedance 2.5',
     endpoint: 'bytedance/seedance-2.5/us/reference-to-video',
     estimatedUnitPrice: 0.0214,
@@ -65,14 +91,8 @@ export const REFERENCE_VIDEO_MODELS: ReferenceVideoModel[] = [
       resolutionRateMultipliers: { '480p': 1, '720p': 1, '1080p': 0.0234 / 0.0214, '4k': 0.0094 / 0.0214 },
       referenceVideoRateMultipliers: { '480p': 0.0128 / 0.0214, '720p': 0.0128 / 0.0214, '1080p': 0.0140 / 0.0234, '4k': 0.0058 / 0.0094 },
     },
-    aspectRatios: seedanceAspects, resolutions: ['480p', '720p', '1080p', '4k'],
-    minDuration: 4, maxDuration: 30, defaultDuration: 5,
+    resolutions: ['480p', '720p', '1080p', '4k'],
     durationOptions: REFERENCE_DURATION_CHOICES,
-    defaultAspectRatio: 'auto', defaultResolution: '720p', autoDuration: 'auto',
-    audioParam: 'generate_audio', imageParam: 'image_urls', videoParam: 'video_urls',
-    maxImages: 30, maxVideos: 10, maxReferences: 50,
-    referenceHint: 'Refer to images as @Image1, @Image2 and videos as @Video1, @Video2.',
-    videoHint: 'MP4/MOV, 1.8–30.2s per clip and 30.2s total; up to 200 MB each. 300–6,000 px per side, aspect ratio 0.4–2.5, 24–60 fps.',
   },
   {
     id: 'seedance-2', name: 'Seedance 2.0',
@@ -286,7 +306,7 @@ export function buildReferenceVideoInput(body: Record<string, unknown>) {
     [model.imageParam]: imageUrls,
     ...(model.videoParam ? { [model.videoParam]: videoUrls } : {}),
     ...(model.audioParam ? { [model.audioParam]: body.generateAudio ?? true } : {}),
-    ...(model.id === 'seedance-2-5' ? { task: 'reference' } : {}),
+    ...(model.id === 'seedance-2-5' || model.id === 'seedance-2-6' ? { task: 'reference' } : {}),
     ...(model.id === 'minimax-h3-max' ? { prompt_expansion_mode: 'balanced' } : {}),
   };
   return { endpoint: model.endpoint, input };

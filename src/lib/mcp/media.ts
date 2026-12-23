@@ -15,7 +15,7 @@ import { RecordImageReviewInputSchema, validateImageReview, type ImageReview } f
 export { buildMcpImageOperation, buildMcpVideoOperation } from './operations';
 import { resolveMcpAsset } from '@/lib/mcp/flows';
 import { getMcpNodeMedia, MCP_MAX_EDGES, MCP_MAX_NODES } from '@/lib/mcp/flowSchema';
-import { usesStyleReferences } from '@/lib/api/models';
+import { isSeedance26, usesStyleReferences } from '@/lib/api/models';
 import { ProcessImageInputSchema, ProcessVideoInputSchema, GetJobInputSchema, type MediaReference, type ProcessImageInput, type ProcessVideoInput } from './mediaSchemas';
 import type { FlowData, FlowNode } from '@/types';
 
@@ -262,16 +262,17 @@ function variantKey(requestId: string, index: number) {
 
 // Keep Glide's history fields in their native units. Never persist signed provider URLs.
 function generationHistory({ model, input: payload }: Operation, input: RunInput, inputs: Inputs) {
-  const aspectRatio = model === 'seedance-2-6-flash' && inputs.sourceRef ? 'auto' : input.aspect_ratio;
+  const seedance26 = isSeedance26(model);
+  const aspectRatio = seedance26 && inputs.sourceRef ? 'auto' : input.aspect_ratio;
   if (usesStyleReferences(model) || model === 'seedream-5') return { aspectRatio };
   if (model === 'muse-image-2-0' || model === 'gpt-image-2-6') return {
     aspectRatio, outputFormat: payload.output_format,
     ...(model === 'gpt-image-2-6' ? { quality: payload.quality } : {}),
     ...(payload.output_format === 'gif' ? { frameCount: payload.frame_count, frameDurationMs: payload.frame_duration_ms } : {}),
   };
-  if (['kling-4', 'veo-3-1', 'wan-3-prime', 'minimax-h3', 'minimax-h3-max', 'seedance-2-6-flash'].includes(model)) return {
+  if (seedance26 || ['kling-4', 'veo-3-1', 'wan-3-prime', 'minimax-h3', 'minimax-h3-max'].includes(model)) return {
     aspectRatio, duration: (input as ProcessVideoInput).duration_seconds, resolution: payload.resolution,
-    ...(model === 'veo-3-1' || model === 'seedance-2-6-flash' ? { generateAudio: payload.generate_audio } : {}),
+    ...(model === 'veo-3-1' || seedance26 ? { generateAudio: payload.generate_audio } : {}),
     ...(model === 'wan-3-prime' ? { generateAudio: payload.audio } : {}),
     ...(input.operation === 'reference' ? { generationMode: 'reference-to-video', referenceVideoUrls: inputs.videoReferenceRefs } : {}),
   };

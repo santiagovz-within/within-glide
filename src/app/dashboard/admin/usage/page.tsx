@@ -65,6 +65,7 @@ const MODEL_COLOR_MAP: Record<string, string> = {
   'flux-2-pro':      '#f59e0b',
   'seedance-2':      '#60a5fa',
   'seedance-2-5':    '#818cf8',
+  'seedance-2-6':    '#6366f1',
   'seedance-2-mini': '#38bdf8',
   'seedvr2':         '#fb923c',
   'seedvr2-seamless': '#fdba74',

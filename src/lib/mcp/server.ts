@@ -140,7 +140,7 @@ export function createGlideMcpServer(principal: McpPrincipal, implementations = 
       return implementations.processMcpImage(actor(), input);
     }));
     server.registerTool('process_video', {
-      title: 'Generate or edit a video', description: 'Generate with a start frame or use Seedance 2.6 Flash (seedance-2-6-flash), Kling 4, Veo 3.1, Wan 3 Prime or either MiniMax H3 model for text alone. Use reference for Seedance 2 or 2.5, Kling 4, Veo 3.1, Wan 3 Prime or MiniMax H3 Max. Also supports upscale and outpaint. Check get_context.run_models for limits. Each variant is billed separately. References can increase the final charge. Reuse request_id on retries and poll each job with get_job.',
+      title: 'Generate or edit a video', description: 'Seedance 2.6 (seedance-2-6) supports text, start and end frames, or reference media up to 4K. Other text and start-frame models include Seedance 2.6 Flash (seedance-2-6-flash), Kling 4, Veo 3.1, Wan 3 Prime and both MiniMax H3 models. Other reference models include Seedance 2 and 2.5, Kling 4, Veo 3.1, Wan 3 Prime and MiniMax H3 Max. Also supports upscale and outpaint. Check get_context.run_models for limits. Each variant is billed separately. References can increase the final charge. Reuse request_id on retries and poll each job with get_job.',
       inputSchema: ProcessVideoInputSchema, annotations: generate,
     }, input => result(principal.userId, async () => { requireMcpScope(principal, 'glide:generate'); requireMcpScope(principal, 'glide:write'); return implementations.processMcpVideo(actor(), input); }));
   }
